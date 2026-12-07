@@ -24,6 +24,7 @@ class AppPickerField<T extends Object> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context), colors = theme.colorScheme;
+    final disabled = AppColors.of(context).textTertiary;
     final shown = value == null ? null : choices[value];
     return LayoutBuilder(
       builder: (context, constraints) => _PickerMenu<T>(
@@ -53,50 +54,53 @@ class AppPickerField<T extends Object> extends StatelessWidget {
             child: InkWell(
               borderRadius: BorderRadius.circular(AppRadius.md),
               onTap: open,
-              child: Opacity(
-                opacity: open == null ? .48 : 1,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(minHeight: 56),
-                  child: Padding(
-                    padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 12, 8),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              // Like a text field: the label shrinks above
-                              // the value once something is chosen.
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 56),
+                child: Padding(
+                  padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 12, 8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            // Like a text field: the label shrinks above
+                            // the value once something is chosen.
+                            Text(
+                              label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style:
+                                  (shown == null
+                                          ? theme.textTheme.bodyLarge
+                                          : theme.textTheme.bodySmall)
+                                      ?.copyWith(
+                                        color: open == null
+                                            ? disabled
+                                            : colors.onSurfaceVariant,
+                                      ),
+                            ),
+                            if (shown != null)
                               Text(
-                                label,
+                                shown,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style:
-                                    (shown == null
-                                            ? theme.textTheme.bodyLarge
-                                            : theme.textTheme.bodySmall)
-                                        ?.copyWith(
-                                          color: colors.onSurfaceVariant,
-                                        ),
-                              ),
-                              if (shown != null)
-                                Text(
-                                  shown,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.bodyLarge,
+                                style: theme.textTheme.bodyLarge?.copyWith(
+                                  color: open == null ? disabled : null,
                                 ),
-                            ],
-                          ),
+                              ),
+                          ],
                         ),
-                        Icon(
-                          Icons.unfold_more,
-                          size: AppIconSize.small,
-                          color: colors.onSurfaceVariant,
-                        ),
-                      ],
-                    ),
+                      ),
+                      Icon(
+                        Icons.unfold_more,
+                        size: AppIconSize.small,
+                        color: open == null
+                            ? disabled
+                            : colors.onSurfaceVariant,
+                      ),
+                    ],
                   ),
                 ),
               ),
@@ -177,57 +181,60 @@ class AppPickerRow<T extends Object> extends StatelessWidget {
           onTap: open,
           child: InkWell(
             onTap: open,
-            child: Opacity(
-              opacity: open == null ? .48 : 1,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 52),
-                child: Padding(
-                  padding: EdgeInsetsDirectional.fromSTEB(
-                    icon == null ? 16 : 14,
-                    8,
-                    12,
-                    8,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 52),
+              child: Padding(
+                padding: EdgeInsetsDirectional.fromSTEB(
+                  icon == null ? 16 : 14,
+                  8,
+                  12,
+                  8,
+                ),
+                child: _PickerRowLayout(
+                  // When the label leaves too little room for the value,
+                  // as with large text on a narrow screen, the value goes
+                  // under the label instead of squeezing both.
+                  stacked: _stacked(context, constraints, shown),
+                  icon: icon == null
+                      ? null
+                      : Icon(
+                          icon,
+                          size: AppIconSize.small,
+                          color: open == null
+                              ? colors.textTertiary
+                              : colors.textPrimary,
+                        ),
+                  label: Text(
+                    label,
+                    style: AppText.rowTitle.copyWith(
+                      // Among `SettingsRow`s, which lead with an icon too,
+                      // the label has their regular weight.
+                      fontWeight: icon == null ? null : FontWeight.w400,
+                      color: open == null
+                          ? colors.textTertiary
+                          : colors.textPrimary,
+                    ),
                   ),
-                  child: _PickerRowLayout(
-                    // When the label leaves too little room for the value,
-                    // as with large text on a narrow screen, the value goes
-                    // under the label instead of squeezing both.
-                    stacked: _stacked(context, constraints, shown),
-                    icon: icon == null
-                        ? null
-                        : Icon(
-                            icon,
-                            size: AppIconSize.small,
-                            color: colors.textPrimary,
-                          ),
-                    label: Text(
-                      label,
-                      style: AppText.rowTitle.copyWith(
-                        // Among `SettingsRow`s, which lead with an icon too,
-                        // the label has their regular weight.
-                        fontWeight: icon == null ? null : FontWeight.w400,
-                        color: colors.textPrimary,
-                      ),
+                  value: Text(
+                    shown ?? '',
+                    maxLines: wrapValue ? null : 1,
+                    overflow: wrapValue
+                        ? TextOverflow.clip
+                        : TextOverflow.ellipsis,
+                    textAlign: TextAlign.end,
+                    style: AppText.rowTitle.copyWith(
+                      fontWeight: FontWeight.w400,
+                      color: open == null
+                          ? colors.textTertiary
+                          : showValueRisky
+                          ? colors.waiting.main
+                          : colors.textSecondary,
                     ),
-                    value: Text(
-                      shown ?? '',
-                      maxLines: wrapValue ? null : 1,
-                      overflow: wrapValue
-                          ? TextOverflow.clip
-                          : TextOverflow.ellipsis,
-                      textAlign: TextAlign.end,
-                      style: AppText.rowTitle.copyWith(
-                        fontWeight: FontWeight.w400,
-                        color: showValueRisky
-                            ? colors.waiting.main
-                            : colors.textSecondary,
-                      ),
-                    ),
-                    mark: Icon(
-                      Icons.unfold_more,
-                      size: AppIconSize.small,
-                      color: colors.textTertiary,
-                    ),
+                  ),
+                  mark: Icon(
+                    Icons.unfold_more,
+                    size: AppIconSize.small,
+                    color: colors.textTertiary,
                   ),
                 ),
               ),

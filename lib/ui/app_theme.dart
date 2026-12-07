@@ -38,8 +38,8 @@ class StatusColors {
 
 /// Colour tokens of the redesign (`docs/UI_DIRECTION.md`). Colour expresses
 /// status and risk only; navigation, buttons and lists stay black, white and
-/// grey. Glass, sheets and their scrims are drawn by the glass package and
-/// have no app token.
+/// grey. App sheets use the solid surface tokens. Native glass uses the
+/// platform appearance.
 @immutable
 class AppColors extends ThemeExtension<AppColors> {
   const AppColors({
@@ -82,7 +82,7 @@ class AppColors extends ThemeExtension<AppColors> {
     surface2: Color(0xfff2f2f5),
     textPrimary: Color(0xff0b0b0c),
     textSecondary: Color(0xff6b6b72),
-    textTertiary: Color(0xffa1a1a8),
+    textTertiary: Color(0xff696970),
     separator: Color(0xffe5e5ea),
     prominent: Color(0xff0b0b0c),
     onProminent: Color(0xffffffff),
@@ -125,7 +125,7 @@ class AppColors extends ThemeExtension<AppColors> {
     surface2: Color(0xff2c2c2e),
     textPrimary: Color(0xfff5f5f7),
     textSecondary: Color(0xffa1a1a8),
-    textTertiary: Color(0xff6b6b72),
+    textTertiary: Color(0xff9898a0),
     separator: Color(0xff38383a),
     prominent: Color(0xfff5f5f7),
     onProminent: Color(0xff0b0b0c),
@@ -242,9 +242,24 @@ class AppColors extends ThemeExtension<AppColors> {
 /// Builds the app theme from [AppColors]. Components that Material still
 /// draws (text fields, buttons, chips, snack bars) are styled here so they
 /// match the glass components instead of each screen restyling them.
-ThemeData buildAppTheme(Brightness brightness) {
+ThemeData buildAppTheme(Brightness brightness, {bool opaque = false}) {
   final dark = brightness == Brightness.dark;
-  final tokens = dark ? AppColors.dark : AppColors.light;
+  final palette = dark ? AppColors.dark : AppColors.light;
+  StatusColors onSolid(StatusColors status) => StatusColors(
+    main: status.main,
+    soft: Color.alphaBlend(status.soft, palette.surface),
+    text: status.text,
+  );
+  final tokens = opaque && dark
+      ? palette.copyWith(
+          waiting: onSolid(palette.waiting),
+          running: onSolid(palette.running),
+          completed: onSolid(palette.completed),
+          failed: onSolid(palette.failed),
+          verify: onSolid(palette.verify),
+          neutral: onSolid(palette.neutral),
+        )
+      : palette;
   final foreground = tokens.textPrimary;
   // The glass package derives its fallback and native materials from
   // `surface`, so it keeps the plain tone of each mode and the glass looks as
@@ -408,5 +423,45 @@ ThemeData buildAppTheme(Brightness brightness) {
     listTileTheme: const ListTileThemeData(
       contentPadding: EdgeInsets.symmetric(horizontal: AppSpace.gutter),
     ),
+  );
+}
+
+ThemeData buildHighContrastAppTheme(Brightness brightness) {
+  final theme = buildAppTheme(brightness, opaque: true);
+  final colors = theme.extension<AppColors>()!;
+  final secondary = theme.brightness == Brightness.dark
+      ? const Color(0xffd0d0d6)
+      : const Color(0xff44444a);
+  final line = BorderSide(color: secondary, width: 1.25);
+  return theme.copyWith(
+    colorScheme: theme.colorScheme.copyWith(
+      onSurfaceVariant: secondary,
+      outline: secondary,
+      outlineVariant: secondary,
+    ),
+    dividerColor: secondary,
+    cardTheme: theme.cardTheme.copyWith(
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.lg),
+        side: line,
+      ),
+    ),
+    filledButtonTheme: FilledButtonThemeData(
+      style: theme.filledButtonTheme.style?.copyWith(
+        side: WidgetStatePropertyAll(line),
+      ),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: theme.outlinedButtonTheme.style?.copyWith(
+        side: WidgetStatePropertyAll(line),
+      ),
+    ),
+    extensions: [
+      colors.copyWith(
+        textSecondary: secondary,
+        textTertiary: secondary,
+        separator: secondary,
+      ),
+    ],
   );
 }

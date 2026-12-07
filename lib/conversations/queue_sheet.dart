@@ -12,6 +12,7 @@ import '../ui/form_fields.dart';
 import '../ui/group.dart';
 import '../ui/queue_item_row.dart';
 import '../ui/sheets.dart';
+import '../ui/solid_surface.dart';
 import '../ui/tokens.dart';
 import 'advanced_strings.dart';
 import 'conversation_controls.dart';
@@ -189,22 +190,20 @@ class _QueueSheetState extends State<_QueueSheet> {
       Widget? control;
       if (controls.queueOffers(toggle)) {
         final id = 'queue-$toggle';
-        control = LiquidGlassButton(
+        control = AppSolidButton(
           key: ValueKey(id),
           id: id,
           icon: paused ? Icons.play_arrow : Icons.pause,
-          sfSymbol: paused ? 'play' : 'pause',
           label: paused ? s.resume : s.pause,
           onPressed: q != null && (paused || items.isNotEmpty) && can(id)
               ? () => controls.runQueue(context, q, id)
               : null,
         );
       } else if (controls.queueOffers('start') && items.isNotEmpty) {
-        control = LiquidGlassButton(
+        control = AppSolidButton(
           key: const ValueKey('queue-start'),
           id: 'queue-start',
           icon: Icons.play_arrow,
-          sfSymbol: 'play',
           label: s.start,
           onPressed: q != null && c.live?.status == 'idle' && can('queue-start')
               ? () => controls.runQueue(context, q, 'queue-start')

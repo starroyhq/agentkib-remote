@@ -7,8 +7,8 @@ import 'package:agentkib_remote/conversations/worker_assignment_sheet.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/l10n/app_localizations.dart';
 import 'package:agentkib_remote/ui/sheets.dart';
+import 'package:agentkib_remote/ui/solid_surface.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
@@ -476,13 +476,12 @@ void main() {
             .onTap,
         isNull,
       );
-      final bar = tester.widget<LiquidGlassActionBar>(
-        find.byType(LiquidGlassActionBar),
+      final confirm = find.byKey(const ValueKey('assign-workers-confirm'));
+      expect(tester.widget<AppSolidButton>(confirm).onPressed, isNull);
+      final button = tester.widget<FilledButton>(
+        find.descendant(of: confirm, matching: find.byType(FilledButton)),
       );
-      final confirmAction = bar.actions.firstWhere(
-        (a) => a.id == 'assign-workers-confirm',
-      );
-      expect(confirmAction.onPressed, isNull);
+      expect(button.onPressed, isNull);
     },
   );
 

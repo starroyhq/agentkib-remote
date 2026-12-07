@@ -15,6 +15,7 @@ import 'conversations/read_state_repository.dart';
 import 'core/preferences.dart';
 import 'core/providers.dart';
 import 'core/diagnostics.dart';
+import 'core/system_reduce_transparency.dart';
 import 'account/account_repository.dart';
 import 'account/computer_names.dart';
 import 'core/strings.dart';
@@ -449,6 +450,10 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
       }
     });
     final preferences = ref.watch(preferencesProvider);
+    final systemReduceTransparency = ref.watch(
+      systemReduceTransparencyProvider,
+    );
+    final opaque = preferences.reduceTransparency || systemReduceTransparency;
     return MaterialApp.router(
       title: 'AgentKib',
       debugShowCheckedModeBanner: false,
@@ -458,14 +463,18 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
       supportedLocales: Preferences.supportedLocales,
       localeListResolutionCallback: Preferences.resolveLocale,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
-      theme: buildAppTheme(Brightness.light),
-      darkTheme: buildAppTheme(Brightness.dark),
+      theme: buildAppTheme(Brightness.light, opaque: opaque),
+      darkTheme: buildAppTheme(Brightness.dark, opaque: opaque),
+      highContrastTheme: buildHighContrastAppTheme(Brightness.light),
+      highContrastDarkTheme: buildHighContrastAppTheme(Brightness.dark),
       builder: (context, child) => LiquidGlassWindowGeometryScope(
         child: LiquidGlassAppearance(
           mode: preferences.theme,
           child: LiquidGlassTheme(
             data: LiquidGlassThemeData(
-              reduceTransparency: preferences.reduceTransparency,
+              // The native tab bar keeps its UIKit interaction but needs the
+              // merged flag to put an opaque surface behind it.
+              reduceTransparency: opaque || MediaQuery.highContrastOf(context),
               reduceMotion:
                   preferences.reduceMotion ||
                   MediaQuery.disableAnimationsOf(context),

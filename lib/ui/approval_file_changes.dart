@@ -263,10 +263,17 @@ Future<void> _showDiff(BuildContext context, DiffFile file) =>
           SizedBox(
             height: 320,
             child: file.hunks.isEmpty
-                ? SingleChildScrollView(
-                    child: SelectableText(
-                      file.patch,
-                      style: appMono.copyWith(fontSize: 13),
+                ? DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: AppColors.of(context).surface2,
+                      borderRadius: BorderRadius.circular(AppRadius.md),
+                    ),
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.all(12),
+                      child: SelectableText(
+                        file.patch,
+                        style: appMono.copyWith(fontSize: 13),
+                      ),
                     ),
                   )
                 : DiffBody(file: file, wrap: true),

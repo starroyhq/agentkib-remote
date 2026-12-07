@@ -1,5 +1,6 @@
 import 'package:agentkib_remote/ui/common.dart';
 import 'package:agentkib_remote/ui/sheets.dart';
+import 'package:agentkib_remote/ui/solid_surface.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -49,35 +50,39 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('the confirming action is the prominent button; the earlier '
-      'ones share one capsule', (tester) async {
-    await host(
-      tester,
-      (context) => inputDialog(context, 'Name', const [
-        InputField('name', 'Session name'),
-      ]),
-    );
-    expect(
-      tester
-          .widget<LiquidGlassActionBar>(find.byType(LiquidGlassActionBar))
-          .actions
-          .map((action) => action.id),
-      ['input-cancel', 'input-confirm'],
-    );
-    expect(
-      tester
-          .widget<LiquidGlassButton>(
-            find.byKey(const ValueKey('input-confirm')),
-          )
-          .prominent,
-      isTrue,
-    );
-    expect(find.byType(LiquidGlassButtonGroup), findsOneWidget);
-    expect(
-      tester.getRect(find.byKey(const ValueKey('input-confirm'))).right,
-      greaterThan(tester.getRect(find.byType(LiquidGlassButtonGroup)).right),
-    );
-  });
+  testWidgets(
+    'content and the footer use solid surfaces, with confirm filled',
+    (tester) async {
+      await host(
+        tester,
+        (context) => inputDialog(context, 'Name', const [
+          InputField('name', 'Session name'),
+        ]),
+      );
+      expect(
+        tester
+            .widget<AppSheetActionBar>(find.byType(AppSheetActionBar))
+            .actions
+            .map((action) => action.id),
+        ['input-cancel', 'input-confirm'],
+      );
+      expect(
+        tester
+            .widget<AppSolidButton>(find.byKey(const ValueKey('input-confirm')))
+            .primary,
+        isTrue,
+      );
+      expect(tester.widget(find.byKey(surface)), isA<AppSolidSurface>());
+      expect(find.byType(LiquidGlassButtonGroup), findsNothing);
+      expect(find.byType(LiquidGlassSurface), findsNothing);
+      expect(
+        tester.getRect(find.byKey(const ValueKey('input-confirm'))).right,
+        greaterThan(
+          tester.getRect(find.byKey(const ValueKey('input-cancel'))).right,
+        ),
+      );
+    },
+  );
 
   testWidgets('a long form scrolls above a footer that stays reachable', (
     tester,

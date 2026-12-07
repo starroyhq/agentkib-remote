@@ -1160,7 +1160,7 @@ class _RemoveBadge extends StatelessWidget {
           onTap: onRemove,
           child: Padding(
             padding: const EdgeInsets.all(2),
-            child: enabled ? badge : Opacity(opacity: 0.55, child: badge),
+            child: badge,
           ),
         ),
       ),

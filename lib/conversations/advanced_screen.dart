@@ -17,6 +17,7 @@ import '../ui/inspector_header.dart';
 import '../ui/pickers.dart';
 import '../ui/settings_row.dart';
 import '../ui/sheets.dart';
+import '../ui/solid_surface.dart';
 import '../ui/tokens.dart';
 import 'advanced_settings_draft.dart';
 import 'composer_model_display.dart';
@@ -1397,22 +1398,20 @@ class _GoalSheetState extends State<_GoalSheet> {
                 overflowSpacing: 8,
                 children: [
                   if (paused)
-                    LiquidGlassButton(
+                    AppSolidButton(
                       key: const ValueKey('goal-resume'),
                       id: 'goal-resume',
                       icon: Icons.play_arrow,
-                      sfSymbol: 'play.fill',
                       label: s.resume,
                       onPressed: enabled('resume')
                           ? () => _run('resume')
                           : null,
                     )
                   else if (status == 'active')
-                    LiquidGlassButton(
+                    AppSolidButton(
                       key: const ValueKey('goal-pause'),
                       id: 'goal-pause',
                       icon: Icons.pause,
-                      sfSymbol: 'pause.fill',
                       label: s.pause,
                       onPressed: enabled('pause') ? () => _run('pause') : null,
                     ),

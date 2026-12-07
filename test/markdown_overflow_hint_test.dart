@@ -4,6 +4,7 @@ import 'package:agentkib_remote/l10n/app_localizations.dart';
 import 'package:agentkib_remote/ui/app_theme.dart';
 import 'package:agentkib_remote/ui/markdown.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const _wide = '''
@@ -28,17 +29,29 @@ ok
 ```
 ''';
 
-Future<void> _pump(WidgetTester tester, String text, Brightness brightness) =>
-    tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(brightness),
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: Scaffold(
-          body: Center(child: SizedBox(width: 320, child: SafeMarkdown(text))),
-        ),
+Future<void> _pump(
+  WidgetTester tester,
+  String text,
+  Brightness brightness, {
+  bool reduceTransparency = false,
+  bool highContrast = false,
+}) => tester.pumpWidget(
+  MaterialApp(
+    theme: buildAppTheme(brightness),
+    localizationsDelegates: AppLocalizations.localizationsDelegates,
+    supportedLocales: AppLocalizations.supportedLocales,
+    builder: (context, child) => MediaQuery(
+      data: MediaQuery.of(context).copyWith(highContrast: highContrast),
+      child: LiquidGlassTheme(
+        data: LiquidGlassThemeData(reduceTransparency: reduceTransparency),
+        child: child!,
       ),
-    );
+    ),
+    home: Scaffold(
+      body: Center(child: SizedBox(width: 320, child: SafeMarkdown(text))),
+    ),
+  ),
+);
 
 List<HorizontalOverflowHintState> _hints(WidgetTester tester) => tester
     .stateList<HorizontalOverflowHintState>(find.byType(HorizontalOverflowHint))
@@ -78,4 +91,52 @@ void main() {
     await tester.pumpAndSettle();
     expect(_hints(tester).map((hint) => hint.more), [false, false]);
   });
+
+  for (final highContrast in [false, true]) {
+    testWidgets('removes the overflow mask and keeps scrolling position with '
+        '${highContrast ? 'high contrast' : 'reduced transparency'}', (
+      tester,
+    ) async {
+      final hint = find.byType(HorizontalOverflowHint);
+      ScrollPosition position() => tester
+          .stateList<ScrollableState>(find.byType(Scrollable))
+          .map((state) => state.position)
+          .singleWhere(
+            (position) =>
+                position.axis == Axis.horizontal &&
+                position.maxScrollExtent > 0,
+          );
+      final mask = find.descendant(of: hint, matching: find.byType(ShaderMask));
+      await _pump(tester, _wide, Brightness.light);
+      await tester.pumpAndSettle();
+      expect(mask, findsOneWidget);
+      final halfway = position().maxScrollExtent / 2;
+      position().jumpTo(halfway);
+      await tester.pumpAndSettle();
+      expect(position().pixels, halfway);
+
+      await _pump(
+        tester,
+        _wide,
+        Brightness.light,
+        reduceTransparency: !highContrast,
+        highContrast: highContrast,
+      );
+      await tester.pumpAndSettle();
+      expect(mask, findsNothing);
+      expect(
+        find.descendant(
+          of: hint,
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is ColoredBox &&
+                widget.color == AppColors.light.textTertiary,
+          ),
+        ),
+        findsOneWidget,
+      );
+      expect(_hints(tester).single.more, isTrue);
+      expect(position().pixels, halfway);
+    });
+  }
 }

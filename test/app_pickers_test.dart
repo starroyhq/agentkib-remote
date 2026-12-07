@@ -1,3 +1,4 @@
+import 'package:agentkib_remote/ui/app_theme.dart';
 import 'package:agentkib_remote/ui/pickers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
@@ -61,6 +62,17 @@ void main() {
 
   testWidgets('a field without a handler cannot open its menu', (tester) async {
     await mount(tester, value: 'a');
+    expect(
+      find.descendant(
+        of: find.byType(AppPickerField<String>),
+        matching: find.byType(Opacity),
+      ),
+      findsNothing,
+    );
+    expect(
+      tester.widget<Text>(find.text('Alpha')).style!.color,
+      AppColors.light.textTertiary,
+    );
     await tester.tap(find.text('Alpha'));
     await tester.pumpAndSettle();
     expect(find.text('Beta'), findsNothing);

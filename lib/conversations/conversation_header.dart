@@ -217,7 +217,9 @@ class ConversationHeaderBackdrop extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final background = Theme.of(context).scaffoldBackgroundColor;
+    final theme = Theme.of(context);
+    final background = theme.scaffoldBackgroundColor;
+    final opaque = LiquidGlassTheme.modeOf(context) == LiquidGlassMode.opaque;
     return Positioned(
       top: 0,
       left: 0,
@@ -239,16 +241,25 @@ class ConversationHeaderBackdrop extends StatelessWidget {
                 color: background,
                 child: SizedBox(height: headerBottom, width: double.infinity),
               ),
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [background, background.withValues(alpha: 0)],
+              if (opaque)
+                ColoredBox(
+                  color: theme.dividerColor,
+                  child: SizedBox(
+                    height: 1 / MediaQuery.devicePixelRatioOf(context),
+                    width: double.infinity,
                   ),
+                )
+              else
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [background, background.withValues(alpha: 0)],
+                    ),
+                  ),
+                  child: const SizedBox(height: 16, width: double.infinity),
                 ),
-                child: const SizedBox(height: 16, width: double.infinity),
-              ),
             ],
           ),
         ),

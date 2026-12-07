@@ -552,7 +552,17 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('终端占用中'), findsOneWidget);
-      expect(find.byType(QuestionPreviewBlock), findsNWidgets(2));
+      final previews = find.byType(QuestionPreviewBlock);
+      expect(previews, findsNWidgets(2));
+      expect(
+        find.descendant(of: previews, matching: find.byType(Opacity)),
+        findsNothing,
+      );
+      for (final text in tester.widgetList<SelectableText>(
+        find.descendant(of: previews, matching: find.byType(SelectableText)),
+      )) {
+        expect(text.style!.color, AppColors.light.textTertiary);
+      }
       expect(find.byKey(const ValueKey('question-note-grouping')), findsNothing);
       expect(find.byKey(const ValueKey('card-terminal-handover')), findsOneWidget);
     },

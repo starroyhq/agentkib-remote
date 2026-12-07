@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
 import 'duo_layout.dart';
+import 'solid_surface.dart';
 import 'status_tag.dart';
 import 'tokens.dart';
 
@@ -97,10 +98,17 @@ Future<T?> showEditorPopup<T>(
           builder: builder,
         ),
       );
+      final rootGlass = LiquidGlassTheme.of(context);
       return themes.wrap(
         localGlass == null
             ? popup
-            : LiquidGlassTheme(data: localGlass, child: popup),
+            : LiquidGlassTheme(
+                data: localGlass.copyWith(
+                  reduceTransparency: rootGlass.reduceTransparency,
+                  reduceMotion: rootGlass.reduceMotion,
+                ),
+                child: popup,
+              ),
       );
     },
   );
@@ -234,9 +242,10 @@ class _EditorPopupState extends State<_EditorPopup>
     label:
         widget.semanticLabel ?? MaterialLocalizations.of(context).dialogLabel,
     child: TextFieldTapRegion(
-      child: LiquidGlassSurface(
+      child: AppSolidSurface(
         key: const ValueKey('editor-popup-surface'),
         radius: widget.anchorContext == null ? AppRadius.xl : AppRadius.lg,
+        allowGlassControls: true,
         child: Material(
           type: MaterialType.transparency,
           child: widget.anchorContext != null

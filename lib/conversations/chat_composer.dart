@@ -174,6 +174,7 @@ class ChatComposer extends StatefulWidget {
 
 class _ChatComposerState extends State<ChatComposer> {
   final _focus = FocusNode();
+  final _editorSurfaceContent = GlobalKey();
   // Graft the editor subtree when accessibility settings remove its animation
   // wrapper, rather than replacing a focused native text input.
   final _contentKey = GlobalKey();
@@ -540,7 +541,7 @@ class _ChatComposerState extends State<ChatComposer> {
                 key: const ValueKey('composer-surface'),
                 radius: AppRadius.xl,
                 padding: EdgeInsets.all(_expanded ? 8 : 4),
-                child: editor,
+                child: KeyedSubtree(key: _editorSurfaceContent, child: editor),
               ),
             ),
           ),

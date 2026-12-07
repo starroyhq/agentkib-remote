@@ -1454,11 +1454,7 @@ void main() {
       await tester.pumpAndSettle();
       // Choices reach the composer only through "Add".
       expect(picker.controller.resourceIds, isEmpty);
-      tester
-          .widget<LiquidGlassButton>(
-            find.byKey(const ValueKey('resources-add')),
-          )
-          .onPressed!();
+      await tester.tap(find.byKey(const ValueKey('resources-add')));
       await tester.pumpAndSettle();
       expect(find.byType(ResourcePicker), findsNothing);
       expect(picker.controller.resourceIds, ['resource-one']);

@@ -73,6 +73,7 @@ Future<GoRouter> _mount(
   Locale locale = const Locale('en'),
   ThemeMode mode = ThemeMode.light,
   String location = ComputersScreen.path,
+  bool reduceTransparency = true,
 }) async {
   final router = GoRouter(
     initialLocation: location,
@@ -120,8 +121,8 @@ Future<GoRouter> _mount(
         ],
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         builder: (_, child) => LiquidGlassTheme(
-          data: const LiquidGlassThemeData(
-            reduceTransparency: true,
+          data: LiquidGlassThemeData(
+            reduceTransparency: reduceTransparency,
             reduceMotion: true,
           ),
           child: child!,
@@ -263,15 +264,14 @@ void main() {
     final (host, client) = await _pairHost();
     await _mount(tester, host);
     await _openPairing(tester);
-    final submit = find.byKey(const ValueKey('pair-submit'));
-    expect(tester.widget<LiquidGlassButton>(submit).onPressed, isNull);
+    expect(sheetActionEnabled(tester, 'pair-submit'), isFalse);
     await tester.enterText(find.byKey(const ValueKey('pair-code')), '123');
     await tester.pump();
-    expect(tester.widget<LiquidGlassButton>(submit).onPressed, isNull);
+    expect(sheetActionEnabled(tester, 'pair-submit'), isFalse);
     await tester.enterText(find.byKey(const ValueKey('pair-code')), '12345678');
     await tester.enterText(find.byKey(const ValueKey('pair-name')), '  ');
     await tester.pump();
-    expect(tester.widget<LiquidGlassButton>(submit).onPressed, isNull);
+    expect(sheetActionEnabled(tester, 'pair-submit'), isFalse);
     expect(
       find.text(lookupAppLocalizations(const Locale('en')).nameRequired),
       findsOneWidget,
@@ -520,18 +520,40 @@ void main() {
     tester,
   ) async {
     mockScanner(authorized: true);
-    await _mount(tester, HostRepository(MemorySecrets()));
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await _mount(
+      tester,
+      HostRepository(MemorySecrets()),
+      reduceTransparency: false,
+    );
     await tester.tap(find.byKey(const ValueKey('onboarding-scan')));
     await tester.pumpAndSettle();
     final o = lookupAppLocalizations(const Locale('en'));
     expect(find.text(o.cameraUnavailableTitle), findsNothing);
     expect(find.text(o.scanTitle), findsOneWidget);
+    final hint = find.byKey(const ValueKey('scanner-hint-capsule'));
+    Color? hintFill() =>
+        (tester.widget<Container>(hint).decoration as BoxDecoration).color;
+    expect(hintFill(), Colors.black.withValues(alpha: .68));
+    final whiteBackdrop = Color.alphaBlend(hintFill()!, Colors.white);
+    expect(1.05 / (whiteBackdrop.computeLuminance() + .05), greaterThan(7));
+    for (final text in [o.scanTitle, o.scanAuto]) {
+      expect(tester.widget<Text>(find.text(text)).style?.color, Colors.white);
+    }
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(highContrast: true);
+    await tester.pumpAndSettle();
+    expect(hintFill(), Colors.black);
     final scanner = tester.widget<MobileScanner>(find.byType(MobileScanner));
     scanner.onDetect!(
       BarcodeCapture(barcodes: [const Barcode(rawValue: 'not-a-computer')]),
     );
     await tester.pump();
     expect(find.text(o.invalidQr), findsOneWidget);
+    expect(
+      tester.widget<Text>(find.text(o.invalidQr)).style?.color,
+      Colors.white,
+    );
     expect(find.byType(ScannerScreen), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('scanner-manual')));
     await tester.pumpAndSettle();
