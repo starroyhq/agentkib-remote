@@ -19,9 +19,9 @@ void main() {
         ),
       );
       final unconfirmed = colors.status(AppStatus.verify.tone);
-      expect(unconfirmed.main, colors.waiting.main);
-      expect(unconfirmed.text, colors.waiting.text);
-      expect(unconfirmed.main, isNot(colors.verify.main));
+      expect(unconfirmed, colors.waiting);
+      expect(colors.verify, colors.waiting);
+      expect(unconfirmed.main, isNot(colors.accentPurple));
     });
   }
 }

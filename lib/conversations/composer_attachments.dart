@@ -1196,7 +1196,7 @@ Color attachmentAccentColor(BuildContext context, AttachmentIconKind kind) {
     AttachmentIconKind.pdf => colors.failed.main,
     AttachmentIconKind.archive || AttachmentIconKind.presentation =>
       colors.waiting.text,
-    AttachmentIconKind.audio || AttachmentIconKind.video => colors.verify.main,
+    AttachmentIconKind.audio || AttachmentIconKind.video => colors.accentPurple,
     AttachmentIconKind.image => colors.running.text,
     _ => colors.textSecondary,
   };

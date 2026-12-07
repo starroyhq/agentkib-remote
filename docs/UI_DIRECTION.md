@@ -25,7 +25,7 @@
 | `background` | #F2F2F5 | #000000 | 页面底色 |
 | `surface` | #FFFFFF | #1C1C1E | 卡片、分组列表 |
 | `surface2` | #F2F2F5 | #2C2C2E | 卡片内的次级底色：命令框、选项 |
-| `textPrimary` / `textSecondary` / `textTertiary` | #0B0B0C / #6B6B72 / #A1A1A8 | #F5F5F7 / #A1A1A8 / #6B6B72 | 主文字 / 次要文字 / 辅助说明 |
+| `textPrimary` / `textSecondary` / `textTertiary` | #0B0B0C / #58585F / #696970 | #F5F5F7 / #AEAEB6 / #9898A0 | 主文字 / 次要文字 / 辅助说明 |
 | `separator` | #E5E5EA | #38383A | 分隔线 |
 | `prominent` / `onProminent` | #0B0B0C / #FFFFFF | #F5F5F7 / #0B0B0C | 实心主按钮 |
 
@@ -37,7 +37,7 @@
 | 蓝 `running` | 运行中 | 环形转圈，减少动效时静止 |
 | 绿 `completed` | 已完成；电脑在线 | 正常结束或可用 |
 | 红 `failed` | 失败、高风险 | 失败原因可查看；风险由电脑判定 |
-| 紫 `verify` | 待核对 | 结果未知，先核对，绝不自动重发 |
+| 琥珀 `verify` | 待核对 / 结果未确认 | 与 `waiting` 同色系；结果未知先核对，绝不自动重发（附件与子代理识别紫用 `accentPurple`） |
 | 灰 `neutral` | 空闲、离线、低风险 | 无需处理 |
 
 - 状态必须带文字：`StatusTag`、`StatusStrip`、`ComputerSwitcher` 都显示状态文字，并以同一文字作语义标签。
