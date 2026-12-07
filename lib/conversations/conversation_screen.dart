@@ -53,6 +53,7 @@ import '../ui/tokens.dart';
 import 'interaction_screen.dart';
 import 'message_images.dart';
 import 'photo_picking.dart';
+import 'photo_uploads.dart';
 import 'policy_labels.dart';
 import 'queue_dock.dart';
 import 'sent_attachments.dart';
@@ -1338,24 +1339,12 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           context,
           () => pickPhotos(ImagePicker(), camera: choice == 'add-camera'),
         );
-        if (!mounted || !controller.valid || photos == null) return;
-        // One upload runs at a time; failed photos remain on the strip to retry.
-        for (final photo in photos) {
-          final compressed = await photoWasCompressed(photo);
-          final length = await photo.length();
-          final preview = await _imagePreviewForXFile(photo);
-          if (!mounted || !controller.valid) return;
-          final uploaded = await controller.startUpload(
-            photo.name,
-            photo.mimeType ?? attachmentMime(photo.name),
-            openStream: () => photo.openRead(),
-            size: length,
-            compressed: compressed,
-            previewFilePath: preview.filePath,
-            previewBytes: preview.bytes,
-          );
-          if (!uploaded) return;
-        }
+        if (photos == null) return;
+        await uploadPickedPhotos(
+          controller,
+          photos,
+          proceed: () => mounted && controller.valid,
+        );
       case 'add-resources':
         await _resources();
       case 'add-history':
@@ -1389,53 +1378,17 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
 
   VoidCallback? _firstMessageListener;
 
-  /// Resolves a memory-safe thumbnail source for [image]: uses its file path
-  /// directly when the file exists on disk so full photo bytes are never held
-  /// in Dart memory, and falls back to a downscaled thumbnail PNG only for
-  /// in-memory [XFile] instances without an on-disk path.
-  Future<({String? filePath, Uint8List? bytes})> _imagePreviewForXFile(
-    XFile image,
-  ) async {
-    final path = image.path;
-    if (path.isNotEmpty && File(path).existsSync()) {
-      return (filePath: path, bytes: null);
-    }
-    try {
-      final raw = await image.readAsBytes();
-      if (raw.length <= 256 * 1024) {
-        return (filePath: null, bytes: raw);
-      }
-      final thumb = await buildAttachmentImageThumbnailBytes(raw);
-      return (filePath: null, bytes: thumb);
-    } catch (_) {
-      return (filePath: null, bytes: null);
-    }
-  }
-
   /// Uploads the images chosen with the new conversation, then sends the
   /// first message with them, unless the person changed the draft meanwhile.
   Future<void> _uploadFirstImages(String message) async {
-    if (!await _whenUploadable()) return;
-    for (final image in widget.firstImages) {
-      if (!mounted || !controller.valid || composer.text != message) return;
-      final compressed = await photoWasCompressed(image);
-      final length = await image.length();
-      final preview = await _imagePreviewForXFile(image);
-      if (!mounted || !controller.valid || composer.text != message) return;
-      final uploaded = await controller.startUpload(
-        image.name,
-        image.mimeType ?? attachmentMime(image.name),
-        openStream: () => image.openRead(),
-        size: length,
-        compressed: compressed,
-        previewFilePath: preview.filePath,
-        previewBytes: preview.bytes,
-      );
-      if (!uploaded) return;
-    }
-    if (mounted && controller.valid && composer.text == message) {
-      _sendFirstMessage(message);
-    }
+    bool proceed() => mounted && controller.valid && composer.text == message;
+    final uploaded = await uploadHandedOffPhotos(
+      controller,
+      widget.firstImages,
+      ready: _whenUploadable,
+      proceed: proceed,
+    );
+    if (uploaded && proceed()) _sendFirstMessage(message);
   }
 
   VoidCallback? _uploadableListener;
