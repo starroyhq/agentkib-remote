@@ -53,7 +53,12 @@ struct ComputerActivityAttributes: ActivityAttributes {
       need = try? values.decode(Need.self, forKey: .need)
       startedAt = try values.decode(Double.self, forKey: .startedAt)
       endedAt = try values.decodeIfPresent(Double.self, forKey: .endedAt)
-      activityEnvelope = try? values.decode(String.self, forKey: .activityEnvelope)
+      // Only a supplied category that we cannot decode invalidates the details.
+      if need == nil, values.contains(.need), try values.decodeNil(forKey: .need) == false {
+        activityEnvelope = nil
+      } else {
+        activityEnvelope = try? values.decode(String.self, forKey: .activityEnvelope)
+      }
     }
   }
 

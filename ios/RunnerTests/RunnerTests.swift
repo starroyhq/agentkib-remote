@@ -30,6 +30,18 @@ final class ComputerActivityAttributesTests: XCTestCase {
     XCTAssertEqual(try encodedKeys(state), ["running", "waiting", "startedAt", "endedAt"])
   }
 
+  func testAbsentOrNullCategoryPreservesActivityEnvelope() throws {
+    for category in ["", #", "need": null"#] {
+      let payload =
+        #"{"running":1,"waiting":0,"startedAt":100,"activityEnvelope":"opaque""# + category + "}"
+      let state = try JSONDecoder().decode(State.self, from: Data(payload.utf8))
+
+      XCTAssertNil(state.need)
+      XCTAssertEqual(state.activityEnvelope, "opaque")
+      XCTAssertEqual(try encodedKeys(state), ["running", "waiting", "startedAt", "activityEnvelope"])
+    }
+  }
+
   func testDelegationCategoryIsRecognized() throws {
     let state = try JSONDecoder().decode(
       State.self,
