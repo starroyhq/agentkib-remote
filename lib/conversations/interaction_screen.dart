@@ -312,7 +312,8 @@ class _QuestionSheetState extends State<_QuestionSheet> {
         ? RequestCardState.expired
         : questionCardState(widget.controller, widget.request);
     final open =
-        state == RequestCardState.pending &&
+        (state == RequestCardState.pending ||
+            state == RequestCardState.notDelivered) &&
         widget.controller.questionCurrent(widget.request);
     final allowNotes = open && widget.controller.supportsAnswerNotes;
     final interaction = widget.controller.questionInteraction(widget.request);
@@ -376,14 +377,17 @@ class _QuestionSheetState extends State<_QuestionSheet> {
           ].join(' · '),
           trailing: StatusTag(
             switch (state) {
-              RequestCardState.pending => AppStatus.waiting,
+              RequestCardState.pending ||
+              RequestCardState.notDelivered => AppStatus.waiting,
               RequestCardState.checking => AppStatus.verify,
               _ => AppStatus.idle,
             },
             label: switch (state) {
-              RequestCardState.pending => s.awaitingAnswer,
+              RequestCardState.pending ||
+              RequestCardState.notDelivered => s.awaitingAnswer,
               RequestCardState.readOnly => s.readOnly,
               RequestCardState.expired => s.requestExpired,
+              RequestCardState.handledElsewhere => s.questionHandledElsewhere,
               RequestCardState.checking =>
                 widget.controller.questionUnconfirmed(widget.request)
                     ? s.outcomeUnconfirmed

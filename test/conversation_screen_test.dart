@@ -1923,10 +1923,8 @@ void main() {
       final card = find.byKey(const ValueKey('history-question:ask-1'));
       expect(card, findsOneWidget);
       expect(find.text('Question answered'), findsOneWidget);
-      expect(find.text('Tool rows'), findsOneWidget);
-      expect(find.text('Compare before and after'), findsOneWidget);
-      expect(find.byIcon(Icons.check), findsOneWidget);
-      expect(find.byIcon(Icons.check_box), findsNWidgets(2));
+      expect(find.textContaining('Tool rows'), findsOneWidget);
+      expect(find.textContaining('Compare before and after'), findsOneWidget);
       expect(find.text('Before question'), findsOneWidget);
       expect(find.text('After question'), findsOneWidget);
       expect(find.text('Inserted mid-turn note'), findsOneWidget);
@@ -1941,6 +1939,19 @@ void main() {
       expect(
         tester.getTopLeft(find.text('After question')).dy,
         lessThan(tester.getTopLeft(find.text('Inserted mid-turn note')).dy),
+      );
+      await tester.tap(
+        find.descendant(
+          of: card,
+          matching: find.byKey(const ValueKey('history-question-toggle')),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Tool rows'), findsOneWidget);
+      expect(find.text('Compare before and after'), findsOneWidget);
+      expect(
+        find.descendant(of: card, matching: find.byIcon(Icons.check)),
+        findsNWidgets(4),
       );
     },
   );

@@ -24,13 +24,19 @@ RequestCardState approvalCardState(
   ApprovalChoices choices,
 ) {
   if (c.approvalChecking(request)) return RequestCardState.checking;
+  if (c.approvalHandledElsewhere(request)) {
+    return RequestCardState.handledElsewhere;
+  }
   if (c.approvalExpired(request) ||
       c.valid && c.live != null && !c.approvalPending(request)) {
     return RequestCardState.expired;
   }
-  return c.approvalOffered(request) && choices.canDecide
-      ? RequestCardState.pending
-      : RequestCardState.readOnly;
+  if (c.approvalOffered(request) && choices.canDecide) {
+    return c.approvalNotDelivered(request)
+        ? RequestCardState.notDelivered
+        : RequestCardState.pending;
+  }
+  return RequestCardState.readOnly;
 }
 
 RequestCardState questionCardState(
@@ -38,13 +44,19 @@ RequestCardState questionCardState(
   UserQuestionRequest request,
 ) {
   if (c.questionChecking(request)) return RequestCardState.checking;
+  if (c.questionHandledElsewhere(request)) {
+    return RequestCardState.handledElsewhere;
+  }
   if (c.questionExpired(request) ||
       c.valid && c.live != null && !c.questionPending(request)) {
     return RequestCardState.expired;
   }
-  return c.questionOffered(request)
-      ? RequestCardState.pending
-      : RequestCardState.readOnly;
+  if (c.questionOffered(request)) {
+    return c.questionNotDelivered(request)
+        ? RequestCardState.notDelivered
+        : RequestCardState.pending;
+  }
+  return RequestCardState.readOnly;
 }
 
 String? interactionSummary(PendingInteraction? interaction) {

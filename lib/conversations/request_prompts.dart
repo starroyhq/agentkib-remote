@@ -38,7 +38,8 @@ class ApprovalPrompt extends StatelessWidget {
     final once = choices.once;
     final state = approvalCardState(controller, approval, choices);
     final active =
-        state == RequestCardState.pending &&
+        (state == RequestCardState.pending ||
+            state == RequestCardState.notDelivered) &&
         controller.approvalCurrent(approval);
     final terminalOccupied =
         isTerminalClaudeSession(controller) &&
@@ -252,7 +253,8 @@ class QuestionPrompt extends StatelessWidget {
         answerable ||
         ((terminalOwned || state == RequestCardState.readOnly) && observed);
     final canAnswerNow =
-        state == RequestCardState.pending &&
+        (state == RequestCardState.pending ||
+            state == RequestCardState.notDelivered) &&
         controller.questionCurrent(question) &&
         answerable;
     final allowAnswerNotes = canAnswerNow && controller.supportsAnswerNotes;
@@ -318,11 +320,13 @@ class QuestionPrompt extends StatelessWidget {
       risk: interactionRiskTag(context, interaction),
       onSubmitWithNotes: (answers, answerNotes) =>
           onAnswer(answers, decision, answerNotes: answerNotes),
+      onSelectionChanged: () => controller.clearQuestionNotDelivered(question),
       onCustomAnswer: canAnswerNow ? showDetails : null,
       onDetails:
           !terminalOwned &&
               (state == RequestCardState.readOnly ||
-                  state == RequestCardState.expired)
+                  state == RequestCardState.expired ||
+                  state == RequestCardState.handledElsewhere)
           ? showDetails
           : null,
       stateMessage: state == RequestCardState.checking
