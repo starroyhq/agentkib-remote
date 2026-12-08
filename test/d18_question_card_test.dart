@@ -11,6 +11,8 @@ import 'package:agentkib_remote/ui/app_theme.dart';
 import 'package:agentkib_remote/ui/question_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 
 import 'support/fakes.dart';
 
@@ -702,7 +704,9 @@ void main() {
           findsNothing,
         );
 
-        // 3. Unregistered client-invented codes must never map to handledElsewhere.
+        // 3. Local SDK duplicate-submission guard (`interaction_already_submitted`)
+        // means this device already had its decision accepted elsewhere (e.g.
+        // inbox or lock screen): lock the stale card without 未送达 or 已在别处处理.
         client.onAnswer = () async => throw ApiException(
           'interaction_already_submitted',
           statusCode: 409,
@@ -715,10 +719,171 @@ void main() {
           }),
           throwsA(isA<ApiException>()),
         );
+        expect(controller.questionResolved(req), isTrue);
+        expect(controller.questionCurrent(req), isFalse);
+        expect(controller.questionNotDelivered(req), isFalse);
+        expect(questionCardState(controller, req), RequestCardState.expired);
+        expect(
+          questionCardState(controller, req),
+          isNot(RequestCardState.notDelivered),
+        );
         expect(
           questionCardState(controller, req),
           isNot(RequestCardState.handledElsewhere),
         );
+      },
+    );
+
+    testWidgets(
+      'accepting a question from another entry locks the stale card without 未送达 or 已在别处处理 and keeps total POSTs at 1',
+      (tester) async {
+        final req = UserQuestionRequest.fromJson({
+          'requestId': 'q-shared',
+          'turnId': 'turn-shared',
+          'method': 'claude/AskUserQuestion',
+          'supported': true,
+          'questions': [
+            {
+              'id': 'q1',
+              'header': '门禁',
+              'question': '继续合并吗？',
+              'multiSelect': false,
+              'allowCustom': false,
+              'options': [
+                {'label': '继续'},
+                {'label': '暂停'},
+              ],
+            },
+          ],
+        });
+        final session = testSession(agent: 'claude-code');
+        final liveJson = {
+          ...idleLive(4).json,
+          'sessionId': session.id,
+          'runtimeBootId': 'rt-shared',
+          'status': 'waiting-input',
+          'turnId': 'turn-shared',
+          'questions': [req.json],
+        };
+        final accessJson = approvedAccess().json;
+        var answerPosts = 0;
+        http.Response jsonRes(Object data) => http.Response(
+          jsonEncode(data),
+          200,
+          headers: const {'content-type': 'application/json'},
+        );
+        final mockHttp = MockClient((request) async {
+          final path = request.url.path.replaceFirst('/api/web/v1/', '');
+          if (path == 'info') {
+            return jsonRes({
+              'protocolVersion': 2,
+              'transport': 'local',
+              'experimentalEnabled': true,
+            });
+          }
+          if (path == 'access') return jsonRes(accessJson);
+          if (path == 'catalog') {
+            return jsonRes({
+              'sessions': [session.json],
+              'workspaces': [
+                {'id': 'workspace-test', 'name': 'Synthetic'},
+              ],
+            });
+          }
+          if (path == 'live') return jsonRes(liveJson);
+          if (path == 'answer' && request.method == 'POST') {
+            answerPosts++;
+            return jsonRes({'accepted': true});
+          }
+          return jsonRes({});
+        });
+
+        final host = HostRepository(
+          MemorySecrets(),
+          clientFactory: (conn, creds, pending) => AgentKibClient(
+            connection: conn,
+            httpClient: mockHttp,
+            credentialStore: creds,
+            pendingStore: pending,
+          ),
+        );
+        addTearDown(host.dispose);
+        await host.connect('https://d18.example.test', name: 'Mac');
+        final controller = ConversationController(
+          host,
+          session,
+          loadHistory: false,
+          watch: false,
+        );
+        addTearDown(controller.dispose);
+        await controller.initialize();
+        controller.connected = true;
+
+        // 1. Another surface (e.g. inbox / action panel / lock screen) submits
+        // the same question via the shared AgentKibClient and gets accepted.
+        final firstResult = await host.client!.answer(
+          controller.controlContext,
+          question: req,
+          answers: const {
+            'q1': ['继续'],
+          },
+        );
+        expect(firstResult.accepted, isTrue);
+        expect(answerPosts, 1);
+
+        // 2. Conversation page still holds the stale live snapshot containing req.
+        await tester.pumpWidget(
+          _app(
+            AnimatedBuilder(
+              animation: controller,
+              builder: (_, _) => QuestionPrompt(
+                controller: controller,
+                question: req,
+                title: '提问',
+                subtitle: 'Claude Code',
+                onAnswer: (answers, decision, {answerNotes}) async {},
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 3. Submitting from the stale conversation controller hits the SDK's
+        // local duplicate guard: total POSTs stay at 1, card locks cleanly.
+        await expectLater(
+          controller.answer(req, const {
+            'q1': ['暂停'],
+          }),
+          throwsA(
+            isA<ApiException>().having(
+              (e) => e.code,
+              'code',
+              'interaction_already_submitted',
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(answerPosts, 1);
+        expect(controller.questionResolved(req), isTrue);
+        expect(controller.questionCurrent(req), isFalse);
+        expect(controller.questionNotDelivered(req), isFalse);
+        expect(questionCardState(controller, req), RequestCardState.expired);
+        expect(activeLiveQuestions(controller), isEmpty);
+        expect(
+          find.byKey(const ValueKey('question-not-delivered')),
+          findsNothing,
+        );
+        expect(find.text('未送达'), findsNothing);
+        expect(find.text('已在别处处理'), findsNothing);
+        expect(
+          find.byKey(const ValueKey('request-handled-elsewhere')),
+          findsNothing,
+        );
+        final submit = tester.widget<FilledButton>(
+          find.byKey(const ValueKey('question-submit')),
+        );
+        expect(submit.onPressed, isNull);
       },
     );
   });

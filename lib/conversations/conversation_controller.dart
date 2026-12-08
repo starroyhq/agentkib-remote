@@ -3783,6 +3783,9 @@ class ConversationController extends ChangeNotifier {
         AgentKibRemoteContract.remoteErrorCodes['interactionExpired']!;
     final notDispatched =
         AgentKibRemoteContract.remoteControlOutcomes['notDispatched']!;
+    // Local guard thrown by AgentKibClient._control when this device already
+    // got the same interaction accepted via another entry (not a remote error).
+    const localAlreadySubmitted = 'interaction_already_submitted';
     _notDeliveredInteractions.remove(key);
     try {
       final result = await action(context);
@@ -3793,9 +3796,13 @@ class ConversationController extends ChangeNotifier {
       return result;
     } on ApiException catch (error) {
       // Check error code before controlOutcome: host interaction_expired
-      // refusals also carry controlOutcome: not-dispatched.
+      // refusals and the local SDK duplicate-submission guard both carry
+      // controlOutcome: not-dispatched.
       if (valid && error.code == interactionExpired) {
         _expiredInteractions[key] = binding;
+      } else if (valid && error.code == localAlreadySubmitted) {
+        _finishedInteractions.add(key);
+        _notDeliveredInteractions.remove(key);
       } else if (valid && error.outcomeUnknown && error.requestId != null) {
         _interactionReceipts[key] = (id: error.requestId!, unconfirmed: false);
         if (watch && !connectionRestoring) _controlRefresh = true;
