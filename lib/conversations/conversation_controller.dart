@@ -704,9 +704,10 @@ class ConversationController extends ChangeNotifier {
   // Only native request identities are kept. Answers and approval parameters
   // never become part of a receipt record.
   final _finishedInteractions = <(String, Object, String)>{};
-  final _expiredInteractions = <(String, Object, String), (int, Object?)>{};
+  final _expiredInteractions =
+      <(String, Object, String), ({(int, Object?) binding, JsonMap json})>{};
   final _handledElsewhereInteractions =
-      <(String, Object, String), (int, Object?)>{};
+      <(String, Object, String), ({(int, Object?) binding, JsonMap json})>{};
   final _retainedApprovals =
       <(String, Object, String), ({
         Approval request,
@@ -721,7 +722,8 @@ class ConversationController extends ChangeNotifier {
         (int, Object?) binding,
         Timer timer,
       })>{};
-  final _dismissedTerminalInteractions = <(String, Object, String), Object?>{};
+  final _dismissedTerminalInteractions =
+      <(String, Object, String), ({Object? bootId, JsonMap json})>{};
   final _notDeliveredInteractions = <(String, Object, String)>{};
   final _interactionReceipts =
       <(String, Object, String), ({String id, bool unconfirmed})>{};
@@ -1414,9 +1416,71 @@ class ConversationController extends ChangeNotifier {
   void _changed() {
     if (_disposed || _disposeAfterModel) return;
     _retireConfirmedSubmissions();
-    _pruneRetainedInteractionsFromHistory();
+    _pruneRetainedInteractions();
     notifyListeners();
     _scheduleConnectedRefresh();
+  }
+
+  Object? _liveBootId(
+    LiveState snapshot, {
+    Approval? approval,
+    UserQuestionRequest? question,
+  }) {
+    if (approval != null) {
+      final boot = snapshot
+          .interactionFor(
+            InteractionKind.approval,
+            approval.requestId,
+            approval.turnId,
+          )
+          ?.binding
+          .runtimeBootId;
+      if (boot != null) return boot;
+    }
+    if (question != null) {
+      final boot = snapshot
+          .interactionFor(
+            InteractionKind.question,
+            question.requestId,
+            question.turnId,
+          )
+          ?.binding
+          .runtimeBootId;
+      if (boot != null) return boot;
+    }
+    return snapshot.json['runtimeBootId'];
+  }
+
+  bool _bindingMatchesCurrentLive(
+    (int, Object?) binding, {
+    Approval? approval,
+    UserQuestionRequest? question,
+  }) {
+    final current = live;
+    if (current == null ||
+        _liveBootId(current, approval: approval, question: question) !=
+            binding.$2) {
+      return false;
+    }
+    if (approval != null &&
+        current.approvals.any(
+          (item) =>
+              item.requestId == approval.requestId &&
+              item.turnId == approval.turnId &&
+              !sameJson(item.json, approval.json),
+        )) {
+      return false;
+    }
+    if (question != null &&
+        current.questions.any(
+          (item) =>
+              item.requestId == question.requestId &&
+              item.turnId == question.turnId &&
+              !sameJson(item.json, question.json),
+        )) {
+      return false;
+    }
+    return true;
   }
 
   static bool _isQuestionRecordedInHistory(
@@ -1424,6 +1488,7 @@ class ConversationController extends ChangeNotifier {
     UserQuestionRequest question,
   ) {
     final requestId = question.requestId.toString();
+    if (requestId.isEmpty) return false;
     for (final event in history) {
       final questionnaire = event.questionnaire;
       if (questionnaire == null) continue;
@@ -1433,27 +1498,37 @@ class ConversationController extends ChangeNotifier {
       }
       if (event.turnId != null && event.turnId != question.turnId) continue;
       if (event.id == requestId) return true;
-      if (question.questions.isNotEmpty &&
-          question.questions.length == questionnaire.questions.length &&
-          List.generate(
-            question.questions.length,
-            (index) =>
-                question.questions[index].question ==
-                questionnaire.questions[index].question,
-          ).every((matched) => matched)) {
-        return true;
-      }
     }
     return false;
   }
 
-  void _pruneRetainedInteractionsFromHistory() {
-    if (_retainedQuestions.isEmpty || items.isEmpty) return;
+  void _pruneRetainedInteractions() {
+    for (final entry in _retainedApprovals.entries.toList()) {
+      if (!_bindingMatchesCurrentLive(
+        entry.value.binding,
+        approval: entry.value.request,
+      )) {
+        entry.value.timer.cancel();
+        _retainedApprovals.remove(entry.key);
+      }
+    }
     for (final entry in _retainedQuestions.entries.toList()) {
-      if (_isQuestionRecordedInHistory(items, entry.value.request)) {
+      if (!_bindingMatchesCurrentLive(
+        entry.value.binding,
+        question: entry.value.request,
+      )) {
         entry.value.timer.cancel();
         _retainedQuestions.remove(entry.key);
-        _dismissedTerminalInteractions[entry.key] = entry.value.binding.$2;
+        continue;
+      }
+      if (items.isNotEmpty &&
+          _isQuestionRecordedInHistory(items, entry.value.request)) {
+        entry.value.timer.cancel();
+        _retainedQuestions.remove(entry.key);
+        _dismissedTerminalInteractions[entry.key] = (
+          bootId: entry.value.binding.$2,
+          json: entry.value.request.json,
+        );
       }
     }
   }
@@ -1479,12 +1554,27 @@ class ConversationController extends ChangeNotifier {
     Approval? approval,
     UserQuestionRequest? question,
   }) {
-    if (handledElsewhere) {
-      _handledElsewhereInteractions[key] = binding;
-      _expiredInteractions.remove(key);
-    } else {
-      _expiredInteractions[key] = binding;
-      _handledElsewhereInteractions.remove(key);
+    // Reject stale 409 refusals whose boot or request identity no longer
+    // matches the current live state.
+    if (!_bindingMatchesCurrentLive(
+      binding,
+      approval: approval,
+      question: question,
+    )) {
+      return;
+    }
+    final requestJson = approval?.json ?? question?.json;
+    if (requestJson != null) {
+      if (handledElsewhere) {
+        _handledElsewhereInteractions[key] = (
+          binding: binding,
+          json: requestJson,
+        );
+        _expiredInteractions.remove(key);
+      } else {
+        _expiredInteractions[key] = (binding: binding, json: requestJson);
+        _handledElsewhereInteractions.remove(key);
+      }
     }
     _dismissedTerminalInteractions.remove(key);
     if (approval != null) {
@@ -1492,7 +1582,10 @@ class ConversationController extends ChangeNotifier {
       final timer = Timer(terminalInteractionRetention, () {
         final removed = _retainedApprovals.remove(key);
         if (removed == null || _disposed || _disposeAfterModel) return;
-        _dismissedTerminalInteractions[key] = removed.binding.$2;
+        _dismissedTerminalInteractions[key] = (
+          bootId: removed.binding.$2,
+          json: removed.request.json,
+        );
         _changed();
       });
       _retainedApprovals[key] = (
@@ -1505,13 +1598,19 @@ class ConversationController extends ChangeNotifier {
     if (question != null) {
       _retainedQuestions.remove(key)?.timer.cancel();
       if (_isQuestionRecordedInHistory(items, question)) {
-        _dismissedTerminalInteractions[key] = binding.$2;
+        _dismissedTerminalInteractions[key] = (
+          bootId: binding.$2,
+          json: question.json,
+        );
         return;
       }
       final timer = Timer(terminalInteractionRetention, () {
         final removed = _retainedQuestions.remove(key);
         if (removed == null || _disposed || _disposeAfterModel) return;
-        _dismissedTerminalInteractions[key] = removed.binding.$2;
+        _dismissedTerminalInteractions[key] = (
+          bootId: removed.binding.$2,
+          json: removed.request.json,
+        );
         _changed();
       });
       _retainedQuestions[key] = (
@@ -3806,45 +3905,97 @@ class ConversationController extends ChangeNotifier {
   bool questionResolved(UserQuestionRequest value) =>
       _finishedInteractions.contains(('answer', value.requestId, value.turnId));
   List<Approval> get retainedTerminalApprovals => [
-    for (final entry in _retainedApprovals.values) entry.request,
+    for (final entry in _retainedApprovals.values)
+      if (_bindingMatchesCurrentLive(entry.binding, approval: entry.request))
+        entry.request,
   ];
 
   List<UserQuestionRequest> get retainedTerminalQuestions => [
-    for (final entry in _retainedQuestions.values) entry.request,
+    for (final entry in _retainedQuestions.values)
+      if (_bindingMatchesCurrentLive(entry.binding, question: entry.request))
+        entry.request,
   ];
 
   bool approvalDismissed(Approval value) {
-    final key = ('approve', value.requestId, value.turnId);
-    return _dismissedTerminalInteractions.containsKey(key) &&
-        _dismissedTerminalInteractions[key] == live?.json['runtimeBootId'];
+    final recorded =
+        _dismissedTerminalInteractions[('approve', value.requestId, value.turnId)];
+    return recorded != null &&
+        live != null &&
+        recorded.bootId == _liveBootId(live!, approval: value) &&
+        sameJson(recorded.json, value.json);
   }
 
   bool questionDismissed(UserQuestionRequest value) {
+    final recorded =
+        _dismissedTerminalInteractions[('answer', value.requestId, value.turnId)];
+    return recorded != null &&
+        live != null &&
+        recorded.bootId == _liveBootId(live!, question: value) &&
+        sameJson(recorded.json, value.json);
+  }
+
+  bool approvalExpired(Approval value) {
+    final key = ('approve', value.requestId, value.turnId);
+    final retained = _retainedApprovals[key];
+    if (retained != null &&
+        _bindingMatchesCurrentLive(retained.binding, approval: retained.request) &&
+        sameJson(retained.request.json, value.json)) {
+      return !retained.handledElsewhere;
+    }
+    final recorded = _expiredInteractions[key];
+    return recorded != null &&
+        live != null &&
+        recorded.binding ==
+            (live!.revision, _liveBootId(live!, approval: value)) &&
+        sameJson(recorded.json, value.json);
+  }
+
+  bool questionExpired(UserQuestionRequest value) {
     final key = ('answer', value.requestId, value.turnId);
-    return _dismissedTerminalInteractions.containsKey(key) &&
-        _dismissedTerminalInteractions[key] == live?.json['runtimeBootId'];
+    final retained = _retainedQuestions[key];
+    if (retained != null &&
+        _bindingMatchesCurrentLive(retained.binding, question: retained.request) &&
+        sameJson(retained.request.json, value.json)) {
+      return !retained.handledElsewhere;
+    }
+    final recorded = _expiredInteractions[key];
+    return recorded != null &&
+        live != null &&
+        recorded.binding ==
+            (live!.revision, _liveBootId(live!, question: value)) &&
+        sameJson(recorded.json, value.json);
   }
 
-  bool approvalExpired(Approval value) =>
-      _isExpired(('approve', value.requestId, value.turnId));
-  bool questionExpired(UserQuestionRequest value) =>
-      _isExpired(('answer', value.requestId, value.turnId));
-  bool _isExpired((String, Object, String) key) {
-    final retained = _retainedApprovals[key] ?? _retainedQuestions[key];
-    if (retained != null) return !retained.handledElsewhere;
-    return _expiredInteractions[key] ==
-        (live?.revision, live?.json['runtimeBootId']);
+  bool approvalHandledElsewhere(Approval value) {
+    final key = ('approve', value.requestId, value.turnId);
+    final retained = _retainedApprovals[key];
+    if (retained != null &&
+        _bindingMatchesCurrentLive(retained.binding, approval: retained.request) &&
+        sameJson(retained.request.json, value.json)) {
+      return retained.handledElsewhere;
+    }
+    final recorded = _handledElsewhereInteractions[key];
+    return recorded != null &&
+        live != null &&
+        recorded.binding ==
+            (live!.revision, _liveBootId(live!, approval: value)) &&
+        sameJson(recorded.json, value.json);
   }
 
-  bool approvalHandledElsewhere(Approval value) =>
-      _isHandledElsewhere(('approve', value.requestId, value.turnId));
-  bool questionHandledElsewhere(UserQuestionRequest value) =>
-      _isHandledElsewhere(('answer', value.requestId, value.turnId));
-  bool _isHandledElsewhere((String, Object, String) key) {
-    final retained = _retainedApprovals[key] ?? _retainedQuestions[key];
-    if (retained != null) return retained.handledElsewhere;
-    return _handledElsewhereInteractions[key] ==
-        (live?.revision, live?.json['runtimeBootId']);
+  bool questionHandledElsewhere(UserQuestionRequest value) {
+    final key = ('answer', value.requestId, value.turnId);
+    final retained = _retainedQuestions[key];
+    if (retained != null &&
+        _bindingMatchesCurrentLive(retained.binding, question: retained.request) &&
+        sameJson(retained.request.json, value.json)) {
+      return retained.handledElsewhere;
+    }
+    final recorded = _handledElsewhereInteractions[key];
+    return recorded != null &&
+        live != null &&
+        recorded.binding ==
+            (live!.revision, _liveBootId(live!, question: value)) &&
+        sameJson(recorded.json, value.json);
   }
 
   bool approvalNotDelivered(Approval value) => _notDeliveredInteractions

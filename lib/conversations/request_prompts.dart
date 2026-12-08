@@ -154,52 +154,51 @@ bool isObservedQuestionRecordedInHistory(
   );
 }
 
-/// Live approvals plus any freshly-settled terminal approvals retained for 5s.
+/// Pending live approvals that still await a decision (excludes resolved,
+/// dismissed, expired, and handled-elsewhere terminal requests).
 List<Approval> activeLiveApprovals(ConversationController controller) {
-  final retained = controller.retainedTerminalApprovals;
-  final retainedKeys = {
-    for (final item in retained) (item.requestId, item.turnId),
-  };
   final live = controller.live;
+  if (live == null) return const [];
   return [
-    ...retained,
-    if (live != null)
-      for (final approval in live.approvals)
-        if (!retainedKeys.contains((approval.requestId, approval.turnId)) &&
-            !controller.approvalResolved(approval) &&
-            !controller.approvalDismissed(approval))
-          approval,
+    for (final approval in live.approvals)
+      if (!controller.approvalResolved(approval) &&
+          !controller.approvalDismissed(approval) &&
+          !controller.approvalExpired(approval) &&
+          !controller.approvalHandledElsewhere(approval))
+        approval,
   ];
 }
 
-/// Live questions plus any freshly-settled terminal questions retained for 5s.
+/// Pending live questions that still await an answer (excludes resolved,
+/// dismissed, expired, handled-elsewhere terminal requests, and observed
+/// terminal questions already recorded in history).
 List<UserQuestionRequest> activeLiveQuestions(
   ConversationController controller,
 ) {
-  final retained = controller.retainedTerminalQuestions;
-  final retainedKeys = {
-    for (final item in retained) (item.requestId, item.turnId),
-  };
   final live = controller.live;
+  if (live == null) return const [];
   return [
-    ...retained,
-    if (live != null)
-      for (final question in live.questions)
-        if (!retainedKeys.contains((question.requestId, question.turnId)) &&
-            !controller.questionResolved(question) &&
-            !controller.questionDismissed(question) &&
-            !(isObservedTerminalQuestion(live, question) &&
-                isObservedQuestionRecordedInHistory(controller.items, question)))
-          question,
+    for (final question in live.questions)
+      if (!controller.questionResolved(question) &&
+          !controller.questionDismissed(question) &&
+          !controller.questionExpired(question) &&
+          !controller.questionHandledElsewhere(question) &&
+          !(isObservedTerminalQuestion(live, question) &&
+              isObservedQuestionRecordedInHistory(controller.items, question)))
+        question,
   ];
 }
 
 /// Historical `pending` questionnaire event IDs currently owned by the live
-/// interaction dock, so the same question is not shown twice.
+/// interaction dock (including 5s retained terminal cards), so the same
+/// question is not shown twice.
 Set<String> dockedPendingQuestionIds(ConversationController controller) {
   final live = controller.live;
   final items = controller.items;
-  final questions = activeLiveQuestions(controller);
+  final questions = [
+    ...activeLiveQuestions(controller),
+    ...controller.retainedTerminalQuestions,
+  ];
   if (live == null || questions.isEmpty || items.isEmpty) return const {};
   final docked = <String>{};
   for (final request in questions) {

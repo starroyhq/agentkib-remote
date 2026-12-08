@@ -26,8 +26,24 @@ class InteractionScreen extends StatelessWidget {
     listenable: controller,
     builder: (context, _) {
       final s = context.strings, live = controller.live;
-      final approvals = activeLiveApprovals(controller);
-      final questions = activeLiveQuestions(controller);
+      final activeApprovals = activeLiveApprovals(controller);
+      final activeApprovalKeys = {
+        for (final item in activeApprovals) (item.requestId, item.turnId),
+      };
+      final approvals = [
+        ...activeApprovals,
+        for (final item in controller.retainedTerminalApprovals)
+          if (!activeApprovalKeys.contains((item.requestId, item.turnId))) item,
+      ];
+      final activeQuestions = activeLiveQuestions(controller);
+      final activeQuestionKeys = {
+        for (final item in activeQuestions) (item.requestId, item.turnId),
+      };
+      final questions = [
+        ...activeQuestions,
+        for (final item in controller.retainedTerminalQuestions)
+          if (!activeQuestionKeys.contains((item.requestId, item.turnId))) item,
+      ];
       return Scaffold(
         appBar: appNavigationBar(context, title: s.approvals),
         body: !controller.valid
@@ -59,7 +75,9 @@ class InteractionScreen extends StatelessWidget {
                       ),
                     ),
                   for (final question in questions)
-                    if (isObservedTerminalQuestion(live, question))
+                    if (isObservedTerminalQuestion(live, question) ||
+                        controller.questionExpired(question) ||
+                        controller.questionHandledElsewhere(question))
                       QuestionPrompt(
                         key: ValueKey((
                           'question',

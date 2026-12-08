@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -1263,6 +1264,7 @@ void main() {
         });
         pushLive(liveWithQ3);
         await tester.pump();
+        await tester.pump();
         expect(find.text('问题三：历史承接提前清理？'), findsOneWidget);
 
         client.onAnswer = () async {
@@ -1334,6 +1336,556 @@ void main() {
         await tester.pump();
         expect(answerPosts, 4);
         expect(find.byKey(const ValueKey('request-handled-elsewhere')), findsOneWidget);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(seconds: 6));
+      },
+    );
+
+    testWidgets(
+      'same-turn history item with identical prompt text but different requestId does NOT dismiss retained gray card early',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final q = <String, Object?>{
+          'requestId': 'q-same-text-new',
+          'turnId': 'turn-shared',
+          'method': 'claude/AskUserQuestion',
+          'supported': true,
+          'questions': [
+            {
+              'id': 'item-same-text',
+              'header': '确认',
+              'question': '继续执行下一步？',
+              'multiSelect': false,
+              'allowCustom': false,
+              'options': [
+                {'label': '同意新方案'},
+                {'label': '暂缓'},
+              ],
+            },
+          ],
+        };
+
+        late _QuestionStateClient client;
+        final host = HostRepository(
+          MemorySecrets(),
+          clientFactory: (conn, _, _) {
+            client = _QuestionStateClient(conn)
+              ..state = LiveState.fromJson({
+                ...idleLive(10).json,
+                'runtimeBootId': 'boot-text',
+                'status': 'waiting-input',
+                'turnId': 'turn-shared',
+                'questions': [q],
+              });
+            return client;
+          },
+        );
+        await host.connect('https://d18-same-text.example.test', name: 'Mac');
+        final session = testSession(agent: 'claude-code');
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              secretStoreProvider.overrideWithValue(MemorySecrets()),
+              hostProvider.overrideWith((_) => host),
+              preferencesProvider.overrideWith(
+                (_) => Preferences()..locale = const Locale('zh'),
+              ),
+            ],
+            child: MaterialApp(
+              locale: const Locale('zh'),
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              theme: buildAppTheme(Brightness.light),
+              builder: (_, child) => LiquidGlassTheme(
+                data: const LiquidGlassThemeData(
+                  reduceTransparency: true,
+                  reduceMotion: true,
+                ),
+                child: child!,
+              ),
+              home: ConversationScreen(session: session),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        client.ready();
+        await tester.pumpAndSettle();
+
+        client.onAnswer = () async => throw ApiException(
+          AgentKibRemoteContract.remoteErrorCodes['interactionExpired']!,
+          statusCode: 409,
+          reason: AgentKibRemoteContract
+              .remoteErrorCodes['interactionHandledElsewhere']!,
+          controlOutcome:
+              AgentKibRemoteContract.remoteControlOutcomes['notDispatched']!,
+        );
+        await tester.tap(
+          find.byKey(const ValueKey('question-option-item-same-text-0')),
+        );
+        await tester.pump();
+        await tester.tap(find.byKey(const ValueKey('question-submit')));
+        await tester.pump();
+        await tester.pump();
+        expect(
+          find.byKey(const ValueKey('request-handled-elsewhere')),
+          findsOneWidget,
+        );
+
+        // Deliver an answered history item in the SAME turn with identical
+        // question prompt text, but DIFFERENT id and options.
+        final otherAnswered = ConversationItem.fromJson({
+          'id': 'q-same-text-different-id',
+          'turnId': 'turn-shared',
+          'kind': 'agent-message',
+          'content': '',
+          'questionnaire': {
+            'status': 'answered',
+            'questions': [
+              {
+                'id': 'item-other',
+                'header': '确认',
+                'question': '继续执行下一步？',
+                'options': [
+                  {'label': '旧选项 A'},
+                  {'label': '旧选项 B'},
+                ],
+                'answer': {
+                  'selected': ['旧选项 A'],
+                },
+              },
+            ],
+          },
+        });
+        final idleNext = LiveState.fromJson({
+          ...idleLive(11).json,
+          'runtimeBootId': 'boot-text',
+        });
+        client.state = idleNext;
+        client.page = ConversationEventPage.fromJson({
+          'events': [otherAnswered.json],
+          'next_cursor': null,
+        });
+        client.updates.add(
+          ConversationUpdate(
+            state: ConversationState(
+              sessionId: session.id,
+              live: idleNext,
+              items: [otherAnswered],
+              seq: 1,
+              cursor: 'cur-1',
+              ready: true,
+            ),
+            event: HostEvent(
+              type: 'session-event',
+              data: {
+                'sessionId': session.id,
+                'epoch': 'epoch-1',
+                'seq': 1,
+                'cursor': 'cur-1',
+                'type': 'snapshot',
+                'payload': {
+                  'live': idleNext.json,
+                  'items': [otherAnswered.json],
+                },
+              },
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 2));
+
+        // Gray card for q-same-text-new MUST still be retained until 5s!
+        expect(
+          find.byKey(const ValueKey('request-handled-elsewhere')),
+          findsOneWidget,
+        );
+        expect(find.text('同意新方案'), findsOneWidget);
+
+        // After full 5s, it clears automatically.
+        await tester.pump(const Duration(seconds: 4));
+        await tester.pump();
+        expect(
+          find.byKey(const ValueKey('request-handled-elsewhere')),
+          findsNothing,
+        );
+
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+
+    testWidgets(
+      'new runtimeBootId reusing requestId/turnId is not shadowed by old-boot gray card or late old-boot 409 refusal',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        Map<String, Object?> makeReusedQuestion(
+          String prompt,
+          String optionLabel,
+        ) => {
+          'requestId': 'req-reused',
+          'turnId': 'turn-reused',
+          'method': 'claude/AskUserQuestion',
+          'supported': true,
+          'questions': [
+            {
+              'id': 'item-reused',
+              'header': '确认',
+              'question': prompt,
+              'multiSelect': false,
+              'allowCustom': false,
+              'options': [
+                {'label': optionLabel},
+                {'label': '取消'},
+              ],
+            },
+          ],
+        };
+
+        final qBoot1 = makeReusedQuestion('旧启动问题一？', '旧选项一');
+        final qBoot2 = makeReusedQuestion('新启动待答题二？', '新选项二');
+        final qBoot3 = makeReusedQuestion('重启后待答题三？', '新选项三');
+
+        late _QuestionStateClient client;
+        final host = HostRepository(
+          MemorySecrets(),
+          clientFactory: (conn, _, _) {
+            client = _QuestionStateClient(conn)
+              ..state = LiveState.fromJson({
+                ...idleLive(10).json,
+                'runtimeBootId': 'boot-1',
+                'status': 'waiting-input',
+                'turnId': 'turn-reused',
+                'questions': [qBoot1],
+              });
+            return client;
+          },
+        );
+        await host.connect('https://d18-boot.example.test', name: 'Mac');
+        final session = testSession(agent: 'claude-code');
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              secretStoreProvider.overrideWithValue(MemorySecrets()),
+              hostProvider.overrideWith((_) => host),
+              preferencesProvider.overrideWith(
+                (_) => Preferences()..locale = const Locale('zh'),
+              ),
+            ],
+            child: MaterialApp(
+              locale: const Locale('zh'),
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              theme: buildAppTheme(Brightness.light),
+              builder: (_, child) => LiquidGlassTheme(
+                data: const LiquidGlassThemeData(
+                  reduceTransparency: true,
+                  reduceMotion: true,
+                ),
+                child: child!,
+              ),
+              home: ConversationScreen(session: session),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        client.ready();
+        await tester.pumpAndSettle();
+
+        var seq = 0;
+        void pushBootLive(LiveState nextLive) {
+          seq++;
+          client.state = nextLive;
+          client.updates.add(
+            ConversationUpdate(
+              state: ConversationState(
+                sessionId: session.id,
+                live: nextLive,
+                items: client.page.events,
+                seq: seq,
+                cursor: 'cur-$seq',
+                ready: true,
+              ),
+              event: HostEvent(
+                type: 'session-event',
+                data: {
+                  'sessionId': session.id,
+                  'epoch': 'epoch-$seq',
+                  'seq': seq,
+                  'cursor': 'cur-$seq',
+                  'type': 'state',
+                  'payload': {'live': nextLive.json},
+                },
+              ),
+            ),
+          );
+        }
+
+        // 1. boot-1 question gets 409 handled-elsewhere -> retained gray card.
+        client.onAnswer = () async => throw ApiException(
+          AgentKibRemoteContract.remoteErrorCodes['interactionExpired']!,
+          statusCode: 409,
+          reason: AgentKibRemoteContract
+              .remoteErrorCodes['interactionHandledElsewhere']!,
+          controlOutcome:
+              AgentKibRemoteContract.remoteControlOutcomes['notDispatched']!,
+        );
+        await tester.tap(
+          find.byKey(const ValueKey('question-option-item-reused-0')),
+        );
+        await tester.pump();
+        await tester.tap(find.byKey(const ValueKey('question-submit')));
+        await tester.pump();
+        await tester.pump();
+        expect(find.text('旧启动问题一？'), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('request-handled-elsewhere')),
+          findsOneWidget,
+        );
+
+        // Within 1s, host reboots to boot-2 and reuses requestId/turnId for a new question.
+        await tester.pump(const Duration(seconds: 1));
+        pushBootLive(
+          LiveState.fromJson({
+            ...idleLive(1).json,
+            'runtimeBootId': 'boot-2',
+            'status': 'waiting-input',
+            'turnId': 'turn-reused',
+            'questions': [qBoot2],
+          }),
+        );
+        await tester.pump();
+        await tester.pump();
+
+        // Old boot-1 gray card MUST NOT cover boot-2's pending question!
+        expect(find.text('旧启动问题一？'), findsNothing);
+        expect(
+          find.byKey(const ValueKey('request-handled-elsewhere')),
+          findsNothing,
+        );
+        expect(find.text('新启动待答题二？'), findsOneWidget);
+
+        // 2. Late 409 from boot-2 arriving AFTER boot-3 starts must NOT dim or
+        // replace boot-3's pending question reusing the same requestId/turnId.
+        final inflightBoot2 = Completer<ControlResult>();
+        client.onAnswer = () => inflightBoot2.future;
+        await tester.tap(
+          find.byKey(const ValueKey('question-option-item-reused-0')),
+        );
+        await tester.pump();
+        await tester.tap(find.byKey(const ValueKey('question-submit')));
+        await tester.pump();
+
+        // Host reboots to boot-3 while boot-2's POST is still in flight.
+        pushBootLive(
+          LiveState.fromJson({
+            ...idleLive(1).json,
+            'runtimeBootId': 'boot-3',
+            'status': 'waiting-input',
+            'turnId': 'turn-reused',
+            'questions': [qBoot3],
+          }),
+        );
+        await tester.pump();
+        await tester.pump();
+        expect(find.text('重启后待答题三？'), findsOneWidget);
+
+        // Late 409 arrives from boot-2 -> must be ignored for boot-3!
+        inflightBoot2.completeError(
+          ApiException(
+            AgentKibRemoteContract.remoteErrorCodes['interactionExpired']!,
+            statusCode: 409,
+            reason: AgentKibRemoteContract
+                .remoteErrorCodes['interactionHandledElsewhere']!,
+            controlOutcome:
+                AgentKibRemoteContract.remoteControlOutcomes['notDispatched']!,
+          ),
+        );
+        await tester.pump();
+        await tester.pump();
+
+        expect(find.text('重启后待答题三？'), findsOneWidget);
+        expect(find.text('新启动待答题二？'), findsNothing);
+        expect(
+          find.byKey(const ValueKey('request-handled-elsewhere')),
+          findsNothing,
+        );
+        expect(find.byKey(const ValueKey('request-expired')), findsNothing);
+
+        // Verify boot-3's question remains genuinely interactive and submittable.
+        var boot3Answered = false;
+        client.onAnswer = () async {
+          boot3Answered = true;
+          return ControlResult.fromJson({'accepted': true});
+        };
+        await tester.tap(
+          find.byKey(const ValueKey('question-option-item-reused-0')),
+        );
+        await tester.pump();
+        final boot3Submit = tester.widget<FilledButton>(
+          find.byKey(const ValueKey('question-submit')),
+        );
+        expect(boot3Submit.onPressed, isNotNull);
+        await tester.tap(find.byKey(const ValueKey('question-submit')));
+        await tester.pump();
+        await tester.pump();
+        expect(boot3Answered, isTrue);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(seconds: 6));
+      },
+    );
+
+    testWidgets(
+      'status strip does not report waiting for answer when only a retained terminal gray card remains',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final q1 = <String, Object?>{
+          'requestId': 'q-status-1',
+          'turnId': 'turn-status-1',
+          'method': 'claude/AskUserQuestion',
+          'supported': true,
+          'questions': [
+            {
+              'id': 'item-status-1',
+              'header': '门禁',
+              'question': '确认发布？',
+              'multiSelect': false,
+              'allowCustom': false,
+              'options': [
+                {'label': '继续'},
+                {'label': '取消'},
+              ],
+            },
+          ],
+        };
+
+        late _QuestionStateClient client;
+        final host = HostRepository(
+          MemorySecrets(),
+          clientFactory: (conn, _, _) {
+            client = _QuestionStateClient(conn)
+              ..state = LiveState.fromJson({
+                ...idleLive(10).json,
+                'runtimeBootId': 'boot-status',
+                'status': 'waiting-input',
+                'turnId': 'turn-status-1',
+                'questions': [q1],
+              });
+            return client;
+          },
+        );
+        await host.connect('https://d18-status.example.test', name: 'Mac');
+        final session = testSession(agent: 'claude-code');
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              secretStoreProvider.overrideWithValue(MemorySecrets()),
+              hostProvider.overrideWith((_) => host),
+              preferencesProvider.overrideWith(
+                (_) => Preferences()..locale = const Locale('zh'),
+              ),
+            ],
+            child: MaterialApp(
+              locale: const Locale('zh'),
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              theme: buildAppTheme(Brightness.light),
+              builder: (_, child) => LiquidGlassTheme(
+                data: const LiquidGlassThemeData(
+                  reduceTransparency: true,
+                  reduceMotion: true,
+                ),
+                child: child!,
+              ),
+              home: ConversationScreen(session: session),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        client.ready();
+        await tester.pumpAndSettle();
+
+        // Before 409, status strip shows 等待你的回答.
+        expect(find.text('等待你的回答'), findsOneWidget);
+
+        // Submit -> 409 handled-elsewhere, live still unchanged then refreshes to idle.
+        client.onAnswer = () async => throw ApiException(
+          AgentKibRemoteContract.remoteErrorCodes['interactionExpired']!,
+          statusCode: 409,
+          reason: AgentKibRemoteContract
+              .remoteErrorCodes['interactionHandledElsewhere']!,
+          controlOutcome:
+              AgentKibRemoteContract.remoteControlOutcomes['notDispatched']!,
+        );
+        await tester.tap(
+          find.byKey(const ValueKey('question-option-item-status-1-0')),
+        );
+        await tester.pump();
+        await tester.tap(find.byKey(const ValueKey('question-submit')));
+        await tester.pump();
+        await tester.pump();
+
+        // Even while retained gray card is visible on unchanged snapshot, status
+        // strip must NOT report 等待你的回答.
+        expect(
+          find.byKey(const ValueKey('request-handled-elsewhere')),
+          findsOneWidget,
+        );
+        expect(find.text('等待你的回答'), findsNothing);
+
+        // Live refreshes to idle with no pending questions -> gray card stays
+        // for 5s and status strip STILL does not report 等待你的回答.
+        final idleAfter = LiveState.fromJson({
+          ...idleLive(11).json,
+          'runtimeBootId': 'boot-status',
+        });
+        client.state = idleAfter;
+        client.updates.add(
+          ConversationUpdate(
+            state: ConversationState(
+              sessionId: session.id,
+              live: idleAfter,
+              items: client.page.events,
+              seq: 1,
+              cursor: 'cur-1',
+              ready: true,
+            ),
+            event: HostEvent(
+              type: 'session-event',
+              data: {
+                'sessionId': session.id,
+                'epoch': 'epoch-1',
+                'seq': 1,
+                'cursor': 'cur-1',
+                'type': 'state',
+                'payload': {'live': idleAfter.json},
+              },
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump();
+        expect(
+          find.byKey(const ValueKey('request-handled-elsewhere')),
+          findsOneWidget,
+        );
+        expect(find.text('等待你的回答'), findsNothing);
+        expect(find.byKey(const ValueKey('conversation-status')), findsNothing);
 
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump(const Duration(seconds: 6));

@@ -290,11 +290,19 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
       ComposerAvailability.readOnlyHost,
       ComposerAvailability.readOnlyPermission,
     }.contains(availability);
+    final hasPendingApprovals =
+        live?.approvals.any(
+          (approval) =>
+              !controller.approvalDismissed(approval) &&
+              !controller.approvalExpired(approval) &&
+              !controller.approvalHandledElsewhere(approval),
+        ) ==
+        true;
     final activeQuestions = activeLiveQuestions(controller);
     // The header owns connection status. Old live state must not replace it.
     return switch (availability) {
       _ when _lost => null,
-      _ when live?.approvals.isNotEmpty == true => (
+      _ when hasPendingApprovals => (
         StatusTone.waiting,
         s.composerAwaitingApproval,
         null,
@@ -340,12 +348,15 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
           false,
           null,
         ),
-      // Idle, running here, or sending: the composer's button shows it.
+      // Idle, running here, sending, or only terminal gray cards left: no
+      // waiting status in the strip (active requests already matched above).
       ComposerAvailability.ready ||
       ComposerAvailability.running ||
       ComposerAvailability.submitting ||
       ComposerAvailability.resolving ||
-      ComposerAvailability.uploading => null,
+      ComposerAvailability.uploading ||
+      ComposerAvailability.awaitingApproval ||
+      ComposerAvailability.awaitingAnswer => null,
       // A read-only conversation has no composer button, so the band says
       // when it runs.
       _ when readOnly =>
