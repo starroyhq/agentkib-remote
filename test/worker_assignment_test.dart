@@ -1528,6 +1528,116 @@ void main() {
   );
 
   testWidgets(
+    'U290: automatic reconcile after unknown outcome preserves newer parent lead status when options resolve late',
+    (tester) async {
+      ProjectAgentStatus statusWithExternalCount(int count) =>
+          ProjectAgentStatus.fromJson({
+            'capable': true,
+            'lead': {
+              ..._leadBase,
+              'workers': [
+                for (var i = 1; i <= count; i++)
+                  {
+                    'name': 'ext-$i',
+                    'sessionId': 'w-ext-$i',
+                    'status': 'idle',
+                    'title': '外部成员 $i',
+                    'lastReportAt': null,
+                  },
+              ],
+            },
+          });
+
+      var leadCalls = 0;
+      when(() => client.projectAgent('lead-1')).thenAnswer((_) async {
+        leadCalls++;
+        // Call 1: ProjectAgentScreen initial read (9)
+        // Call 2: WorkerAssignmentSheet initial _loadOptions lead read (9)
+        // Call 3: _reconcile lead read after unknown outcome (still stale 9)
+        // Call 4+: parent 5s poll confirms 10 workers!
+        return statusWithExternalCount(leadCalls <= 3 ? 9 : 10);
+      });
+
+      var optionsCalls = 0;
+      final reconcileOptions = Completer<ProjectAgentAssignmentOptions>();
+      when(() => client.projectAgentAssignmentOptions('lead-1')).thenAnswer((_) {
+        optionsCalls++;
+        if (optionsCalls == 1) {
+          return Future.value(
+            _options(
+              remaining: 10,
+              candidates: [
+                {'sessionId': 'w-ready-1', 'reason': null},
+                {'sessionId': 'w-ready-2', 'reason': null},
+              ],
+            ),
+          );
+        }
+        return reconcileOptions.future;
+      });
+
+      var assignPosts = 0;
+      when(
+        () => client.assignProjectAgentWorkers('lead-1', ['w-ready-1']),
+      ).thenAnswer((_) async {
+        assignPosts++;
+        throw ApiException(
+          'request_failed',
+          controlOutcome:
+              AgentKibRemoteContract.remoteControlOutcomes['outcomeUnknown']!,
+        );
+      });
+
+      await pumpScreen(tester);
+      final assignEntry = find.byKey(
+        const ValueKey('project-agent-assign-workers'),
+      );
+      await tester.scrollUntilVisible(
+        assignEntry,
+        240,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(assignEntry);
+      await tester.pumpAndSettle();
+
+      // Tick one candidate and submit -> outcome-unknown starts automatic _reconcile.
+      await tester.tap(find.byKey(const ValueKey('assign-worker-row-w-ready-1')));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('assign-workers-confirm')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(assignPosts, 1);
+      expect(leadCalls, 3);
+      expect(optionsCalls, 2);
+
+      // While _reconcile's options GET is still pending, parent's 5s poll confirms 10 workers.
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump();
+      expect(leadCalls, greaterThanOrEqualTo(4));
+
+      // Now release _reconcile's options GET. Reconcile must keep parent's 10, not stale 9.
+      reconcileOptions.complete(
+        _options(
+          remaining: 10,
+          candidates: [
+            {'sessionId': 'w-ready-2', 'reason': null},
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(assignPosts, 1);
+      await tester.tap(find.byKey(const ValueKey('assign-worker-row-w-ready-2')));
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('assign-workers-over-ten-notice')),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets(
     'localizes Assign Workers copy and U290 notices cleanly across zh, zh_Hant, en, and ja',
     (tester) async {
       final elevenWorkers = [

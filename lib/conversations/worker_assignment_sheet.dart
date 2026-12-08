@@ -342,6 +342,7 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
   Future<void> _reconcile() async {
     if (_reconciling || _submitting) return;
     final token = ++_loadToken;
+    final startEpoch = _leadStatusEpoch;
     setState(() {
       _reconciling = true;
       _loadFailure = null;
@@ -354,13 +355,22 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
       if (!mounted || token != _loadToken) return;
       final status = results[0] as ProjectAgentStatus;
       final options = results[1] as ProjectAgentAssignmentOptions;
-      _writeCachedOptions(_key, (options: options, lead: status.lead));
-      if (widget.loadLead == null) {
+      // If a newer ordered parent update already arrived while options were
+      // still in flight, preserve the parent's newer lead status and only
+      // apply the reconciled options.
+      final leadIsCurrent = _leadStatusEpoch == startEpoch;
+      final effectiveLead = leadIsCurrent
+          ? status.lead
+          : (_leadReliable ? _lead : null);
+      _writeCachedOptions(_key, (options: options, lead: effectiveLead));
+      if (leadIsCurrent && widget.loadLead == null) {
         widget.onStatusUpdated?.call(status);
       }
       setState(() {
-        _lead = status.lead;
-        _leadReliable = true;
+        if (leadIsCurrent) {
+          _lead = status.lead;
+          _leadReliable = true;
+        }
         _options = options;
         _selected.clear();
         _reconciling = false;
