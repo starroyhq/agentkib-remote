@@ -3,16 +3,22 @@ import 'dart:io';
 
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/conversation_controller.dart';
+import 'package:agentkib_remote/conversations/conversation_screen.dart';
 import 'package:agentkib_remote/conversations/request_presentation.dart';
 import 'package:agentkib_remote/conversations/request_prompts.dart';
+import 'package:agentkib_remote/core/preferences.dart';
+import 'package:agentkib_remote/core/providers.dart';
 import 'package:agentkib_remote/core/strings.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/ui/app_theme.dart';
 import 'package:agentkib_remote/ui/question_card.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fakes.dart';
 
@@ -939,6 +945,398 @@ void main() {
           find.byKey(const ValueKey('question-submit')),
         );
         expect(submit.onPressed, isNull);
+      },
+    );
+
+    testWidgets(
+      'opening details on a handled-elsewhere question keeps 已在别处处理 and never reverts to 已失效',
+      (tester) async {
+        final req = UserQuestionRequest.fromJson({
+          'requestId': 'q-detail-elsewhere',
+          'turnId': 'turn-det',
+          'method': 'claude/AskUserQuestion',
+          'supported': true,
+          'questions': [
+            {
+              'id': 'q1',
+              'header': '门禁',
+              'question': '确认发布吗？',
+              'multiSelect': false,
+              'allowCustom': false,
+              'options': [
+                {'label': '发布'},
+                {'label': '取消'},
+              ],
+            },
+          ],
+        });
+
+        late _QuestionStateClient client;
+        final host = HostRepository(
+          MemorySecrets(),
+          clientFactory: (conn, _, _) {
+            client = _QuestionStateClient(conn)
+              ..state = LiveState.fromJson({
+                ...idleLive(4).json,
+                'status': 'waiting-input',
+                'turnId': 'turn-det',
+                'questions': [req.json],
+              });
+            return client;
+          },
+        );
+        await host.connect('https://d18.example.test', name: 'Mac');
+        final controller = ConversationController(
+          host,
+          testSession(agent: 'claude-code'),
+          loadHistory: false,
+          watch: false,
+        );
+        await controller.initialize();
+        controller.connected = true;
+
+        client.onAnswer = () async => throw ApiException(
+          AgentKibRemoteContract.remoteErrorCodes['interactionExpired']!,
+          statusCode: 409,
+          reason: AgentKibRemoteContract
+              .remoteErrorCodes['interactionHandledElsewhere']!,
+          controlOutcome:
+              AgentKibRemoteContract.remoteControlOutcomes['notDispatched']!,
+        );
+        await expectLater(
+          controller.answer(req, const {
+            'q1': ['发布'],
+          }),
+          throwsA(isA<ApiException>()),
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            locale: const Locale('zh'),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            theme: buildAppTheme(Brightness.light),
+            builder: (_, child) => LiquidGlassTheme(
+              data: const LiquidGlassThemeData(
+                reduceTransparency: true,
+                reduceMotion: true,
+              ),
+              child: child!,
+            ),
+            home: Scaffold(
+              body: SingleChildScrollView(
+                padding: const EdgeInsets.all(16),
+                child: QuestionPrompt(
+                  controller: controller,
+                  question: req,
+                  title: '提问',
+                  subtitle: 'Claude Code',
+                  onAnswer: (answers, decision, {answerNotes}) async {},
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('request-handled-elsewhere')), findsOneWidget);
+
+        // Tap Details -> sheet must keep 已在别处处理, never show 已失效, and stay non-submittable.
+        await tester.tap(find.text('详情'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('已在别处处理'), findsWidgets);
+        expect(find.text('已失效'), findsNothing);
+        expect(find.byKey(const ValueKey('question-expired')), findsNothing);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        controller.dispose();
+        host.dispose();
+      },
+    );
+
+    testWidgets(
+      'ConversationScreen retains terminal gray card for 5s across live refresh, unchanged snapshot, and clears early on history handoff',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        Map<String, Object?> makeQuestion(String id, String prompt) => {
+          'requestId': id,
+          'turnId': 'turn-$id',
+          'method': 'claude/AskUserQuestion',
+          'supported': true,
+          'questions': [
+            {
+              'id': 'item-$id',
+              'header': '门禁',
+              'question': prompt,
+              'multiSelect': false,
+              'allowCustom': false,
+              'options': [
+                {'label': '继续'},
+                {'label': '暂停'},
+              ],
+            },
+          ],
+        };
+
+        final q1 = makeQuestion('q-ret-1', '问题一：已在他处处理？');
+        final q2 = makeQuestion('q-ret-2', '问题二：快照不变超 5 秒？');
+        final q3 = makeQuestion('q-ret-3', '问题三：历史承接提前清理？');
+        final q4 = makeQuestion('q-ret-4', '问题四：切出会话立即清理？');
+
+        late _QuestionStateClient client;
+        var answerPosts = 0;
+        final host = HostRepository(
+          MemorySecrets(),
+          clientFactory: (conn, _, _) {
+            client = _QuestionStateClient(conn)
+              ..state = LiveState.fromJson({
+                ...idleLive(10).json,
+                'status': 'waiting-input',
+                'turnId': 'turn-q-ret-1',
+                'questions': [q1],
+              });
+            return client;
+          },
+        );
+        await host.connect('https://d18-retain.example.test', name: 'Mac');
+        final session = testSession(agent: 'claude-code');
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              secretStoreProvider.overrideWithValue(MemorySecrets()),
+              hostProvider.overrideWith((_) => host),
+              preferencesProvider.overrideWith(
+                (_) => Preferences()..locale = const Locale('zh'),
+              ),
+            ],
+            child: MaterialApp(
+              locale: const Locale('zh'),
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              theme: buildAppTheme(Brightness.light),
+              builder: (_, child) => LiquidGlassTheme(
+                data: const LiquidGlassThemeData(
+                  reduceTransparency: true,
+                  reduceMotion: true,
+                ),
+                child: child!,
+              ),
+              home: ConversationScreen(session: session),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        client.ready();
+        await tester.pumpAndSettle();
+
+        expect(find.text('问题一：已在他处处理？'), findsOneWidget);
+
+        // 1. Submit q1 -> host returns interaction_expired + interaction-handled-elsewhere,
+        // then live immediately refreshes to contain ONLY q2.
+        client.onAnswer = () async {
+          answerPosts++;
+          throw ApiException(
+            AgentKibRemoteContract.remoteErrorCodes['interactionExpired']!,
+            statusCode: 409,
+            reason: AgentKibRemoteContract
+                .remoteErrorCodes['interactionHandledElsewhere']!,
+            controlOutcome:
+                AgentKibRemoteContract.remoteControlOutcomes['notDispatched']!,
+          );
+        };
+        await tester.tap(find.byKey(const ValueKey('question-option-item-q-ret-1-0')));
+        await tester.pump();
+        await tester.tap(find.byKey(const ValueKey('question-submit')));
+        await tester.pump();
+        await tester.pump();
+        expect(answerPosts, 1);
+
+        var seq = 0;
+        void pushLive(
+          LiveState nextLive, {
+          List<ConversationItem>? historyItems,
+        }) {
+          seq++;
+          client.state = nextLive;
+          if (historyItems != null) {
+            client.page = ConversationEventPage.fromJson({
+              'events': [for (final item in historyItems) item.json],
+              'next_cursor': null,
+            });
+          }
+          final type = historyItems != null ? 'snapshot' : 'state';
+          final eventJson = <String, Object?>{
+            'sessionId': session.id,
+            'epoch': 'epoch-1',
+            'seq': seq,
+            'cursor': 'cur-$seq',
+            'type': type,
+            'payload': {
+              'live': nextLive.json,
+              if (historyItems != null)
+                'items': [for (final item in historyItems) item.json],
+            },
+          };
+          client.updates.add(
+            ConversationUpdate(
+              state: ConversationState(
+                sessionId: session.id,
+                live: nextLive,
+                items: historyItems ?? client.page.events,
+                seq: seq,
+                cursor: 'cur-$seq',
+                ready: true,
+              ),
+              event: HostEvent(type: 'session-event', data: eventJson),
+            ),
+          );
+        }
+
+        // Live refresh replaces q1 with q2 right away.
+        final liveWithQ2 = LiveState.fromJson({
+          ...idleLive(11).json,
+          'status': 'waiting-input',
+          'turnId': 'turn-q-ret-2',
+          'questions': [q2],
+        });
+        pushLive(liveWithQ2);
+        await tester.pump();
+
+        // q1 gray card MUST stay visible with 已在别处处理 for 5 seconds and block submit.
+        expect(find.text('问题一：已在他处处理？'), findsOneWidget);
+        expect(find.byKey(const ValueKey('request-handled-elsewhere')), findsOneWidget);
+        expect(find.text('已在别处处理'), findsWidgets);
+        final q1Submit = tester.widget<FilledButton>(
+          find.byKey(const ValueKey('question-submit')),
+        );
+        expect(q1Submit.onPressed, isNull);
+
+        await tester.pump(const Duration(seconds: 4));
+        expect(find.text('问题一：已在他处处理？'), findsOneWidget);
+
+        // Past 5s -> q1 clears automatically and q2 takes over.
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump();
+        expect(find.text('问题一：已在他处处理？'), findsNothing);
+        expect(find.text('问题二：快照不变超 5 秒？'), findsOneWidget);
+
+        // 2. Submit q2 -> expired (interaction-state-changed) and live snapshot
+        // NEVER changes -> card dims for 5s, then clears automatically at 5s.
+        client.onAnswer = () async {
+          answerPosts++;
+          throw ApiException(
+            AgentKibRemoteContract.remoteErrorCodes['interactionExpired']!,
+            statusCode: 409,
+            reason: AgentKibRemoteContract
+                .remoteErrorCodes['interactionStateChanged']!,
+            controlOutcome:
+                AgentKibRemoteContract.remoteControlOutcomes['notDispatched']!,
+          );
+        };
+        await tester.tap(find.byKey(const ValueKey('question-option-item-q-ret-2-0')));
+        await tester.pump();
+        await tester.tap(find.byKey(const ValueKey('question-submit')));
+        await tester.pump();
+        await tester.pump();
+        expect(answerPosts, 2);
+
+        expect(find.text('问题二：快照不变超 5 秒？'), findsOneWidget);
+        expect(find.byKey(const ValueKey('request-expired')), findsOneWidget);
+        await tester.pump(const Duration(seconds: 4));
+        expect(find.text('问题二：快照不变超 5 秒？'), findsOneWidget);
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump();
+        expect(find.text('问题二：快照不变超 5 秒？'), findsNothing);
+
+        // 3. Submit q3 -> handled-elsewhere, live clears q3, and 1s later history
+        // delivers answered questionnaire for q3 -> retained card clears early.
+        final liveWithQ3 = LiveState.fromJson({
+          ...idleLive(12).json,
+          'status': 'waiting-input',
+          'turnId': 'turn-q-ret-3',
+          'questions': [q3],
+        });
+        pushLive(liveWithQ3);
+        await tester.pump();
+        expect(find.text('问题三：历史承接提前清理？'), findsOneWidget);
+
+        client.onAnswer = () async {
+          answerPosts++;
+          throw ApiException(
+            AgentKibRemoteContract.remoteErrorCodes['interactionExpired']!,
+            statusCode: 409,
+            reason: AgentKibRemoteContract
+                .remoteErrorCodes['interactionHandledElsewhere']!,
+            controlOutcome:
+                AgentKibRemoteContract.remoteControlOutcomes['notDispatched']!,
+          );
+        };
+        await tester.tap(find.byKey(const ValueKey('question-option-item-q-ret-3-0')));
+        await tester.pump();
+        await tester.tap(find.byKey(const ValueKey('question-submit')));
+        await tester.pump();
+        await tester.pump();
+        expect(answerPosts, 3);
+        expect(find.byKey(const ValueKey('request-handled-elsewhere')), findsOneWidget);
+
+        // History records the answered questionnaire at t=1s (well before 5s).
+        await tester.pump(const Duration(seconds: 1));
+        final answeredEvent = ConversationItem.fromJson({
+          'id': 'q-ret-3',
+          'turnId': 'turn-q-ret-3',
+          'kind': 'agent-message',
+          'content': '',
+          'questionnaire': {
+            'status': 'answered',
+            'questions': [
+              {
+                'id': 'item-q-ret-3',
+                'header': '门禁',
+                'question': '问题三：历史承接提前清理？',
+                'options': [
+                  {'label': '继续'},
+                  {'label': '暂停'},
+                ],
+                'answer': {
+                  'selected': ['继续'],
+                },
+              },
+            ],
+          },
+        });
+        pushLive(idleLive(13), historyItems: [answeredEvent]);
+        await tester.pump();
+        await tester.pump();
+
+        // Retained ghost card is gone immediately; history card has taken over.
+        expect(find.byKey(const ValueKey('request-handled-elsewhere')), findsNothing);
+        expect(find.byType(HistoryQuestionCard), findsOneWidget);
+
+        // 4. Switching away / unmounting during an active 5s retention cancels
+        // timers cleanly without leaking retained cards or pending timers.
+        final liveWithQ4 = LiveState.fromJson({
+          ...idleLive(14).json,
+          'status': 'waiting-input',
+          'turnId': 'turn-q-ret-4',
+          'questions': [q4],
+        });
+        pushLive(liveWithQ4);
+        await tester.pump();
+        await tester.tap(find.byKey(const ValueKey('question-option-item-q-ret-4-0')));
+        await tester.pump();
+        await tester.tap(find.byKey(const ValueKey('question-submit')));
+        await tester.pump();
+        await tester.pump();
+        expect(answerPosts, 4);
+        expect(find.byKey(const ValueKey('request-handled-elsewhere')), findsOneWidget);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(seconds: 6));
       },
     );
   });

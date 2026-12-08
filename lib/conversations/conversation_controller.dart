@@ -699,12 +699,29 @@ class ConversationController extends ChangeNotifier {
   /// How many times the computer said this conversation's queue changed.
   int queueChanges = 0;
   List<PendingControl> pending = [];
+  static const terminalInteractionRetention = Duration(seconds: 5);
+
   // Only native request identities are kept. Answers and approval parameters
   // never become part of a receipt record.
   final _finishedInteractions = <(String, Object, String)>{};
   final _expiredInteractions = <(String, Object, String), (int, Object?)>{};
   final _handledElsewhereInteractions =
       <(String, Object, String), (int, Object?)>{};
+  final _retainedApprovals =
+      <(String, Object, String), ({
+        Approval request,
+        bool handledElsewhere,
+        (int, Object?) binding,
+        Timer timer,
+      })>{};
+  final _retainedQuestions =
+      <(String, Object, String), ({
+        UserQuestionRequest request,
+        bool handledElsewhere,
+        (int, Object?) binding,
+        Timer timer,
+      })>{};
+  final _dismissedTerminalInteractions = <(String, Object, String), Object?>{};
   final _notDeliveredInteractions = <(String, Object, String)>{};
   final _interactionReceipts =
       <(String, Object, String), ({String id, bool unconfirmed})>{};
@@ -1397,8 +1414,113 @@ class ConversationController extends ChangeNotifier {
   void _changed() {
     if (_disposed || _disposeAfterModel) return;
     _retireConfirmedSubmissions();
+    _pruneRetainedInteractionsFromHistory();
     notifyListeners();
     _scheduleConnectedRefresh();
+  }
+
+  static bool _isQuestionRecordedInHistory(
+    List<ConversationItem> history,
+    UserQuestionRequest question,
+  ) {
+    final requestId = question.requestId.toString();
+    for (final event in history) {
+      final questionnaire = event.questionnaire;
+      if (questionnaire == null) continue;
+      if (questionnaire.status != 'answered' &&
+          questionnaire.status != 'closed') {
+        continue;
+      }
+      if (event.turnId != null && event.turnId != question.turnId) continue;
+      if (event.id == requestId) return true;
+      if (question.questions.isNotEmpty &&
+          question.questions.length == questionnaire.questions.length &&
+          List.generate(
+            question.questions.length,
+            (index) =>
+                question.questions[index].question ==
+                questionnaire.questions[index].question,
+          ).every((matched) => matched)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  void _pruneRetainedInteractionsFromHistory() {
+    if (_retainedQuestions.isEmpty || items.isEmpty) return;
+    for (final entry in _retainedQuestions.entries.toList()) {
+      if (_isQuestionRecordedInHistory(items, entry.value.request)) {
+        entry.value.timer.cancel();
+        _retainedQuestions.remove(entry.key);
+        _dismissedTerminalInteractions[entry.key] = entry.value.binding.$2;
+      }
+    }
+  }
+
+  void _clearRetainedInteractions() {
+    for (final entry in _retainedApprovals.values) {
+      entry.timer.cancel();
+    }
+    _retainedApprovals.clear();
+    for (final entry in _retainedQuestions.values) {
+      entry.timer.cancel();
+    }
+    _retainedQuestions.clear();
+    _dismissedTerminalInteractions.clear();
+    _expiredInteractions.clear();
+    _handledElsewhereInteractions.clear();
+  }
+
+  void _retainTerminalInteraction(
+    (String, Object, String) key, {
+    required bool handledElsewhere,
+    required (int, Object?) binding,
+    Approval? approval,
+    UserQuestionRequest? question,
+  }) {
+    if (handledElsewhere) {
+      _handledElsewhereInteractions[key] = binding;
+      _expiredInteractions.remove(key);
+    } else {
+      _expiredInteractions[key] = binding;
+      _handledElsewhereInteractions.remove(key);
+    }
+    _dismissedTerminalInteractions.remove(key);
+    if (approval != null) {
+      _retainedApprovals.remove(key)?.timer.cancel();
+      final timer = Timer(terminalInteractionRetention, () {
+        final removed = _retainedApprovals.remove(key);
+        if (removed == null || _disposed || _disposeAfterModel) return;
+        _dismissedTerminalInteractions[key] = removed.binding.$2;
+        _changed();
+      });
+      _retainedApprovals[key] = (
+        request: approval,
+        handledElsewhere: handledElsewhere,
+        binding: binding,
+        timer: timer,
+      );
+    }
+    if (question != null) {
+      _retainedQuestions.remove(key)?.timer.cancel();
+      if (_isQuestionRecordedInHistory(items, question)) {
+        _dismissedTerminalInteractions[key] = binding.$2;
+        return;
+      }
+      final timer = Timer(terminalInteractionRetention, () {
+        final removed = _retainedQuestions.remove(key);
+        if (removed == null || _disposed || _disposeAfterModel) return;
+        _dismissedTerminalInteractions[key] = removed.binding.$2;
+        _changed();
+      });
+      _retainedQuestions[key] = (
+        request: question,
+        handledElsewhere: handledElsewhere,
+        binding: binding,
+        timer: timer,
+      );
+    }
   }
 
   List<ConversationItem>? _lastRetirementSource;
@@ -1488,8 +1610,7 @@ class ConversationController extends ChangeNotifier {
     _displaySource = _displayCache = _lastRetirementSource = null;
     _displayRevision++;
     _lastNotDispatchedOperation = null;
-    _expiredInteractions.clear();
-    _handledElsewhereInteractions.clear();
+    _clearRetainedInteractions();
     _notDeliveredInteractions.clear();
     _interactionReceipts.clear();
     _draftText = '';
@@ -3684,21 +3805,47 @@ class ConversationController extends ChangeNotifier {
   ));
   bool questionResolved(UserQuestionRequest value) =>
       _finishedInteractions.contains(('answer', value.requestId, value.turnId));
+  List<Approval> get retainedTerminalApprovals => [
+    for (final entry in _retainedApprovals.values) entry.request,
+  ];
+
+  List<UserQuestionRequest> get retainedTerminalQuestions => [
+    for (final entry in _retainedQuestions.values) entry.request,
+  ];
+
+  bool approvalDismissed(Approval value) {
+    final key = ('approve', value.requestId, value.turnId);
+    return _dismissedTerminalInteractions.containsKey(key) &&
+        _dismissedTerminalInteractions[key] == live?.json['runtimeBootId'];
+  }
+
+  bool questionDismissed(UserQuestionRequest value) {
+    final key = ('answer', value.requestId, value.turnId);
+    return _dismissedTerminalInteractions.containsKey(key) &&
+        _dismissedTerminalInteractions[key] == live?.json['runtimeBootId'];
+  }
+
   bool approvalExpired(Approval value) =>
       _isExpired(('approve', value.requestId, value.turnId));
   bool questionExpired(UserQuestionRequest value) =>
       _isExpired(('answer', value.requestId, value.turnId));
-  bool _isExpired((String, Object, String) key) =>
-      _expiredInteractions[key] ==
-      (live?.revision, live?.json['runtimeBootId']);
+  bool _isExpired((String, Object, String) key) {
+    final retained = _retainedApprovals[key] ?? _retainedQuestions[key];
+    if (retained != null) return !retained.handledElsewhere;
+    return _expiredInteractions[key] ==
+        (live?.revision, live?.json['runtimeBootId']);
+  }
 
   bool approvalHandledElsewhere(Approval value) =>
       _isHandledElsewhere(('approve', value.requestId, value.turnId));
   bool questionHandledElsewhere(UserQuestionRequest value) =>
       _isHandledElsewhere(('answer', value.requestId, value.turnId));
-  bool _isHandledElsewhere((String, Object, String) key) =>
-      _handledElsewhereInteractions[key] ==
-      (live?.revision, live?.json['runtimeBootId']);
+  bool _isHandledElsewhere((String, Object, String) key) {
+    final retained = _retainedApprovals[key] ?? _retainedQuestions[key];
+    if (retained != null) return retained.handledElsewhere;
+    return _handledElsewhereInteractions[key] ==
+        (live?.revision, live?.json['runtimeBootId']);
+  }
 
   bool approvalNotDelivered(Approval value) => _notDeliveredInteractions
       .contains(('approve', value.requestId, value.turnId));
@@ -3787,8 +3934,10 @@ class ConversationController extends ChangeNotifier {
   Future<ControlResult> _runInteraction(
     (String, Object, String) key,
     InteractionDecision? choice,
-    Future<ControlResult> Function(ControlContext) action,
-  ) => run((context) async {
+    Future<ControlResult> Function(ControlContext) action, {
+    Approval? approval,
+    UserQuestionRequest? question,
+  }) => run((context) async {
     final binding = (
       choice?.binding.revision ?? context.expectedRevision,
       choice?.binding.runtimeBootId ?? live?.json['runtimeBootId'],
@@ -3815,13 +3964,13 @@ class ConversationController extends ChangeNotifier {
       // refusals and the local SDK duplicate-submission guard both carry
       // controlOutcome: not-dispatched.
       if (valid && error.code == interactionExpired) {
-        if (error.reason == interactionHandledElsewhere) {
-          _handledElsewhereInteractions[key] = binding;
-          _expiredInteractions.remove(key);
-        } else {
-          _expiredInteractions[key] = binding;
-          _handledElsewhereInteractions.remove(key);
-        }
+        _retainTerminalInteraction(
+          key,
+          handledElsewhere: error.reason == interactionHandledElsewhere,
+          binding: binding,
+          approval: approval,
+          question: question,
+        );
       } else if (valid && error.code == localAlreadySubmitted) {
         _finishedInteractions.add(key);
         _notDeliveredInteractions.remove(key);
@@ -3932,6 +4081,7 @@ class ConversationController extends ChangeNotifier {
           confirmExtendedScope: confirmExtendedScope,
         );
       },
+      approval: value,
     );
   }
 
@@ -3981,12 +4131,14 @@ class ConversationController extends ChangeNotifier {
               )
             : client.answer(context, question: value, answers: answers);
       },
+      question: value,
     );
   }
 
   @override
   void dispose() {
     if (_disposed || _disposeAfterModel) return;
+    _clearRetainedInteractions();
     _cancelNativeHandoffs();
     final flush = _flushModelOnDeparture();
     if (flush != null) {

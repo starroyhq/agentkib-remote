@@ -154,18 +154,43 @@ bool isObservedQuestionRecordedInHistory(
   );
 }
 
-/// Live questions that should still appear in the interaction dock.
+/// Live approvals plus any freshly-settled terminal approvals retained for 5s.
+List<Approval> activeLiveApprovals(ConversationController controller) {
+  final retained = controller.retainedTerminalApprovals;
+  final retainedKeys = {
+    for (final item in retained) (item.requestId, item.turnId),
+  };
+  final live = controller.live;
+  return [
+    ...retained,
+    if (live != null)
+      for (final approval in live.approvals)
+        if (!retainedKeys.contains((approval.requestId, approval.turnId)) &&
+            !controller.approvalResolved(approval) &&
+            !controller.approvalDismissed(approval))
+          approval,
+  ];
+}
+
+/// Live questions plus any freshly-settled terminal questions retained for 5s.
 List<UserQuestionRequest> activeLiveQuestions(
   ConversationController controller,
 ) {
+  final retained = controller.retainedTerminalQuestions;
+  final retainedKeys = {
+    for (final item in retained) (item.requestId, item.turnId),
+  };
   final live = controller.live;
-  if (live == null) return const [];
   return [
-    for (final question in live.questions)
-      if (!controller.questionResolved(question) &&
-          !(isObservedTerminalQuestion(live, question) &&
-              isObservedQuestionRecordedInHistory(controller.items, question)))
-        question,
+    ...retained,
+    if (live != null)
+      for (final question in live.questions)
+        if (!retainedKeys.contains((question.requestId, question.turnId)) &&
+            !controller.questionResolved(question) &&
+            !controller.questionDismissed(question) &&
+            !(isObservedTerminalQuestion(live, question) &&
+                isObservedQuestionRecordedInHistory(controller.items, question)))
+          question,
   ];
 }
 
