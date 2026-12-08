@@ -517,7 +517,7 @@ void main() {
         find.byKey(const ValueKey('question-note-error-grouping')),
         findsOneWidget,
       );
-      final nextBtn = tester.widget<OutlinedButton>(
+      final nextBtn = tester.widget<FilledButton>(
         find.byKey(const ValueKey('question-next-page')),
       );
       expect(nextBtn.onPressed, isNull);
@@ -597,12 +597,16 @@ void main() {
       await tester.pumpWidget(
         _wrap(HistoryQuestionCard(questionnaire: withNotes)),
       );
+      // Collapsed by default per D18: summary is visible, preview is hidden.
+      expect(find.byType(QuestionPreviewBlock), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('history-question-toggle')));
+      await tester.pumpAndSettle();
       expect(find.byType(QuestionPreviewBlock), findsOneWidget);
       expect(find.text('进行中\n  审阅发布说明草稿'), findsOneWidget);
       expect(find.text('备注'), findsOneWidget);
       expect(find.text('未完成项置顶，同时保留状态小标题。'), findsOneWidget);
 
-      // Legacy record without notes renders preview only, no note row.
+      // Legacy record without notes renders preview only when expanded, no note row.
       final legacy = ConversationQuestionnaire.fromJson({
         'status': 'answered',
         'questions': [
@@ -621,8 +625,16 @@ void main() {
         ],
       });
       await tester.pumpWidget(
-        _wrap(HistoryQuestionCard(questionnaire: legacy)),
+        _wrap(
+          HistoryQuestionCard(
+            key: const ValueKey('legacy-history'),
+            questionnaire: legacy,
+          ),
+        ),
       );
+      expect(find.text('Legacy preview'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('history-question-toggle')));
+      await tester.pumpAndSettle();
       expect(find.text('Legacy preview'), findsOneWidget);
       expect(find.text('备注'), findsNothing);
     },

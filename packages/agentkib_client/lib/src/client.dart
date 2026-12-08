@@ -3066,7 +3066,9 @@ class AgentKibClient {
             (remembered || original != null
                 ? _outcomes['unknown']
                 : _outcomes['notDispatched']),
-        reason: kind == 'send' ? error.reason : null,
+        reason: kind == 'send' || kind == 'answer' || kind == 'approve'
+            ? error.reason
+            : null,
         requestId: id,
       );
     } catch (_) {

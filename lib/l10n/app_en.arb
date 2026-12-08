@@ -1987,7 +1987,11 @@
   "@sessionRetrying": {
     "description": "Beside the session title: the agent's CLI is retrying a failed request."
   },
-  "requestExpired": "Request expired",
+  "requestExpired": "Expired",
+  "questionHandledElsewhere": "Handled elsewhere",
+  "questionSendFailed": "Not delivered",
+  "questionRecommended": "Recommended",
+  "questionMultiSelectTag": "Multi-select",
   "secretAnswer": "Secret answer",
   "riskHigh": "High risk",
   "riskFileModification": "File changes",

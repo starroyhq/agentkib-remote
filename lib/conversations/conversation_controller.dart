@@ -703,6 +703,7 @@ class ConversationController extends ChangeNotifier {
   // never become part of a receipt record.
   final _finishedInteractions = <(String, Object, String)>{};
   final _expiredInteractions = <(String, Object, String), (int, Object?)>{};
+  final _notDeliveredInteractions = <(String, Object, String)>{};
   final _interactionReceipts =
       <(String, Object, String), ({String id, bool unconfirmed})>{};
   bool get hasUncertainInteraction => _interactionReceipts.isNotEmpty;
@@ -1485,6 +1486,7 @@ class ConversationController extends ChangeNotifier {
     _displaySource = _displayCache = _lastRetirementSource = null;
     _displayRevision++;
     _lastNotDispatchedOperation = null;
+    _notDeliveredInteractions.clear();
     _interactionReceipts.clear();
     _draftText = '';
     acknowledgedDraft = null;
@@ -3686,6 +3688,25 @@ class ConversationController extends ChangeNotifier {
       _expiredInteractions[key] ==
       (live?.revision, live?.json['runtimeBootId']);
 
+  bool approvalNotDelivered(Approval value) => _notDeliveredInteractions
+      .contains(('approve', value.requestId, value.turnId));
+  bool questionNotDelivered(UserQuestionRequest value) =>
+      _notDeliveredInteractions.contains((
+        'answer',
+        value.requestId,
+        value.turnId,
+      ));
+
+  void clearQuestionNotDelivered(UserQuestionRequest value) {
+    if (_notDeliveredInteractions.remove((
+      'answer',
+      value.requestId,
+      value.turnId,
+    ))) {
+      _changed();
+    }
+  }
+
   bool approvalChecking(Approval value) => _interactionReceipts.containsKey((
     'approve',
     value.requestId,
@@ -3758,16 +3779,35 @@ class ConversationController extends ChangeNotifier {
       choice?.binding.revision ?? context.expectedRevision,
       choice?.binding.runtimeBootId ?? live?.json['runtimeBootId'],
     );
+    final interactionExpired =
+        AgentKibRemoteContract.remoteErrorCodes['interactionExpired']!;
+    final notDispatched =
+        AgentKibRemoteContract.remoteControlOutcomes['notDispatched']!;
+    // Local guard thrown by AgentKibClient._control when this device already
+    // got the same interaction accepted via another entry (not a remote error).
+    const localAlreadySubmitted = 'interaction_already_submitted';
+    _notDeliveredInteractions.remove(key);
     try {
       final result = await action(context);
-      if (valid && result.accepted) _finishedInteractions.add(key);
+      if (valid && result.accepted) {
+        _finishedInteractions.add(key);
+        _notDeliveredInteractions.remove(key);
+      }
       return result;
     } on ApiException catch (error) {
-      if (valid && error.code == 'interaction_expired') {
+      // Check error code before controlOutcome: host interaction_expired
+      // refusals and the local SDK duplicate-submission guard both carry
+      // controlOutcome: not-dispatched.
+      if (valid && error.code == interactionExpired) {
         _expiredInteractions[key] = binding;
+      } else if (valid && error.code == localAlreadySubmitted) {
+        _finishedInteractions.add(key);
+        _notDeliveredInteractions.remove(key);
       } else if (valid && error.outcomeUnknown && error.requestId != null) {
         _interactionReceipts[key] = (id: error.requestId!, unconfirmed: false);
         if (watch && !connectionRestoring) _controlRefresh = true;
+      } else if (valid && error.controlOutcome == notDispatched) {
+        _notDeliveredInteractions.add(key);
       }
       rethrow;
     }

@@ -134,7 +134,8 @@ class _ApprovalSheetState extends State<_ApprovalSheet> {
       }
       final state = _ended ? RequestCardState.expired : fresh;
       final current =
-          state == RequestCardState.pending &&
+          (state == RequestCardState.pending ||
+              state == RequestCardState.notDelivered) &&
           controller.approvalCurrent(approval);
       final grants = [?choices.once, ...choices.broader];
       final selected =
@@ -211,17 +212,21 @@ class _ApprovalSheetState extends State<_ApprovalSheet> {
               const SizedBox(width: 8),
               StatusTag(
                 switch (state) {
-                  RequestCardState.pending => AppStatus.waiting,
+                  RequestCardState.pending ||
+                  RequestCardState.notDelivered => AppStatus.waiting,
                   RequestCardState.checking => AppStatus.verify,
                   _ => AppStatus.idle,
                 },
                 label: switch (state) {
-                  RequestCardState.pending => s.awaitingApproval,
+                  RequestCardState.pending ||
+                  RequestCardState.notDelivered => s.awaitingApproval,
                   RequestCardState.checking =>
                     widget.controller.approvalUnconfirmed(approval)
                         ? s.outcomeUnconfirmed
                         : s.statusChecking,
                   RequestCardState.expired => s.requestExpired,
+                  RequestCardState.handledElsewhere =>
+                    s.questionHandledElsewhere,
                   RequestCardState.readOnly => s.readOnly,
                 },
               ),

@@ -201,7 +201,10 @@ class ApprovalCard extends StatelessWidget {
     final displayState = !supported && state == RequestCardState.pending
         ? RequestCardState.readOnly
         : state;
-    final enabled = supported && displayState == RequestCardState.pending;
+    final enabled =
+        supported &&
+        (displayState == RequestCardState.pending ||
+            displayState == RequestCardState.notDelivered);
     final showDecisions =
         supported && displayState != RequestCardState.checking;
     final main = [

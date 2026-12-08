@@ -8,7 +8,14 @@ import 'status_tag.dart';
 import 'tokens.dart';
 
 /// Whether a pending request can still be acted on from this device.
-enum RequestCardState { pending, readOnly, expired, checking }
+enum RequestCardState {
+  pending,
+  readOnly,
+  expired,
+  handledElsewhere,
+  notDelivered,
+  checking,
+}
 
 class RequestCardHeader extends StatelessWidget {
   const RequestCardHeader({
@@ -28,11 +35,24 @@ class RequestCardHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final s = context.strings, colors = AppColors.of(context);
-    final (status, label) = switch (state) {
-      RequestCardState.pending => (AppStatus.waiting, awaitingLabel),
-      RequestCardState.readOnly => (AppStatus.idle, s.readOnly),
-      RequestCardState.expired => (AppStatus.idle, s.requestExpired),
-      RequestCardState.checking => (AppStatus.verify, s.statusVerify),
+    final (status, label, tagKey) = switch (state) {
+      RequestCardState.pending || RequestCardState.notDelivered => (
+        AppStatus.waiting,
+        awaitingLabel,
+        null,
+      ),
+      RequestCardState.readOnly => (AppStatus.idle, s.readOnly, null),
+      RequestCardState.expired => (
+        AppStatus.idle,
+        s.requestExpired,
+        const ValueKey('request-expired'),
+      ),
+      RequestCardState.handledElsewhere => (
+        AppStatus.idle,
+        s.questionHandledElsewhere,
+        const ValueKey('request-handled-elsewhere'),
+      ),
+      RequestCardState.checking => (AppStatus.verify, s.statusVerify, null),
     };
     return LayoutBuilder(
       builder: (context, constraints) => Row(
@@ -82,7 +102,11 @@ class RequestCardHeader extends StatelessWidget {
           const SizedBox(width: 8),
           ConstrainedBox(
             constraints: BoxConstraints(maxWidth: constraints.maxWidth * .45),
-            child: StatusTag(status, label: statusLabel ?? label),
+            child: StatusTag(
+              status,
+              key: tagKey,
+              label: statusLabel ?? label,
+            ),
           ),
         ],
       ),
@@ -106,7 +130,9 @@ class RequestCardNotice extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = context.strings;
     return switch (state) {
-      RequestCardState.pending || RequestCardState.readOnly =>
+      RequestCardState.pending ||
+      RequestCardState.readOnly ||
+      RequestCardState.notDelivered =>
         message == null
             ? const SizedBox.shrink()
             : Text(
@@ -115,11 +141,10 @@ class RequestCardNotice extends StatelessWidget {
                   color: AppColors.of(context).textSecondary,
                 ),
               ),
-      RequestCardState.expired => InlineNotice(
-        key: const ValueKey('request-expired'),
-        icon: Icons.schedule,
-        text: message ?? s.staleRevision,
-      ),
+      RequestCardState.expired || RequestCardState.handledElsewhere =>
+        message == null
+            ? const SizedBox.shrink()
+            : InlineNotice(icon: Icons.schedule, text: message!),
       RequestCardState.checking => OutcomeBanner(
         message: message ?? s.statusChecking,
       ),

@@ -4,7 +4,6 @@ import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/ui/app_theme.dart';
 import 'package:agentkib_remote/ui/approval_card.dart';
 import 'package:agentkib_remote/ui/computer_switcher.dart';
-import 'package:agentkib_remote/ui/form_fields.dart' show ChoiceOption;
 import 'package:agentkib_remote/ui/group.dart';
 import 'package:agentkib_remote/ui/question_card.dart';
 import 'package:agentkib_remote/ui/session_row.dart';
@@ -396,11 +395,15 @@ void main() {
       );
       expect(find.byKey(const ValueKey('request-expired')), findsOneWidget);
       expect(find.text('Native tab bar'), findsOneWidget);
-      final option = tester.widget<ChoiceOption>(
-        find.widgetWithText(ChoiceOption, 'Native tab bar'),
+      final optionRow = find.byKey(const ValueKey('question-option-nav-0'));
+      final optionSemantics = tester.widget<Semantics>(
+        find.descendant(of: optionRow, matching: find.byType(Semantics)).first,
       );
-      expect(option.selected, isFalse);
-      expect(option.onTap, isNull);
+      expect(optionSemantics.properties.checked, isFalse);
+      final optionInk = tester.widget<InkWell>(
+        find.descendant(of: optionRow, matching: find.byType(InkWell)),
+      );
+      expect(optionInk.onTap, isNull);
       expect(
         tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
         isNull,
