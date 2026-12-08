@@ -1,0 +1,884 @@
+import 'package:agentkib_client/agentkib_client.dart';
+import 'package:agentkib_remote/conversations/conversation_controller.dart';
+import 'package:agentkib_remote/conversations/conversation_header.dart';
+import 'package:agentkib_remote/conversations/delegation.dart';
+import 'package:agentkib_remote/conversations/project_agent_review_panel.dart';
+import 'package:agentkib_remote/conversations/project_agent_screen.dart';
+import 'package:agentkib_remote/conversations/worker_display_name.dart';
+import 'package:agentkib_remote/conversations/worker_report_card.dart';
+import 'package:agentkib_remote/hosts/host_repository.dart';
+import 'package:agentkib_remote/l10n/app_localizations.dart';
+import 'package:agentkib_remote/ui/app_theme.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mocktail/mocktail.dart';
+
+class _Host extends Mock implements HostRepository {
+  final List<VoidCallback> _listeners = [];
+
+  @override
+  void addListener(VoidCallback listener) => _listeners.add(listener);
+
+  @override
+  void removeListener(VoidCallback listener) => _listeners.remove(listener);
+
+  @override
+  void notifyListeners() {
+    for (final listener in List<VoidCallback>.of(_listeners)) {
+      listener();
+    }
+  }
+}
+
+class _Client extends Mock implements AgentKibClient {}
+
+class _Controller extends Mock implements ConversationController {}
+
+ConversationCatalog _catalog(List<Map<String, Object?>> sessions) =>
+    ConversationCatalog.fromJson({
+      'sessions': [
+        for (final session in sessions)
+          {
+            'workspace_id': 'w1',
+            'agent': 'codex',
+            'availability': 'readable',
+            'archived': false,
+            'sidechain': false,
+            ...session,
+          },
+      ],
+      'workspaces': [
+        {'id': 'w1', 'name': 'AgentKib', 'path': '/fixture/agentkib'},
+      ],
+    });
+
+Widget _app(Widget child, {Locale locale = const Locale('zh')}) => MaterialApp(
+  locale: locale,
+  supportedLocales: AppLocalizations.supportedLocales,
+  localizationsDelegates: AppLocalizations.localizationsDelegates,
+  theme: buildAppTheme(Brightness.light),
+  builder: (_, child) => LiquidGlassTheme(
+    data: const LiquidGlassThemeData(
+      reduceTransparency: true,
+      reduceMotion: true,
+    ),
+    child: child!,
+  ),
+  home: Scaffold(body: child),
+);
+
+ConversationItem _reportItem(List<Map<String, Object?>> parts) =>
+    ConversationItem.fromJson({
+      'id': 'item-report',
+      'kind': 'user-message',
+      'timestamp': '2026-12-08T01:00:00Z',
+      'content': '[AgentKib report]',
+      'attachment_count': 0,
+      'truncated': false,
+      'worker_reports': {
+        'reportId': 'report-u310',
+        'parts': parts,
+      },
+    });
+
+void main() {
+  group('U310 / P30 Worker display name — delegation mark', () {
+    testWidgets('omits worker slot name and shows Worker · 委派自 X in 4 locales', (
+      tester,
+    ) async {
+      final cases = <(Locale, String, String, String, String)>[
+        (
+          const Locale('zh'),
+          '发布主控',
+          'Worker · 委派自 发布主控',
+          'Worker · 委派自 未命名会话',
+          'Worker · 委派自 项目 Agent',
+        ),
+        (
+          const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
+          '發布主控',
+          'Worker · 委派自 發布主控',
+          'Worker · 委派自 未命名對話',
+          'Worker · 委派自 專案 Agent',
+        ),
+        (
+          const Locale('ja'),
+          'リリース',
+          'ワーカー · 委任元 リリース',
+          'ワーカー · 委任元 無題の会話',
+          'ワーカー · 委任元 プロジェクト Agent',
+        ),
+        (
+          const Locale('en'),
+          'Release',
+          'Worker · Delegated by Release',
+          'Worker · Delegated by Untitled session',
+          'Worker · Delegated by Project Agent',
+        ),
+      ];
+
+      for (final (locale, leadTitle, expectedNamed, expectedUntitled, expectedFallback)
+          in cases) {
+        final s = lookupAppLocalizations(locale);
+        final role = SessionOrchestration.fromJson({
+          'role': 'worker',
+          'leadId': 'lead-1',
+          'name': 'worker-3',
+        });
+
+        final namedCatalog = _catalog([
+          {'id': 'lead-1', 'agent': 'claude-code', 'title': leadTitle},
+        ]);
+        final named = delegationMark(role, s, catalog: namedCatalog)!;
+        expect(named.text, expectedNamed, reason: '$locale named text');
+        expect(named.label, expectedNamed, reason: '$locale named label');
+        expect(named.text, isNot(contains('worker-3')));
+
+        final untitledCatalog = _catalog([
+          {'id': 'lead-1', 'agent': 'claude-code', 'title': '   '},
+        ]);
+        final untitled = delegationMark(role, s, catalog: untitledCatalog)!;
+        expect(untitled.text, expectedUntitled, reason: '$locale untitled');
+        expect(untitled.label, expectedUntitled, reason: '$locale untitled label');
+
+        final missing = delegationMark(role, s, catalog: _catalog(const []))!;
+        expect(missing.text, expectedFallback, reason: '$locale missing lead');
+        expect(missing.label, expectedFallback, reason: '$locale missing label');
+      }
+    });
+
+    testWidgets(
+      'ConversationHeader replaces worker slot name with Worker · 委派自 X',
+      (tester) async {
+        final catalog = _catalog([
+          {'id': 'lead-1', 'agent': 'claude-code', 'title': '发布主控'},
+        ]);
+        final workerSession = SessionSummary.fromJson({
+          'id': 'w-1',
+          'workspace_id': 'w1',
+          'agent': 'codex',
+          'title': '登录鉴权改造',
+          'availability': 'readable',
+          'orchestration': {
+            'role': 'worker',
+            'leadId': 'lead-1',
+            'name': 'worker-3',
+          },
+        });
+        await tester.pumpWidget(
+          _app(
+            ConversationHeader(
+              title: '登录鉴权改造',
+              session: workerSession,
+              catalog: catalog,
+              workspace: 'AgentKib',
+              computer: 'Work Mac',
+              actions: (_) => const [],
+            ),
+          ),
+        );
+        expect(find.text('Worker · 委派自 发布主控 · AgentKib'), findsOneWidget);
+        expect(find.textContaining('worker-3'), findsNothing);
+      },
+    );
+
+    test('resolveWorkerDisplayGroup disambiguates same-name same-role and deduped-role collisions only', () {
+      final s = lookupAppLocalizations(const Locale('zh'));
+      final catalog = _catalog([
+        {'id': 'sess-rev-1a2b', 'title': '代码审查'},
+        {'id': 'sess-rev-3c4d', 'title': '代码审查'},
+        {'id': 'sess-arch-5e6f', 'title': '架构'},
+        {'id': 'sess-arch-7a8b', 'title': '架构'},
+      ]);
+      final resolved = resolveWorkerDisplayGroup(
+        [
+          (sessionId: 'sess-rev-1a2b', fallbackName: 'worker-1', roleLabel: '主审'),
+          (sessionId: 'sess-rev-3c4d', fallbackName: 'worker-2', roleLabel: ' 主审 '),
+          // Role matches title ('架构') -> hidden role pill -> collides with no-role '架构'.
+          (sessionId: 'sess-arch-5e6f', fallbackName: 'worker-3', roleLabel: '架构'),
+          (sessionId: 'sess-arch-7a8b', fallbackName: 'worker-4', roleLabel: null),
+        ],
+        strings: s,
+        catalog: catalog,
+      );
+      expect(resolved[0].displayName, '代码审查 · 1a2b');
+      expect(resolved[0].visibleRoleLabel, '主审');
+      expect(resolved[1].displayName, '代码审查 · 3c4d');
+      expect(resolved[1].visibleRoleLabel, '主审');
+      expect(resolved[2].displayName, '架构 · 5e6f');
+      expect(resolved[2].visibleRoleLabel, isNull);
+      expect(resolved[3].displayName, '架构 · 7a8b');
+      expect(resolved[3].visibleRoleLabel, isNull);
+    });
+  });
+
+  group('U310 / P30 Worker display name — WorkerReportCard', () {
+    late _Host host;
+    late _Client client;
+    late _Controller controller;
+
+    setUp(() {
+      host = _Host();
+      client = _Client();
+      controller = _Controller();
+      when(() => host.access).thenReturn(
+        Access.fromJson({
+          'status': 'approved',
+          'protocolVersion': 2,
+          'csrfToken': 'csrf',
+          'bootId': 'boot',
+          'device': {
+            'id': 'phone',
+            'name': 'Phone',
+            'accessMode': 'full',
+            'send': true,
+            'approve': true,
+            'manage': true,
+            'advancedControl': true,
+            'settings': true,
+          },
+        }),
+      );
+      when(() => controller.host).thenReturn(host);
+      when(() => controller.client).thenReturn(client);
+      when(() => controller.session).thenReturn(
+        SessionSummary.fromJson({
+          'id': 'lead-1',
+          'agent': 'claude-code',
+          'title': '发布主控',
+          'workspace_id': 'w1',
+        }),
+      );
+    });
+
+    testWidgets(
+      'resolves single report card to conversation title, deduplicates identical role tag, and updates live on rename',
+      (tester) async {
+        var currentCatalog = _catalog([
+          {'id': 'sess-auth-8f2a', 'title': '架构'},
+        ]);
+        when(() => host.catalog).thenAnswer((_) => currentCatalog);
+
+        final item = _reportItem([
+          {
+            'kind': 'turn-ended',
+            'outcome': 'completed',
+            'workerSessionId': 'sess-auth-8f2a',
+            'workerName': 'worker-1',
+            'workerRoleLabel': '架构',
+            'agent': 'codex',
+            'reply': '已完成鉴权模块重构。',
+          },
+        ]);
+
+        await tester.pumpWidget(
+          _app(
+            SingleChildScrollView(
+              child: WorkerReportCard(
+                item: item,
+                report: item.workerReports!,
+                controller: controller,
+              ),
+            ),
+          ),
+        );
+
+        expect(find.text('架构'), findsOneWidget);
+        expect(find.text('worker-1'), findsNothing);
+        // Same conversation title and role label -> role chip suppressed.
+        expect(
+          find.byKey(const ValueKey('worker-report-role:sess-auth-8f2a')),
+          findsNothing,
+        );
+
+        // Live rename updates the report card immediately and re-shows role chip
+        // once conversation title differs from role label.
+        currentCatalog = _catalog([
+          {'id': 'sess-auth-8f2a', 'title': '登录鉴权改造'},
+        ]);
+        host.notifyListeners();
+        await tester.pump();
+
+        expect(find.text('登录鉴权改造'), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('worker-report-role:sess-auth-8f2a')),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'batch report card handles untitled 4-locale, same-name/same-role 4-char suffix, different-role no suffix, duplicate same session no suffix, and quiet fallback without 已删除',
+      (tester) async {
+        when(() => host.catalog).thenReturn(
+          _catalog([
+            {'id': 'sess-empty-1111', 'title': ''},
+            {'id': 'sess-empty-2222', 'title': '   '},
+            {'id': 'sess-rev-3333', 'title': '代码审查'},
+            {'id': 'sess-rev-4444', 'title': '代码审查'},
+            {'id': 'sess-repeat-5555', 'title': '独立修复'},
+          ]),
+        );
+
+        final item = _reportItem([
+          {
+            'kind': 'turn-ended',
+            'outcome': 'completed',
+            'workerSessionId': 'sess-empty-1111',
+            'workerName': 'worker-1',
+            'agent': 'codex',
+            'reply': '完成 1',
+          },
+          {
+            'kind': 'turn-ended',
+            'outcome': 'completed',
+            'workerSessionId': 'sess-empty-2222',
+            'workerName': 'worker-2',
+            'agent': 'codex',
+            'reply': '完成 2',
+          },
+          {
+            'kind': 'turn-ended',
+            'outcome': 'completed',
+            'workerSessionId': 'sess-rev-3333',
+            'workerName': 'worker-3',
+            'workerRoleLabel': '主审',
+            'agent': 'codex',
+            'reply': '主审意见',
+          },
+          {
+            'kind': 'turn-ended',
+            'outcome': 'completed',
+            'workerSessionId': 'sess-rev-4444',
+            'workerName': 'worker-4',
+            'workerRoleLabel': '复审',
+            'agent': 'codex',
+            'reply': '复审意见',
+          },
+          {
+            'kind': 'turn-ended',
+            'outcome': 'completed',
+            'workerSessionId': 'sess-repeat-5555',
+            'workerName': 'worker-5',
+            'agent': 'codex',
+            'reply': '第一条汇报',
+          },
+          {
+            'kind': 'turn-ended',
+            'outcome': 'completed',
+            'workerSessionId': 'sess-repeat-5555',
+            'workerName': 'worker-5',
+            'agent': 'codex',
+            'reply': '第二条汇报',
+          },
+          {
+            'kind': 'waiting-approval',
+            'requiresUser': true,
+            'workerSessionId': 'sess-missing-9999',
+            'workerName': 'worker-6',
+            'agent': 'codex',
+            'reply': '等待确认',
+          },
+        ]);
+
+        await tester.pumpWidget(
+          _app(
+            SingleChildScrollView(
+              child: WorkerReportCard(
+                item: item,
+                report: item.workerReports!,
+                controller: controller,
+              ),
+            ),
+          ),
+        );
+
+        // Expand hidden normal rows so all 6 normal rows are rendered.
+        await tester.tap(
+          find.byKey(const ValueKey('worker-report-batch-toggle')),
+        );
+        await tester.pump();
+
+        // Two untitled sessions (same empty role) -> disambiguated with last 4 chars.
+        expect(find.text('未命名会话 · 1111'), findsOneWidget);
+        expect(find.text('未命名会话 · 2222'), findsOneWidget);
+        expect(find.text('worker-1'), findsNothing);
+        expect(find.text('worker-2'), findsNothing);
+
+        // Two sessions titled 代码审查 with DIFFERENT roles -> NO 4-char suffix.
+        expect(find.text('代码审查'), findsNWidgets(2));
+        expect(find.textContaining('3333'), findsNothing);
+        expect(find.textContaining('4444'), findsNothing);
+
+        // Same session appearing twice -> NO self-collision suffix.
+        expect(find.text('独立修复'), findsNWidgets(2));
+        expect(find.textContaining('5555'), findsNothing);
+
+        // Session missing from catalog -> quiet fallback to worker-6, no 已删除.
+        expect(find.text('worker-6'), findsOneWidget);
+        expect(find.textContaining('已删除'), findsNothing);
+        expect(find.textContaining('Deleted'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'untitled worker shows 4-locale 未命名会话 instead of worker-N and truncates cleanly on narrow phone width',
+      (tester) async {
+        tester.view.physicalSize = const Size(320, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final untitledCases = <(Locale, String)>[
+          (const Locale('zh'), '未命名会话'),
+          (const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'), '未命名對話'),
+          (const Locale('ja'), '無題の会話'),
+          (const Locale('en'), 'Untitled session'),
+        ];
+        when(() => host.catalog).thenReturn(
+          _catalog([
+            {'id': 'sess-blank-4242', 'title': ''},
+            {
+              'id': 'sess-long-9001',
+              'title': '这是一条非常非常长的对话标题用于在窄屏手机上验证单行截断且不挤乱右侧职责标签与状态胶囊',
+            },
+          ]),
+        );
+
+        final blankItem = _reportItem([
+          {
+            'kind': 'turn-ended',
+            'outcome': 'completed',
+            'workerSessionId': 'sess-blank-4242',
+            'workerName': 'worker-9',
+            'agent': 'codex',
+            'reply': 'ok',
+          },
+        ]);
+        for (final (locale, expected) in untitledCases) {
+          await tester.pumpWidget(
+            _app(
+              SingleChildScrollView(
+                child: WorkerReportCard(
+                  item: blankItem,
+                  report: blankItem.workerReports!,
+                  controller: controller,
+                ),
+              ),
+              locale: locale,
+            ),
+          );
+          expect(find.text(expected), findsOneWidget, reason: '$locale');
+          expect(find.text('worker-9'), findsNothing, reason: '$locale');
+          expect(tester.takeException(), isNull, reason: '$locale');
+        }
+
+        final longBatch = _reportItem([
+          {
+            'kind': 'turn-ended',
+            'outcome': 'completed',
+            'workerSessionId': 'sess-long-9001',
+            'workerName': 'worker-1',
+            'workerRoleLabel': '前端工程师',
+            'agent': 'codex',
+            'reply': '已完成窄屏布局检查。',
+          },
+          {
+            'kind': 'waiting-approval',
+            'requiresUser': true,
+            'workerSessionId': 'sess-long-9001',
+            'workerName': 'worker-1',
+            'workerRoleLabel': '前端工程师',
+            'agent': 'codex',
+            'waitingItems': [
+              {'kind': 'command', 'summary': 'flutter test'},
+            ],
+          },
+        ]);
+        await tester.pumpWidget(
+          _app(
+            SingleChildScrollView(
+              child: WorkerReportCard(
+                item: longBatch,
+                report: longBatch.workerReports!,
+                controller: controller,
+              ),
+            ),
+          ),
+        );
+        expect(tester.takeException(), isNull);
+        expect(find.textContaining('这是一条非常非常长的对话标题'), findsNWidgets(2));
+        expect(find.text('前端工程师'), findsNWidgets(2));
+      },
+    );
+  });
+
+  group('U310 / P30 Worker display name — ProjectAgentScreen & reviews', () {
+    late _Host host;
+    late _Client client;
+    late _Controller controller;
+
+    setUp(() {
+      host = _Host();
+      client = _Client();
+      controller = _Controller();
+      when(() => host.current).thenReturn(
+        const SavedHost(
+          address: 'https://synthetic.example.test',
+          name: 'Mac',
+        ),
+      );
+      when(() => client.connection).thenReturn(
+        HostConnection.https(Uri.parse('https://synthetic.example.test')),
+      );
+      when(() => host.access).thenReturn(
+        Access.fromJson({
+          'status': 'approved',
+          'protocolVersion': 2,
+          'csrfToken': 'csrf',
+          'bootId': 'boot',
+          'device': {
+            'id': 'phone',
+            'name': 'Phone',
+            'accessMode': 'full',
+            'send': true,
+            'approve': true,
+            'manage': true,
+            'advancedControl': true,
+            'settings': true,
+          },
+        }),
+      );
+      when(() => controller.host).thenReturn(host);
+      when(() => controller.client).thenReturn(client);
+      when(() => controller.session).thenReturn(
+        SessionSummary.fromJson({
+          'id': 'lead-1',
+          'agent': 'claude-code',
+          'title': '主控发布',
+          'workspace_id': 'w1',
+        }),
+      );
+    });
+
+    testWidgets(
+      'uses conversation display names across member rows, remove confirm, role editor title, role change log, and review participants',
+      (tester) async {
+        tester.view.physicalSize = const Size(430, 1200);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        when(() => host.catalog).thenReturn(
+          _catalog([
+            {'id': 'lead-1', 'agent': 'claude-code', 'title': '主控发布'},
+            {'id': 'w-auth-a1b2', 'title': '登录鉴权改造'},
+            {'id': 'w-dup-c3d4', 'title': ''},
+            {'id': 'w-dup-e5f6', 'title': ''},
+            {'id': 'w-same-role-7777', 'title': '架构'},
+            {'id': 'w-removed-8888', 'title': '历史已移出对话'},
+          ]),
+        );
+
+        when(() => client.projectAgent('lead-1')).thenAnswer(
+          (_) async => ProjectAgentStatus.fromJson({
+            'capable': true,
+            'lead': {
+              'sessionId': 'lead-1',
+              'paused': false,
+              'scope': {
+                'workspaceIds': ['w1'],
+                'policies': ['workspace-write-on-request'],
+                'maxLanes': 4,
+                'maxAutoTurns': 25,
+                'approvals': ['command'],
+                'answers': false,
+              },
+              'pendingReports': 0,
+              'workers': [
+                {
+                  'name': 'worker-1',
+                  'sessionId': 'w-auth-a1b2',
+                  'status': 'running',
+                  'title': '最近任务：修复 JWT',
+                  'lastReportAt': null,
+                  'role': {
+                    'label': '后端',
+                    'description': '负责后端接口',
+                    'updatedBy': 'user',
+                    'updatedAt': '2026-12-08T01:00:00Z',
+                  },
+                },
+                {
+                  'name': 'worker-2',
+                  'sessionId': 'w-dup-c3d4',
+                  'status': 'idle',
+                  'title': null,
+                  'lastReportAt': null,
+                },
+                {
+                  'name': 'worker-3',
+                  'sessionId': 'w-dup-e5f6',
+                  'status': 'idle',
+                  'title': null,
+                  'lastReportAt': null,
+                },
+                {
+                  'name': 'worker-4',
+                  'sessionId': 'w-same-role-7777',
+                  'status': 'idle',
+                  'title': null,
+                  'lastReportAt': null,
+                  'role': {
+                    'label': '架构',
+                    'description': '系统架构',
+                    'updatedBy': 'user',
+                    'updatedAt': '2026-12-08T01:00:00Z',
+                  },
+                },
+                {
+                  'name': 'worker-5',
+                  'sessionId': 'w-missing-0000',
+                  'status': 'idle',
+                  'title': null,
+                  'lastReportAt': null,
+                },
+              ],
+              'reviews': [
+                {
+                  'exchange': 'rev-1',
+                  'subject': '审查鉴权改动',
+                  'author': 'worker-1',
+                  'reviewer': 'worker-2',
+                  'authorSessionId': 'w-auth-a1b2',
+                  'reviewerSessionId': 'w-dup-c3d4',
+                  'round': 1,
+                  'maxRounds': 3,
+                  'waitingFor': 'worker-2',
+                  'status': 'reviewing',
+                  'createdAt': '2026-12-08T01:05:00Z',
+                },
+                {
+                  // Legacy host review omitting participant sessionIds ->
+                  // reverse-lookup via lead.workers by name.
+                  'exchange': 'rev-legacy',
+                  'subject': '旧宿主闭环',
+                  'author': 'worker-4',
+                  'reviewer': 'worker-5',
+                  'round': 1,
+                  'maxRounds': 2,
+                  'waitingFor': 'worker-5',
+                  'status': 'reviewing',
+                  'createdAt': '2026-12-08T01:06:00Z',
+                },
+              ],
+              'roleChanges': [
+                {
+                  'workerSessionId': 'w-auth-a1b2',
+                  'roleLabel': '后端',
+                  'updatedBy': 'user',
+                  'updatedAt': '2026-12-08T01:00:00Z',
+                },
+                {
+                  'workerSessionId': 'w-removed-8888',
+                  'roleLabel': null,
+                  'updatedBy': 'project-agent',
+                  'updatedAt': '2026-12-08T01:01:00Z',
+                },
+                {
+                  'workerSessionId': 'w-missing-0000',
+                  'roleLabel': '测试',
+                  'updatedBy': 'user',
+                  'updatedAt': '2026-12-08T01:02:00Z',
+                },
+              ],
+            },
+          }),
+        );
+
+        await tester.pumpWidget(_app(ProjectAgentScreen(controller: controller)));
+        await tester.pumpAndSettle();
+
+        // 1. Member primary titles + kept secondary task title + role dedupe + disambiguation + quiet fallback.
+        expect(find.text('登录鉴权改造'), findsWidgets);
+        expect(find.text('最近任务：修复 JWT'), findsOneWidget);
+        expect(find.text('未命名会话 · c3d4'), findsWidgets);
+        expect(find.text('未命名会话 · e5f6'), findsOneWidget);
+        expect(find.text('架构'), findsWidgets);
+        // Same name & role label ('架构') -> worker role badge hidden.
+        expect(
+          find.byKey(const ValueKey('worker-role-badge-w-same-role-7777')),
+          findsNothing,
+        );
+        // Distinct name ('登录鉴权改造') & role label ('后端') -> badge kept.
+        expect(
+          find.byKey(const ValueKey('worker-role-badge-w-auth-a1b2')),
+          findsOneWidget,
+        );
+        // Missing from catalog -> quiet fallback to worker-5, no 已删除.
+        expect(find.text('worker-5'), findsWidgets);
+        expect(find.textContaining('已删除'), findsNothing);
+        // Slot names for catalog-present workers must not leak into UI.
+        expect(find.text('worker-1'), findsNothing);
+        expect(find.text('worker-2'), findsNothing);
+        expect(find.text('worker-3'), findsNothing);
+        expect(find.text('worker-4'), findsNothing);
+
+        // 2. Role change log uses conversation display names (active, removed-still-in-catalog, and missing fallback).
+        expect(find.text('你将 登录鉴权改造 的职责设为「后端」'), findsOneWidget);
+        expect(find.text('项目 Agent 清除了 历史已移出对话 的职责'), findsOneWidget);
+        expect(find.text('你将 worker-5 的职责设为「测试」'), findsOneWidget);
+
+        // 3. Remove confirmation dialog uses conversation display name.
+        await tester.tap(find.byKey(const ValueKey('worker-actions-w-auth-a1b2')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('移出'));
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('移出 登录鉴权改造？'),
+          findsOneWidget,
+        );
+        await tester.tap(find.text('取消'));
+        await tester.pumpAndSettle();
+
+        // 4. Role editor title uses conversation display name.
+        final editButton = find.byKey(
+          const ValueKey('worker-role-edit-w-dup-c3d4'),
+        );
+        await tester.ensureVisible(editButton);
+        await tester.tap(editButton);
+        await tester.pumpAndSettle();
+        expect(find.text('未命名会话 · c3d4 · 职责'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'ProjectAgentScreen updates member title, role change log, and review participant live on catalog rename',
+      (tester) async {
+        tester.view.physicalSize = const Size(430, 1200);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        var currentCatalog = _catalog([
+          {'id': 'lead-1', 'agent': 'claude-code', 'title': '主控发布'},
+          {'id': 'w-live-1111', 'title': '旧鉴权对话'},
+          {'id': 'w-live-2222', 'title': '审查对话'},
+        ]);
+        when(() => host.catalog).thenAnswer((_) => currentCatalog);
+        when(() => client.projectAgent('lead-1')).thenAnswer(
+          (_) async => ProjectAgentStatus.fromJson({
+            'capable': true,
+            'lead': {
+              'sessionId': 'lead-1',
+              'paused': false,
+              'scope': {
+                'workspaceIds': ['w1'],
+                'policies': ['workspace-write-on-request'],
+                'maxLanes': 4,
+                'maxAutoTurns': 25,
+                'approvals': <String>[],
+                'answers': false,
+              },
+              'pendingReports': 0,
+              'workers': [
+                {
+                  'name': 'worker-1',
+                  'sessionId': 'w-live-1111',
+                  'status': 'idle',
+                  'title': null,
+                  'lastReportAt': null,
+                },
+                {
+                  'name': 'worker-2',
+                  'sessionId': 'w-live-2222',
+                  'status': 'idle',
+                  'title': null,
+                  'lastReportAt': null,
+                },
+              ],
+              'reviews': [
+                {
+                  'exchange': 'rev-live',
+                  'subject': '实时改名审查',
+                  'author': 'worker-1',
+                  'reviewer': 'worker-2',
+                  'authorSessionId': 'w-live-1111',
+                  'reviewerSessionId': 'w-live-2222',
+                  'round': 1,
+                  'maxRounds': 3,
+                  'waitingFor': 'worker-2',
+                  'status': 'reviewing',
+                  'createdAt': '2026-12-08T01:05:00Z',
+                },
+              ],
+              'roleChanges': [
+                {
+                  'workerSessionId': 'w-live-1111',
+                  'roleLabel': '后端',
+                  'updatedBy': 'user',
+                  'updatedAt': '2026-12-08T01:00:00Z',
+                },
+              ],
+            },
+          }),
+        );
+
+        await tester.pumpWidget(_app(ProjectAgentScreen(controller: controller)));
+        await tester.pumpAndSettle();
+
+        expect(find.text('旧鉴权对话'), findsNWidgets(2));
+        expect(find.text('你将 旧鉴权对话 的职责设为「后端」'), findsOneWidget);
+
+        currentCatalog = _catalog([
+          {'id': 'lead-1', 'agent': 'claude-code', 'title': '主控发布'},
+          {'id': 'w-live-1111', 'title': '新 OAuth 改造'},
+          {'id': 'w-live-2222', 'title': '审查对话'},
+        ]);
+        host.notifyListeners();
+        await tester.pump();
+
+        expect(find.text('旧鉴权对话'), findsNothing);
+        expect(find.text('新 OAuth 改造'), findsNWidgets(2));
+        expect(find.text('你将 新 OAuth 改造 的职责设为「后端」'), findsOneWidget);
+      },
+    );
+
+    test('ProjectAgentReviewProjection resolves participants with and without explicit session IDs', () {
+      final s = lookupAppLocalizations(const Locale('en'));
+      final catalog = _catalog([
+        {'id': 's-author-1111', 'title': 'Auth Refactor'},
+        {'id': 's-review-2222', 'title': ''},
+      ]);
+      final lead = ProjectAgent.fromJson({
+        'sessionId': 'lead-1',
+        'workers': [
+          {'name': 'worker-1', 'sessionId': 's-author-1111', 'status': 'idle'},
+          {'name': 'worker-2', 'sessionId': 's-review-2222', 'status': 'idle'},
+        ],
+        'reviews': [
+          {
+            'exchange': 'ex-1',
+            'subject': 'Review PR',
+            'author': 'worker-1',
+            'reviewer': 'worker-2',
+            'round': 1,
+            'maxRounds': 3,
+            'waitingFor': 'worker-2',
+            'status': 'reviewing',
+            'createdAt': '2026-12-08T01:00:00Z',
+          },
+        ],
+      });
+      final projection = ProjectAgentReviewProjection(
+        lead,
+        strings: s,
+        catalog: catalog,
+      );
+      expect(projection.rows, hasLength(1));
+      expect(projection.rows.single.authorDisplayName, 'Auth Refactor');
+      expect(projection.rows.single.reviewerDisplayName, 'Untitled session');
+    });
+  });
+}

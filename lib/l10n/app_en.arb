@@ -1912,22 +1912,10 @@
   "@delegationRecovering": {
     "description": "A Project Agent waiting for delegation to resume automatically."
   },
-  "workerMark": "Worker {name}",
-  "@workerMark": {
-    "description": "A worker's mark in lists.",
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
-  "workerOf": "Worker {name} · Delegated by {lead}",
+  "workerOf": "Worker · Delegated by {lead}",
   "@workerOf": {
     "description": "A worker and the Project Agent it works for.",
     "placeholders": {
-      "name": {
-        "type": "String"
-      },
       "lead": {
         "type": "String"
       }

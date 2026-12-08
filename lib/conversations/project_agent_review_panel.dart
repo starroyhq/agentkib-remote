@@ -8,6 +8,7 @@ import '../ui/app_theme.dart';
 import '../ui/group.dart';
 import '../ui/status_tag.dart';
 import '../ui/tokens.dart';
+import 'worker_display_name.dart';
 
 enum ReviewBadge {
   reviewing,
@@ -31,57 +32,111 @@ enum ReviewBadge {
   };
 }
 
-typedef _Participant = ({String name, String? id, bool active});
+typedef _Participant = ({
+  WorkerDisplayInfo display,
+  String? id,
+  bool active,
+});
+
+WorkerDisplayInfo _plainParticipantDisplay(String name) => (
+  displayName: name,
+  baseName: name,
+  disambiguator: null,
+  visibleRoleLabel: null,
+);
 
 class ProjectAgentReviewRow {
-  ProjectAgentReviewRow(this.review, {String? authorId, String? reviewerId})
-    : badge = switch (review.status) {
-        'reviewing' => ReviewBadge.reviewing,
-        'fixing' => ReviewBadge.fixing,
-        'waiting-limit' => ReviewBadge.waiting,
-        _ => ReviewBadge.paused,
-      },
-      _author = (
-        name: review.author,
-        id: authorId,
-        active:
-            review.status == 'fixing' ||
-            (review.status == 'waiting-limit' &&
-                review.author != review.reviewer &&
-                review.waitingFor == review.author),
-      ),
-      _reviewer = (
-        name: review.reviewer,
-        id: reviewerId,
-        active:
-            review.status == 'reviewing' ||
-            (review.status == 'waiting-limit' &&
-                review.author != review.reviewer &&
-                review.waitingFor == review.reviewer),
-      );
+  ProjectAgentReviewRow(
+    this.review, {
+    String? authorId,
+    String? reviewerId,
+    WorkerDisplayInfo? authorDisplay,
+    WorkerDisplayInfo? reviewerDisplay,
+  }) : badge = switch (review.status) {
+         'reviewing' => ReviewBadge.reviewing,
+         'fixing' => ReviewBadge.fixing,
+         'waiting-limit' => ReviewBadge.waiting,
+         _ => ReviewBadge.paused,
+       },
+       _author = (
+         display: authorDisplay ?? _plainParticipantDisplay(review.author),
+         id: authorId,
+         active:
+             review.status == 'fixing' ||
+             (review.status == 'waiting-limit' &&
+                 review.author != review.reviewer &&
+                 review.waitingFor == review.author),
+       ),
+       _reviewer = (
+         display: reviewerDisplay ?? _plainParticipantDisplay(review.reviewer),
+         id: reviewerId,
+         active:
+             review.status == 'reviewing' ||
+             (review.status == 'waiting-limit' &&
+                 review.author != review.reviewer &&
+                 review.waitingFor == review.reviewer),
+       );
 
   final ProjectAgentReview review;
   final ReviewBadge badge;
   final _Participant _author;
   final _Participant _reviewer;
+
+  String get authorDisplayName => _author.display.displayName;
+  String get reviewerDisplayName => _reviewer.display.displayName;
 }
 
 class ProjectAgentReviewProjection {
-  ProjectAgentReviewProjection(ProjectAgent lead) {
+  ProjectAgentReviewProjection(
+    ProjectAgent lead, {
+    AppLocalizations? strings,
+    ConversationCatalog? catalog,
+    Map<String, WorkerDisplayInfo>? workerDisplay,
+  }) {
     final ids = <String, String?>{};
     for (final worker in lead.workers) {
       ids[worker.name] = ids.containsKey(worker.name) ? null : worker.sessionId;
     }
+    final resolvedWorkers =
+        workerDisplay ??
+        (strings == null
+            ? const <String, WorkerDisplayInfo>{}
+            : resolveProjectAgentWorkerDisplayMap(
+                lead,
+                strings: strings,
+                catalog: catalog,
+              ));
+    WorkerDisplayInfo participantDisplay(String? id, String fallbackName) {
+      if (id != null && id.isNotEmpty) {
+        final teamInfo = resolvedWorkers[id];
+        if (teamInfo != null) return teamInfo;
+        if (strings != null) {
+          final name = resolveWorkerBaseName(
+            sessionId: id,
+            fallbackName: fallbackName,
+            strings: strings,
+            catalog: catalog,
+          );
+          return _plainParticipantDisplay(name);
+        }
+      }
+      return _plainParticipantDisplay(fallbackName);
+    }
+
     final reviews = [...lead.reviews]
       ..sort((left, right) {
         final byTime = left.createdAt.compareTo(right.createdAt);
         return byTime != 0 ? byTime : left.exchange.compareTo(right.exchange);
       });
     for (final review in reviews) {
+      final authorId = review.authorSessionId ?? ids[review.author];
+      final reviewerId = review.reviewerSessionId ?? ids[review.reviewer];
       final row = ProjectAgentReviewRow(
         review,
-        authorId: review.authorSessionId ?? ids[review.author],
-        reviewerId: review.reviewerSessionId ?? ids[review.reviewer],
+        authorId: authorId,
+        reviewerId: reviewerId,
+        authorDisplay: participantDisplay(authorId, review.author),
+        reviewerDisplay: participantDisplay(reviewerId, review.reviewer),
       );
       rows.add(row);
       for (final participant in [row._author, row._reviewer]) {
@@ -232,11 +287,10 @@ class _ProjectAgentReviewsState extends State<ProjectAgentReviews> {
           const SizedBox(width: 4),
         ],
         Flexible(
-          child: Text(
-            p.name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+          child: WorkerDisplayNameText(
+            info: p.display,
             style: AppText.rowSubtitle.copyWith(color: tone.text),
+            disambiguatorColor: tone.text.withValues(alpha: 0.72),
           ),
         ),
         if (canOpen) Icon(Icons.chevron_right, size: 14, color: tone.text),

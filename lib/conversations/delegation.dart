@@ -22,7 +22,6 @@ DelegationMark? delegationMark(
     return (text: text, label: text, lead: true);
   }
   if (!role.isWorker) return null;
-  final name = role.name ?? '';
   SessionSummary? lead;
   for (final session in catalog?.sessions ?? const <SessionSummary>[]) {
     if (session.id == role.leadId) lead = session;
@@ -30,9 +29,6 @@ DelegationMark? delegationMark(
   final leadTitle = lead == null
       ? s.projectAgent
       : displaySessionTitle(lead.title, s.untitledSession);
-  return (
-    text: s.workerMark(name),
-    label: s.workerOf(name, leadTitle),
-    lead: false,
-  );
+  final label = s.workerOf(leadTitle);
+  return (text: label, label: label, lead: false);
 }

@@ -557,8 +557,8 @@ void main() {
           ),
         ),
       );
-      expect(worker.text, 'Worker api');
-      expect(worker.label, 'Worker api · Delegated by Release');
+      expect(worker.text, 'Worker · Delegated by Release');
+      expect(worker.label, 'Worker · Delegated by Release');
       expect(
         find.bySemanticsLabel(RegExp('Delegated by Release')),
         findsWidgets,

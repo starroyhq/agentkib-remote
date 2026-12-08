@@ -11,6 +11,7 @@ import 'conversation_controller.dart';
 import 'conversation_screen.dart' show ConversationScreen, SafeMarkdown;
 import 'file_references.dart';
 import 'turn_summary.dart';
+import 'worker_display_name.dart';
 
 /// U56 #4 threshold: Worker replies with at most 6 lines AND at most 320
 /// Unicode scalar characters render in full directly without folding.
@@ -40,16 +41,21 @@ class WorkerReportCard extends StatelessWidget {
     required this.item,
     required this.report,
     this.controller,
+    this.catalog,
     this.onOpenWorker,
   });
 
   final ConversationItem item;
   final WorkerReportView report;
   final ConversationController? controller;
+  final ConversationCatalog? catalog;
   final ValueChanged<SessionSummary>? onOpenWorker;
 
+  ConversationCatalog? get _effectiveCatalog =>
+      catalog ?? controller?.host.catalog;
+
   SessionSummary? _resolveWorkerSession(String workerSessionId) {
-    final sessions = controller?.host.catalog?.sessions;
+    final sessions = _effectiveCatalog?.sessions;
     if (sessions == null) return null;
     for (final session in sessions) {
       if (session.id == workerSessionId && session.readable) {
@@ -92,21 +98,50 @@ class WorkerReportCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = controller;
+    if (c == null) return _buildCard(context);
+    return ListenableBuilder(
+      listenable: c.host,
+      builder: (context, _) => _buildCard(context),
+    );
+  }
+
+  Widget _buildCard(BuildContext context) {
     final parts = report.parts;
     if (parts.isEmpty) return const SizedBox.shrink();
+    final displays = resolveWorkerDisplayGroup(
+      [
+        for (final part in parts)
+          (
+            sessionId: part.workerSessionId,
+            fallbackName: part.workerName,
+            roleLabel: part.workerRoleLabel,
+          ),
+      ],
+      strings: context.strings,
+      catalog: _effectiveCatalog,
+    );
+    final resolved = [
+      for (var i = 0; i < parts.length; i++)
+        (part: parts[i], display: displays[i]),
+    ];
     return Padding(
       key: ValueKey('worker-report:${item.id}'),
       padding: const EdgeInsets.symmetric(vertical: 8),
-      child: parts.length == 1
+      child: resolved.length == 1
           ? _SingleWorkerReportCard(
-              part: parts.single,
+              part: resolved.single.part,
+              display: resolved.single.display,
               omittedDetails: report.omittedDetails,
-              targetSession: _resolveWorkerSession(parts.single.workerSessionId),
+              targetSession: _resolveWorkerSession(
+                resolved.single.part.workerSessionId,
+              ),
               onOpenSession: (session) => _openWorker(context, session),
               markdownBuilder: (text) => _buildMarkdown(context, text),
             )
           : _BatchWorkerReportCard(
-              report: report,
+              parts: resolved,
+              omittedDetails: report.omittedDetails,
               resolveSession: _resolveWorkerSession,
               onOpenSession: (session) => _openWorker(context, session),
               markdownBuilder: (text) => _buildMarkdown(context, text),
@@ -384,9 +419,15 @@ String? _compactSummary(
   return presentation.detail ?? presentation.hint;
 }
 
+typedef _ResolvedReportPart = ({
+  WorkerReportPart part,
+  WorkerDisplayInfo display,
+});
+
 class _SingleWorkerReportCard extends StatelessWidget {
   const _SingleWorkerReportCard({
     required this.part,
+    required this.display,
     required this.omittedDetails,
     required this.targetSession,
     required this.onOpenSession,
@@ -394,6 +435,7 @@ class _SingleWorkerReportCard extends StatelessWidget {
   });
 
   final WorkerReportPart part;
+  final WorkerDisplayInfo display;
   final bool omittedDetails;
   final SessionSummary? targetSession;
   final ValueChanged<SessionSummary> onOpenSession;
@@ -419,7 +461,12 @@ class _SingleWorkerReportCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _PartHeaderRow(part: part, status: info.status, badge: info.badge),
+            _PartHeaderRow(
+              part: part,
+              display: display,
+              status: info.status,
+              badge: info.badge,
+            ),
             _PartDetailBody(
               part: part,
               presentation: info,
@@ -453,13 +500,15 @@ class _SingleWorkerReportCard extends StatelessWidget {
 
 class _BatchWorkerReportCard extends StatefulWidget {
   const _BatchWorkerReportCard({
-    required this.report,
+    required this.parts,
+    required this.omittedDetails,
     required this.resolveSession,
     required this.onOpenSession,
     required this.markdownBuilder,
   });
 
-  final WorkerReportView report;
+  final List<_ResolvedReportPart> parts;
+  final bool omittedDetails;
   final SessionSummary? Function(String workerSessionId) resolveSession;
   final ValueChanged<SessionSummary> onOpenSession;
   final Widget Function(String text) markdownBuilder;
@@ -472,9 +521,9 @@ class _BatchWorkerReportCardState extends State<_BatchWorkerReportCard> {
   final _expandedNormal = <int>{};
   bool _showAllNormal = false;
 
-  static int _compareTime(WorkerReportPart a, WorkerReportPart b) {
-    final ta = a.occurredAt;
-    final tb = b.occurredAt;
+  static int _compareTime(_ResolvedReportPart a, _ResolvedReportPart b) {
+    final ta = a.part.occurredAt;
+    final tb = b.part.occurredAt;
     if (ta == null && tb == null) return 0;
     if (ta == null) return 1;
     if (tb == null) return -1;
@@ -485,20 +534,23 @@ class _BatchWorkerReportCardState extends State<_BatchWorkerReportCard> {
   Widget build(BuildContext context) {
     final s = context.strings;
     final colors = AppColors.of(context);
-    final all = widget.report.parts;
-    final urgent = [for (final p in all) if (p.requiresUser) p]
+    final all = widget.parts;
+    final urgent = [for (final p in all) if (p.part.requiresUser) p]
       ..sort(_compareTime);
-    final normal = [for (final p in all) if (!p.requiresUser) p]
+    final normal = [for (final p in all) if (!p.part.requiresUser) p]
       ..sort(_compareTime);
     final completedCount = normal
-        .where((p) => p.kind == 'turn-ended' && p.outcome == 'completed')
+        .where(
+          (p) => p.part.kind == 'turn-ended' && p.part.outcome == 'completed',
+        )
         .length;
     final failedCount = normal
         .where(
           (p) =>
-              (p.kind == 'turn-ended' && p.outcome == 'failed') ||
-              (p.kind == 'deferred-send' && p.outcome == 'refused') ||
-              (p.kind == 'restart-result' && p.outcome == 'not-dispatched'),
+              (p.part.kind == 'turn-ended' && p.part.outcome == 'failed') ||
+              (p.part.kind == 'deferred-send' && p.part.outcome == 'refused') ||
+              (p.part.kind == 'restart-result' &&
+                  p.part.outcome == 'not-dispatched'),
         )
         .length;
     final otherCount = normal.length - completedCount - failedCount;
@@ -576,11 +628,14 @@ class _BatchWorkerReportCardState extends State<_BatchWorkerReportCard> {
                 ],
               ),
             ],
-            for (final part in urgent) ...[
+            for (final entry in urgent) ...[
               const SizedBox(height: 10),
               _UrgentBatchPart(
-                part: part,
-                targetSession: widget.resolveSession(part.workerSessionId),
+                part: entry.part,
+                display: entry.display,
+                targetSession: widget.resolveSession(
+                  entry.part.workerSessionId,
+                ),
                 onOpenSession: widget.onOpenSession,
                 markdownBuilder: widget.markdownBuilder,
               ),
@@ -588,17 +643,20 @@ class _BatchWorkerReportCardState extends State<_BatchWorkerReportCard> {
             if (visibleNormal.isNotEmpty) ...[
               const SizedBox(height: 10),
               Divider(height: 1, color: colors.separator),
-              for (final (index, part) in visibleNormal.indexed) ...[
+              for (final (index, entry) in visibleNormal.indexed) ...[
                 if (index > 0) Divider(height: 1, color: colors.separator),
                 _CompactBatchRow(
-                  part: part,
+                  part: entry.part,
+                  display: entry.display,
                   expanded: _expandedNormal.contains(index),
                   onToggle: () => setState(() {
                     if (!_expandedNormal.add(index)) {
                       _expandedNormal.remove(index);
                     }
                   }),
-                  targetSession: widget.resolveSession(part.workerSessionId),
+                  targetSession: widget.resolveSession(
+                    entry.part.workerSessionId,
+                  ),
                   onOpenSession: widget.onOpenSession,
                   markdownBuilder: widget.markdownBuilder,
                 ),
@@ -630,7 +688,7 @@ class _BatchWorkerReportCardState extends State<_BatchWorkerReportCard> {
                 ),
               ),
             ],
-            if (widget.report.omittedDetails) ...[
+            if (widget.omittedDetails) ...[
               const SizedBox(height: 6),
               Text(
                 s.workerReportOmittedDetails,
@@ -647,12 +705,14 @@ class _BatchWorkerReportCardState extends State<_BatchWorkerReportCard> {
 class _UrgentBatchPart extends StatelessWidget {
   const _UrgentBatchPart({
     required this.part,
+    required this.display,
     required this.targetSession,
     required this.onOpenSession,
     required this.markdownBuilder,
   });
 
   final WorkerReportPart part;
+  final WorkerDisplayInfo display;
   final SessionSummary? targetSession;
   final ValueChanged<SessionSummary> onOpenSession;
   final Widget Function(String text) markdownBuilder;
@@ -679,7 +739,12 @@ class _UrgentBatchPart extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _PartHeaderRow(part: part, status: info.status, badge: info.badge),
+            _PartHeaderRow(
+              part: part,
+              display: display,
+              status: info.status,
+              badge: info.badge,
+            ),
             _PartDetailBody(
               part: part,
               presentation: info,
@@ -706,6 +771,7 @@ class _UrgentBatchPart extends StatelessWidget {
 class _CompactBatchRow extends StatelessWidget {
   const _CompactBatchRow({
     required this.part,
+    required this.display,
     required this.expanded,
     required this.onToggle,
     required this.targetSession,
@@ -714,6 +780,7 @@ class _CompactBatchRow extends StatelessWidget {
   });
 
   final WorkerReportPart part;
+  final WorkerDisplayInfo display;
   final bool expanded;
   final VoidCallback onToggle;
   final SessionSummary? targetSession;
@@ -755,18 +822,15 @@ class _CompactBatchRow extends StatelessWidget {
                             child: Row(
                               children: [
                                 Flexible(
-                                  child: Text(
-                                    part.workerName,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
+                                  child: WorkerDisplayNameText(
+                                    info: display,
                                     style: AppText.rowTitle.copyWith(
                                       fontSize: 14,
                                       color: colors.textPrimary,
                                     ),
                                   ),
                                 ),
-                                if (part.workerRoleLabel?.trim() case final role?
-                                    when role.isNotEmpty) ...[
+                                if (display.visibleRoleLabel case final role?) ...[
                                   const SizedBox(width: 6),
                                   _WorkerRoleChip(
                                     label: role,
@@ -858,11 +922,13 @@ class _CompactBatchRow extends StatelessWidget {
 class _PartHeaderRow extends StatelessWidget {
   const _PartHeaderRow({
     required this.part,
+    required this.display,
     required this.status,
     required this.badge,
   });
 
   final WorkerReportPart part;
+  final WorkerDisplayInfo display;
   final AppStatus status;
   final String badge;
 
@@ -884,25 +950,23 @@ class _PartHeaderRow extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
+                Row(
                   children: [
-                    Text(
-                      part.workerName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppText.rowTitle.copyWith(
-                        color: colors.textPrimary,
+                    Flexible(
+                      child: WorkerDisplayNameText(
+                        info: display,
+                        style: AppText.rowTitle.copyWith(
+                          color: colors.textPrimary,
+                        ),
                       ),
                     ),
-                    if (part.workerRoleLabel?.trim() case final role?
-                        when role.isNotEmpty)
+                    if (display.visibleRoleLabel case final role?) ...[
+                      const SizedBox(width: 6),
                       _WorkerRoleChip(
                         label: role,
                         workerSessionId: part.workerSessionId,
                       ),
+                    ],
                   ],
                 ),
                 if (meta.isNotEmpty)

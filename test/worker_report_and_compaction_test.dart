@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:agentkib_client/agentkib_client.dart';
+import 'package:agentkib_remote/conversations/conversation_header.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
 import 'package:agentkib_remote/conversations/worker_report_card.dart';
 import 'package:agentkib_remote/core/preferences.dart';
@@ -358,6 +359,7 @@ void main() {
           const ValueKey('worker-report-urgent:worker-session-b:waiting-approval'),
         );
         expect(urgentFinder, findsOneWidget);
+        expect(find.text('Worker B · UI Polish'), findsOneWidget);
         expect(find.text('git push origin main'), findsOneWidget);
         // Urgent item sits above the first normal row.
         expect(
@@ -387,7 +389,13 @@ void main() {
         await tester.ensureVisible(handleBtn);
         await tester.tap(handleBtn);
         await tester.pumpAndSettle();
-        expect(find.text('Worker B · UI Polish'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byType(ConversationHeader),
+            matching: find.text('Worker B · UI Polish'),
+          ),
+          findsOneWidget,
+        );
       },
     );
 
