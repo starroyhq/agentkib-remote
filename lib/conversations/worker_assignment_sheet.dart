@@ -66,6 +66,7 @@ Future<ProjectAgentStatus?> showWorkerAssignmentSheet(
   required SessionSummary leadSession,
   required ProjectAgent? lead,
   required bool mayAssign,
+  Future<ProjectAgentStatus> Function()? loadLead,
   ValueChanged<ProjectAgentStatus>? onStatusUpdated,
 }) => showAppSheet<ProjectAgentStatus>(
   context,
@@ -77,6 +78,7 @@ Future<ProjectAgentStatus?> showWorkerAssignmentSheet(
     leadSession: leadSession,
     lead: lead,
     mayAssign: mayAssign,
+    loadLead: loadLead,
     onStatusUpdated: onStatusUpdated,
   ),
 );
@@ -90,6 +92,7 @@ class WorkerAssignmentSheet extends StatefulWidget {
     required this.leadSession,
     required this.lead,
     required this.mayAssign,
+    this.loadLead,
     this.onStatusUpdated,
   });
 
@@ -99,6 +102,7 @@ class WorkerAssignmentSheet extends StatefulWidget {
   final SessionSummary leadSession;
   final ProjectAgent? lead;
   final bool mayAssign;
+  final Future<ProjectAgentStatus> Function()? loadLead;
   final ValueChanged<ProjectAgentStatus>? onStatusUpdated;
 
   @override
@@ -108,18 +112,20 @@ class WorkerAssignmentSheet extends StatefulWidget {
 class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
   late final String _key;
   ProjectAgent? _lead;
-  bool _leadSynced = false;
+  bool _leadReliable = false;
   ProjectAgentAssignmentOptions? _options;
   ProjectAgentFailure? _loadFailure;
   ProjectAgentFailure? _submitFailure;
   final List<String> _selected = [];
-  bool _loading = false;
+  bool _optionsLoading = false;
   bool _showLoading = false;
   bool _submitting = false;
   bool _reconciling = false;
   bool _outcomeUnknown = false;
   int _loadToken = 0;
   Timer? _loadingTimer;
+
+  bool get _loading => _optionsLoading;
 
   @override
   void initState() {
@@ -128,9 +134,6 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
     final cached = _readCachedOptions(_key);
     _options = cached?.options;
     _lead = widget.lead ?? cached?.lead;
-    if (cached != null && identical(widget.lead, cached.lead)) {
-      _leadSynced = true;
-    }
     if (_options == null) {
       _loadingTimer = Timer(const Duration(milliseconds: 300), () {
         if (mounted && _options == null && _loadFailure == null) {
@@ -161,28 +164,37 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
       error.controlOutcome ==
           AgentKibRemoteContract.remoteControlOutcomes['notDispatched'];
 
+  Future<ProjectAgentStatus> _fetchLeadStatus() =>
+      widget.loadLead?.call() ??
+      widget.client.projectAgent(widget.leadSession.id);
+
   Future<void> _loadOptions() async {
     final token = ++_loadToken;
     setState(() {
-      _loading = true;
+      _optionsLoading = true;
+      _leadReliable = false;
       _loadFailure = null;
     });
+    await Future.wait([
+      _loadCandidateOptions(token),
+      _loadLeadDetail(token),
+    ]);
+  }
+
+  Future<void> _loadCandidateOptions(int token) async {
     try {
-      final results = await Future.wait([
-        widget.client.projectAgentAssignmentOptions(widget.leadSession.id),
-        widget.client.projectAgent(widget.leadSession.id),
-      ]);
+      final options = await widget.client.projectAgentAssignmentOptions(
+        widget.leadSession.id,
+      );
       if (!mounted || token != _loadToken) return;
-      final options = results[0] as ProjectAgentAssignmentOptions;
-      final status = results[1] as ProjectAgentStatus;
       _loadingTimer?.cancel();
-      _writeCachedOptions(_key, (options: options, lead: status.lead));
-      widget.onStatusUpdated?.call(status);
+      _writeCachedOptions(
+        _key,
+        (options: options, lead: _leadReliable ? _lead : null),
+      );
       setState(() {
         _options = options;
-        _lead = status.lead;
-        _leadSynced = true;
-        _loading = false;
+        _optionsLoading = false;
         _showLoading = false;
         _loadFailure = null;
         _pruneSelection(options);
@@ -195,9 +207,28 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
         Localizations.localeOf(context),
       );
       setState(() {
-        _loading = false;
+        _optionsLoading = false;
         _showLoading = false;
         _loadFailure = failure;
+      });
+    }
+  }
+
+  Future<void> _loadLeadDetail(int token) async {
+    try {
+      final status = await _fetchLeadStatus();
+      if (!mounted || token != _loadToken) return;
+      if (_options != null) {
+        _writeCachedOptions(_key, (options: _options!, lead: status.lead));
+      }
+      setState(() {
+        _lead = status.lead;
+        _leadReliable = true;
+      });
+    } catch (_) {
+      if (!mounted || token != _loadToken) return;
+      setState(() {
+        _leadReliable = false;
       });
     }
   }
@@ -287,17 +318,19 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
     });
     try {
       final results = await Future.wait([
-        widget.client.projectAgent(widget.leadSession.id),
+        _fetchLeadStatus(),
         widget.client.projectAgentAssignmentOptions(widget.leadSession.id),
       ]);
       if (!mounted || token != _loadToken) return;
       final status = results[0] as ProjectAgentStatus;
       final options = results[1] as ProjectAgentAssignmentOptions;
       _writeCachedOptions(_key, (options: options, lead: status.lead));
-      widget.onStatusUpdated?.call(status);
+      if (widget.loadLead == null) {
+        widget.onStatusUpdated?.call(status);
+      }
       setState(() {
         _lead = status.lead;
-        _leadSynced = true;
+        _leadReliable = true;
         _options = options;
         _selected.clear();
         _reconciling = false;
@@ -355,10 +388,7 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
     return map;
   }
 
-  int _assignedCount(
-    ProjectAgentAssignmentOptions options,
-    Map<String, SessionSummary> sessionsById,
-  ) {
+  int _assignedCount(ProjectAgentAssignmentOptions options) {
     final assignedInOptions = {
       for (final candidate in options.candidates)
         if (candidate.assigned) candidate.sessionId,
@@ -375,29 +405,7 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
       }.length;
       return math.max<int>(leadWorkers, assignedInOptions);
     }
-    if (_leadSynced) return assignedInOptions;
-    final orchestration =
-        sessionsById[widget.leadSession.id]?.orchestration ??
-        widget.leadSession.orchestration;
-    if (orchestration == null || !orchestration.isLead) {
-      return assignedInOptions;
-    }
-    final candidateIds = {
-      for (final candidate in options.candidates) candidate.sessionId,
-    };
-    var catalogAssignedInOptions = 0;
-    for (final id in candidateIds) {
-      final item = sessionsById[id]?.orchestration;
-      if (item != null &&
-          item.isWorker &&
-          item.leadId == widget.leadSession.id) {
-        catalogAssignedInOptions++;
-      }
-    }
-    final adjusted =
-        orchestration.workers -
-        math.max<int>(0, catalogAssignedInOptions - assignedInOptions);
-    return math.max<int>(assignedInOptions, adjusted);
+    return assignedInOptions;
   }
 
   List<String> _validSelected(ProjectAgentAssignmentOptions? options) {
@@ -459,12 +467,11 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
     final canShowBottomNotice =
         options != null && options.capable && options.reason == null;
     final limitReached = canShowBottomNotice && options.remaining == 0;
-    final assignedCount = options == null
-        ? 0
-        : _assignedCount(options, sessionsById);
+    final assignedCount = options == null ? 0 : _assignedCount(options);
     final overTenNotice =
         canShowBottomNotice &&
         options.remaining > 0 &&
+        _leadReliable &&
         assignedCount + validSelected.length > _workerNoticeThreshold;
 
     final Widget? footerNote;

@@ -1168,6 +1168,281 @@ void main() {
   );
 
   testWidgets(
+    'U290: keeps candidates usable and defers over-10 notice when lead detail GET fails with operation_busy (cold and warm cache)',
+    (tester) async {
+      final tenWorkers = [
+        for (var i = 1; i <= 8; i++)
+          {
+            'name': 'ext-$i',
+            'sessionId': 'w-ext-$i',
+            'status': 'idle',
+            'title': '其他项目 $i',
+            'lastReportAt': null,
+          },
+        {
+          'name': 'local-1',
+          'sessionId': 'w-assigned',
+          'status': 'idle',
+          'title': '后端接口重构',
+          'lastReportAt': null,
+        },
+        {
+          'name': 'local-2',
+          'sessionId': 'w-local-2',
+          'status': 'idle',
+          'title': '同项目 2',
+          'lastReportAt': null,
+        },
+      ];
+      var leadCalls = 0;
+      when(() => client.projectAgent('lead-1')).thenAnswer((_) async {
+        leadCalls++;
+        if (leadCalls == 1) {
+          return ProjectAgentStatus.fromJson({
+            'capable': true,
+            'lead': {..._leadBase, 'workers': tenWorkers},
+          });
+        }
+        if (leadCalls == 2) {
+          throw const ApiException('operation_busy', statusCode: 409);
+        }
+        return ProjectAgentStatus.fromJson({
+          'capable': true,
+          'lead': {..._leadBase, 'workers': tenWorkers},
+        });
+      });
+      when(() => client.projectAgentAssignmentOptions('lead-1')).thenAnswer(
+        (_) async => _options(
+          remaining: 10,
+          candidates: [
+            {'sessionId': 'w-ready-1', 'reason': null},
+            {'sessionId': 'w-ready-2', 'reason': null},
+          ],
+        ),
+      );
+
+      // 1. Cold open: parent read succeeded (call 1), sheet options succeed,
+      // sheet lead GET fails with 409 operation_busy (call 2).
+      await pumpScreen(tester);
+      final assignEntry = find.byKey(
+        const ValueKey('project-agent-assign-workers'),
+      );
+      await tester.scrollUntilVisible(
+        assignEntry,
+        240,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(assignEntry);
+      await tester.pumpAndSettle();
+
+      // Candidates render cleanly without an error banner and are selectable.
+      expect(find.byKey(const ValueKey('assign-workers-retry')), findsNothing);
+      expect(find.byKey(const ValueKey('assign-worker-row-w-ready-1')), findsOneWidget);
+      expect(find.byKey(const ValueKey('assign-worker-row-w-ready-2')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('assign-worker-row-w-ready-1')));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('assign-worker-check-w-ready-1')), findsOneWidget);
+      final confirmBtn = tester.widget<AppSolidButton>(
+        find.byKey(const ValueKey('assign-workers-confirm')),
+      );
+      expect(confirmBtn.onPressed, isNotNull);
+      // Lead detail failed -> defer over-10 notice until a reliable count arrives.
+      expect(
+        find.byKey(const ValueKey('assign-workers-over-ten-notice')),
+        findsNothing,
+      );
+
+      // Close sheet; warm cache now holds [w-ready-1, w-ready-2].
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+
+      // 2. Warm cache reopen: options resolves with ONLY [w-ready-1] while lead
+      // fails again -> stale selection of w-ready-2 must be pruned and new list applied.
+      final warmOptionsCompleter = Completer<ProjectAgentAssignmentOptions>();
+      when(() => client.projectAgentAssignmentOptions('lead-1')).thenAnswer(
+        (_) => warmOptionsCompleter.future,
+      );
+      when(() => client.projectAgent('lead-1')).thenAnswer(
+        (_) async => throw const ApiException('operation_busy', statusCode: 409),
+      );
+
+      await tester.scrollUntilVisible(
+        assignEntry,
+        240,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(assignEntry);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      // Tick w-ready-2 from warm cache before refresh completes.
+      await tester.tap(find.byKey(const ValueKey('assign-worker-row-w-ready-2')));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('assign-worker-check-w-ready-2')), findsOneWidget);
+
+      // Fresh options removes w-ready-2 even though lead GET threw 409.
+      warmOptionsCompleter.complete(
+        _options(
+          remaining: 10,
+          candidates: [
+            {'sessionId': 'w-ready-1', 'reason': null},
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('assign-worker-row-w-ready-2')), findsNothing);
+      expect(find.byKey(const ValueKey('assign-worker-row-w-ready-1')), findsOneWidget);
+      expect(
+        tester
+            .widget<AppSolidButton>(
+              find.byKey(const ValueKey('assign-workers-confirm')),
+            )
+            .onPressed,
+        isNull,
+      );
+      expect(
+        find.byKey(const ValueKey('assign-workers-over-ten-notice')),
+        findsNothing,
+      );
+
+      // 3. Close and reopen once lead detail GET succeeds with 10 workers ->
+      // reliable count restores the over-10 notice when selecting an 11th worker.
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      when(() => client.projectAgent('lead-1')).thenAnswer(
+        (_) async => ProjectAgentStatus.fromJson({
+          'capable': true,
+          'lead': {..._leadBase, 'workers': tenWorkers},
+        }),
+      );
+      when(() => client.projectAgentAssignmentOptions('lead-1')).thenAnswer(
+        (_) async => _options(
+          remaining: 10,
+          candidates: [
+            {'sessionId': 'w-ready-1', 'reason': null},
+          ],
+        ),
+      );
+      await tester.scrollUntilVisible(
+        assignEntry,
+        240,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(assignEntry);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('assign-worker-row-w-ready-1')));
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('assign-workers-over-ten-notice')),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets(
+    'U290: late sheet options or slow sheet lead read never regresses parent ProjectAgentScreen to older lead data',
+    (tester) async {
+      ProjectAgentStatus statusWithTitle(String title) =>
+          ProjectAgentStatus.fromJson({
+            'capable': true,
+            'lead': {
+              ..._leadBase,
+              'workers': [
+                {
+                  'name': 'api',
+                  'sessionId': 'w-assigned',
+                  'status': 'idle',
+                  'title': title,
+                  'lastReportAt': null,
+                },
+              ],
+            },
+          });
+
+      // Case A: sheet's lead read returns old title immediately while options
+      // stays blocked; parent's 5s periodic poll reads newer title; then
+      // options unblocks and sheet closes -> parent must keep newer title.
+      var leadCalls = 0;
+      when(() => client.projectAgent('lead-1')).thenAnswer((_) async {
+        leadCalls++;
+        if (leadCalls <= 2) return statusWithTitle('旧成员标题');
+        return statusWithTitle('最新成员标题');
+      });
+      final blockedOptions = Completer<ProjectAgentAssignmentOptions>();
+      when(() => client.projectAgentAssignmentOptions('lead-1')).thenAnswer(
+        (_) => blockedOptions.future,
+      );
+
+      await pumpScreen(tester);
+      expect(find.text('旧成员标题'), findsOneWidget);
+
+      await tester.tap(
+        find.byKey(const ValueKey('project-agent-assign-workers')),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      // Trigger parent 5-second periodic refresh while options is still pending.
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump();
+
+      // Now let the late options response finish and dismiss the sheet.
+      blockedOptions.complete(
+        _options(
+          remaining: 10,
+          candidates: [
+            {'sessionId': 'w-ready-1', 'reason': null},
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('最新成员标题'), findsOneWidget);
+      expect(find.text('旧成员标题'), findsNothing);
+
+      // Case B: sheet's own lead GET is slower than parent's 5s poll and
+      // arrives later with an older snapshot -> parent must still keep newest.
+      final slowSheetLead = Completer<ProjectAgentStatus>();
+      var phase2Calls = 0;
+      when(() => client.projectAgent('lead-1')).thenAnswer((_) {
+        phase2Calls++;
+        if (phase2Calls == 1) return slowSheetLead.future;
+        return Future.value(statusWithTitle('终极成员标题'));
+      });
+      when(() => client.projectAgentAssignmentOptions('lead-1')).thenAnswer(
+        (_) async => _options(
+          remaining: 10,
+          candidates: [
+            {'sessionId': 'w-ready-1', 'reason': null},
+          ],
+        ),
+      );
+
+      await tester.tap(
+        find.byKey(const ValueKey('project-agent-assign-workers')),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      // Parent's 5s poll overtakes the slow sheet lead GET.
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump();
+
+      // Slow sheet lead GET arrives late with older data.
+      slowSheetLead.complete(statusWithTitle('过期旧标题'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('终极成员标题'), findsOneWidget);
+      expect(find.text('过期旧标题'), findsNothing);
+    },
+  );
+
+  testWidgets(
     'localizes Assign Workers copy and U290 notices cleanly across zh, zh_Hant, en, and ja',
     (tester) async {
       final elevenWorkers = [
