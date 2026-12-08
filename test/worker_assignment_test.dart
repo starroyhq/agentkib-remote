@@ -682,8 +682,9 @@ void main() {
           ],
         ),
       );
+      final tenSelectedIds = [for (var i = 1; i <= 10; i++) 'w-c-$i'];
       when(
-        () => client.assignProjectAgentWorkers('lead-1', ['w-c-1']),
+        () => client.assignProjectAgentWorkers('lead-1', tenSelectedIds),
       ).thenAnswer(
         (_) async => ProjectAgentAssignWorkersResult.fromJson({
           'controlOutcome': 'accepted',
@@ -692,13 +693,14 @@ void main() {
             ..._leadBase,
             'workers': [
               ...assignedWorkers,
-              {
-                'name': 'w11',
-                'sessionId': 'w-c-1',
-                'status': 'idle',
-                'title': '候选 1',
-                'lastReportAt': null,
-              },
+              for (var i = 1; i <= 10; i++)
+                {
+                  'name': 'w${10 + i}',
+                  'sessionId': 'w-c-$i',
+                  'status': 'idle',
+                  'title': '候选 $i',
+                  'lastReportAt': null,
+                },
             ],
           },
         }),
@@ -741,13 +743,18 @@ void main() {
       );
 
       // Mobile single-batch cap remains 10 even when host remaining is 22:
-      // select candidates 2..10, then candidate 11 must be dimmed/non-tappable.
+      // select candidates 2..10, verify the 10th is checked, and candidate 11
+      // must be dimmed/non-tappable.
       for (var i = 2; i <= 10; i++) {
         final row = find.byKey(ValueKey('assign-worker-row-w-c-$i'));
         await tester.ensureVisible(row);
         await tester.tap(row);
         await tester.pump();
       }
+      expect(
+        find.byKey(const ValueKey('assign-worker-check-w-c-10')),
+        findsOneWidget,
+      );
       final eleventhCandidate = find.byKey(
         const ValueKey('assign-worker-row-w-c-11'),
       );
@@ -766,17 +773,18 @@ void main() {
         findsNothing,
       );
 
-      // Re-select candidate 1 and confirm -> warning never blocks submission.
-      final firstCandidate = find.byKey(
-        const ValueKey('assign-worker-row-w-c-1'),
-      );
-      await tester.ensureVisible(firstCandidate);
-      await tester.tap(firstCandidate);
-      await tester.pump();
+      // Re-select all 10 candidates and confirm -> warning never blocks
+      // submitting a full batch of 10.
+      for (var i = 1; i <= 10; i++) {
+        final row = find.byKey(ValueKey('assign-worker-row-w-c-$i'));
+        await tester.ensureVisible(row);
+        await tester.tap(row);
+        await tester.pump();
+      }
       await tester.tap(find.text('确认指派'));
       await tester.pumpAndSettle();
       verify(
-        () => client.assignProjectAgentWorkers('lead-1', ['w-c-1']),
+        () => client.assignProjectAgentWorkers('lead-1', tenSelectedIds),
       ).called(1);
     },
   );
@@ -842,10 +850,11 @@ void main() {
   );
 
   testWidgets(
-    'U290: counts cross-workspace and disabled-provider assigned workers toward the 10-worker threshold',
+    'U290: counts cross-workspace and host-omitted disabled-provider assigned workers toward the 10-worker threshold',
     (tester) async {
-      // 8 assigned in other workspaces (only in lead.workers) + 1 assigned with
-      // a policy-disabled provider (in options.candidates, hidden from list) +
+      // Realistic host response: 8 assigned in other workspaces (only in
+      // lead.workers) + 1 assigned with a policy-disabled provider (already
+      // removed from options.candidates by host, still in lead.workers) +
       // 1 assigned in this workspace = 10 already assigned.
       disabled = {'devin': 'session-unavailable'};
       final assignedWorkers = [
@@ -875,7 +884,6 @@ void main() {
       when(() => host.catalog).thenReturn(
         _catalog([
           {'id': 'lead-1', 'agent': 'claude-code', 'title': '主控项目发布'},
-          {'id': 'w-hidden', 'agent': 'devin', 'title': '隐藏 Provider'},
           {'id': 'w-local', 'agent': 'codex', 'title': '同项目'},
           {'id': 'w-ready-1', 'agent': 'codex', 'title': '实现登录校验'},
         ]),
@@ -888,14 +896,8 @@ void main() {
       );
       when(() => client.projectAgentAssignmentOptions('lead-1')).thenAnswer(
         (_) async => _options(
-          remaining: 22,
+          remaining: 10,
           candidates: [
-            {
-              'sessionId': 'w-hidden',
-              'agent': 'devin',
-              'reason': 'session-is-a-worker',
-              'assigned': true,
-            },
             {
               'sessionId': 'w-local',
               'agent': 'codex',
@@ -924,10 +926,238 @@ void main() {
         find.byKey(const ValueKey('assign-workers-over-ten-notice')),
         findsNothing,
       );
-      // Hidden disabled-provider row is still omitted from visible list.
       expect(find.byKey(const ValueKey('assign-worker-row-w-hidden')), findsNothing);
 
       // Selecting 1 more makes 11 -> shows notice.
+      await tester.tap(find.byKey(const ValueKey('assign-worker-row-w-ready-1')));
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('assign-workers-over-ten-notice')),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets(
+    'U290: does not double-count a Worker whose lead lane uses a legacy index ID while options project its canonical ID',
+    (tester) async {
+      // Realistic paired payload: lead.workers carries the original lane ID
+      // (`legacy-index-10`), options.candidates projects it onto canonical ID
+      // (`canonical-10`), and the paired catalog omits indexedSessionId(s).
+      final assignedWorkers = [
+        for (var i = 1; i <= 9; i++)
+          {
+            'name': 'w$i',
+            'sessionId': 'w-a-$i',
+            'status': 'idle',
+            'title': '已指派 $i',
+            'lastReportAt': null,
+          },
+        {
+          'name': 'w10',
+          'sessionId': 'legacy-index-10',
+          'status': 'idle',
+          'title': '旧索引会话',
+          'lastReportAt': null,
+        },
+      ];
+      when(() => host.catalog).thenReturn(
+        _catalog([
+          {'id': 'lead-1', 'agent': 'claude-code', 'title': '主控项目发布'},
+          for (var i = 1; i <= 9; i++)
+            {'id': 'w-a-$i', 'agent': 'codex', 'title': '已指派 $i'},
+          {'id': 'canonical-10', 'agent': 'codex', 'title': '旧索引会话'},
+          {'id': 'w-ready-1', 'agent': 'codex', 'title': '实现登录校验'},
+        ]),
+      );
+      when(() => client.projectAgent('lead-1')).thenAnswer(
+        (_) async => ProjectAgentStatus.fromJson({
+          'capable': true,
+          'lead': {..._leadBase, 'workers': assignedWorkers},
+        }),
+      );
+      when(() => client.projectAgentAssignmentOptions('lead-1')).thenAnswer(
+        (_) async => _options(
+          remaining: 10,
+          candidates: [
+            for (var i = 1; i <= 9; i++)
+              {
+                'sessionId': 'w-a-$i',
+                'agent': 'codex',
+                'reason': 'session-is-a-worker',
+                'assigned': true,
+              },
+            {
+              'sessionId': 'canonical-10',
+              'agent': 'codex',
+              'reason': 'session-is-a-worker',
+              'assigned': true,
+            },
+            {'sessionId': 'w-ready-1', 'agent': 'codex', 'reason': null},
+          ],
+        ),
+      );
+
+      await pumpScreen(tester);
+      final assignEntry = find.byKey(
+        const ValueKey('project-agent-assign-workers'),
+      );
+      await tester.scrollUntilVisible(
+        assignEntry,
+        240,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(assignEntry);
+      await tester.pumpAndSettle();
+
+      // Exactly 10 assigned + 0 selected = 10 -> notice MUST stay hidden.
+      expect(
+        find.byKey(const ValueKey('assign-workers-over-ten-notice')),
+        findsNothing,
+      );
+
+      // Selecting the 11th worker -> 10 + 1 = 11 -> notice appears.
+      final readyRow = find.byKey(const ValueKey('assign-worker-row-w-ready-1'));
+      await tester.ensureVisible(readyRow);
+      await tester.tap(readyRow);
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('assign-workers-over-ten-notice')),
+        findsOneWidget,
+      );
+
+      // Unchecking returns to 10 -> notice hides again.
+      await tester.tap(readyRow);
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('assign-workers-over-ten-notice')),
+        findsNothing,
+      );
+    },
+  );
+
+  testWidgets(
+    'U290: refreshes lead workers alongside options when cross-workspace members are removed or added elsewhere',
+    (tester) async {
+      List<Map<String, Object?>> workersWithExternalCount(int extCount) => [
+        for (var i = 1; i <= extCount; i++)
+          {
+            'name': 'ext-$i',
+            'sessionId': 'w-ext-$i',
+            'status': 'idle',
+            'title': '其他项目 $i',
+            'lastReportAt': null,
+          },
+        {
+          'name': 'local-1',
+          'sessionId': 'w-local-1',
+          'status': 'idle',
+          'title': '同项目 1',
+          'lastReportAt': null,
+        },
+        {
+          'name': 'local-2',
+          'sessionId': 'w-local-2',
+          'status': 'idle',
+          'title': '同项目 2',
+          'lastReportAt': null,
+        },
+      ];
+
+      var currentExternalCount = 8; // 8 + 2 = 10 when ProjectAgentScreen opens.
+      when(() => host.catalog).thenReturn(
+        _catalog([
+          {'id': 'lead-1', 'agent': 'claude-code', 'title': '主控项目发布'},
+          {'id': 'w-local-1', 'agent': 'codex', 'title': '同项目 1'},
+          {'id': 'w-local-2', 'agent': 'codex', 'title': '同项目 2'},
+          {'id': 'w-ready-1', 'agent': 'codex', 'title': '实现登录校验'},
+          {'id': 'w-ready-2', 'agent': 'codex', 'title': '补充回归测试'},
+        ]),
+      );
+      when(() => client.projectAgent('lead-1')).thenAnswer(
+        (_) async => ProjectAgentStatus.fromJson({
+          'capable': true,
+          'lead': {
+            ..._leadBase,
+            'workers': workersWithExternalCount(currentExternalCount),
+          },
+        }),
+      );
+      when(() => client.projectAgentAssignmentOptions('lead-1')).thenAnswer(
+        (_) async => _options(
+          remaining: 10,
+          candidates: [
+            {
+              'sessionId': 'w-local-1',
+              'agent': 'codex',
+              'reason': 'session-is-a-worker',
+              'assigned': true,
+            },
+            {
+              'sessionId': 'w-local-2',
+              'agent': 'codex',
+              'reason': 'session-is-a-worker',
+              'assigned': true,
+            },
+            {'sessionId': 'w-ready-1', 'agent': 'codex', 'reason': null},
+            {'sessionId': 'w-ready-2', 'agent': 'codex', 'reason': null},
+          ],
+        ),
+      );
+
+      await pumpScreen(tester);
+
+      // 1. Another client removes 1 cross-workspace worker (10 -> 9) before the
+      // user opens the sheet. Sheet refresh must sync lead workers to 9.
+      currentExternalCount = 7;
+      final assignEntry = find.byKey(
+        const ValueKey('project-agent-assign-workers'),
+      );
+      await tester.scrollUntilVisible(
+        assignEntry,
+        240,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(assignEntry);
+      await tester.pumpAndSettle();
+
+      // 9 assigned + 1 selected = 10 -> notice stays hidden.
+      await tester.tap(find.byKey(const ValueKey('assign-worker-row-w-ready-1')));
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('assign-workers-over-ten-notice')),
+        findsNothing,
+      );
+
+      // 9 assigned + 2 selected = 11 -> notice appears.
+      await tester.tap(find.byKey(const ValueKey('assign-worker-row-w-ready-2')));
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('assign-workers-over-ten-notice')),
+        findsOneWidget,
+      );
+
+      // Close sheet; ProjectAgentScreen now reflects the refreshed 9 workers.
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+
+      // 2. Another client adds 1 cross-workspace worker (9 -> 10) before the
+      // user reopens the sheet. Background refresh must sync lead workers to 10.
+      currentExternalCount = 8;
+      await tester.scrollUntilVisible(
+        assignEntry,
+        240,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(assignEntry);
+      await tester.pumpAndSettle();
+
+      // 10 assigned + 0 selected = 10 -> hidden.
+      expect(
+        find.byKey(const ValueKey('assign-workers-over-ten-notice')),
+        findsNothing,
+      );
+      // 10 assigned + 1 selected = 11 -> notice appears.
       await tester.tap(find.byKey(const ValueKey('assign-worker-row-w-ready-1')));
       await tester.pump();
       expect(

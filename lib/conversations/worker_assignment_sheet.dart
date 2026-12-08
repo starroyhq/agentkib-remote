@@ -21,18 +21,22 @@ import 'worker_role_editor.dart';
 const _maxCachedLeads = 8;
 const _workerNoticeThreshold = 10;
 
-final LinkedHashMap<String, ProjectAgentAssignmentOptions> _optionsCache =
-    LinkedHashMap<String, ProjectAgentAssignmentOptions>();
+typedef _CachedAssignment = ({
+  ProjectAgentAssignmentOptions options,
+  ProjectAgent? lead,
+});
+
+final LinkedHashMap<String, _CachedAssignment> _optionsCache =
+    LinkedHashMap<String, _CachedAssignment>();
 
 String _cacheKey(AgentKibClient client, String leadSessionId) =>
     '${client.connection.storageKey}\u0000$leadSessionId';
 
-ProjectAgentAssignmentOptions? _readCachedOptions(String key) =>
-    _optionsCache[key];
+_CachedAssignment? _readCachedOptions(String key) => _optionsCache[key];
 
-void _writeCachedOptions(String key, ProjectAgentAssignmentOptions options) {
+void _writeCachedOptions(String key, _CachedAssignment entry) {
   _optionsCache.remove(key);
-  _optionsCache[key] = options;
+  _optionsCache[key] = entry;
   while (_optionsCache.length > _maxCachedLeads) {
     _optionsCache.remove(_optionsCache.keys.first);
   }
@@ -104,6 +108,7 @@ class WorkerAssignmentSheet extends StatefulWidget {
 class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
   late final String _key;
   ProjectAgent? _lead;
+  bool _leadSynced = false;
   ProjectAgentAssignmentOptions? _options;
   ProjectAgentFailure? _loadFailure;
   ProjectAgentFailure? _submitFailure;
@@ -120,8 +125,12 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
   void initState() {
     super.initState();
     _key = _cacheKey(widget.client, widget.leadSession.id);
-    _lead = widget.lead;
-    _options = _readCachedOptions(_key);
+    final cached = _readCachedOptions(_key);
+    _options = cached?.options;
+    _lead = widget.lead ?? cached?.lead;
+    if (cached != null && identical(widget.lead, cached.lead)) {
+      _leadSynced = true;
+    }
     if (_options == null) {
       _loadingTimer = Timer(const Duration(milliseconds: 300), () {
         if (mounted && _options == null && _loadFailure == null) {
@@ -159,14 +168,20 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
       _loadFailure = null;
     });
     try {
-      final options = await widget.client.projectAgentAssignmentOptions(
-        widget.leadSession.id,
-      );
+      final results = await Future.wait([
+        widget.client.projectAgentAssignmentOptions(widget.leadSession.id),
+        widget.client.projectAgent(widget.leadSession.id),
+      ]);
       if (!mounted || token != _loadToken) return;
+      final options = results[0] as ProjectAgentAssignmentOptions;
+      final status = results[1] as ProjectAgentStatus;
       _loadingTimer?.cancel();
-      _writeCachedOptions(_key, options);
+      _writeCachedOptions(_key, (options: options, lead: status.lead));
+      widget.onStatusUpdated?.call(status);
       setState(() {
         _options = options;
+        _lead = status.lead;
+        _leadSynced = true;
         _loading = false;
         _showLoading = false;
         _loadFailure = null;
@@ -278,10 +293,11 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
       if (!mounted || token != _loadToken) return;
       final status = results[0] as ProjectAgentStatus;
       final options = results[1] as ProjectAgentAssignmentOptions;
-      _writeCachedOptions(_key, options);
+      _writeCachedOptions(_key, (options: options, lead: status.lead));
       widget.onStatusUpdated?.call(status);
       setState(() {
         _lead = status.lead;
+        _leadSynced = true;
         _options = options;
         _selected.clear();
         _reconciling = false;
@@ -343,28 +359,32 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
     ProjectAgentAssignmentOptions options,
     Map<String, SessionSummary> sessionsById,
   ) {
-    final candidateIds = <String>{};
-    var assignedInOptions = 0;
-    for (final candidate in options.candidates) {
-      candidateIds.add(candidate.sessionId);
-      if (candidate.assigned) assignedInOptions++;
-    }
+    final assignedInOptions = {
+      for (final candidate in options.candidates)
+        if (candidate.assigned) candidate.sessionId,
+    }.length;
     final lead = _lead;
     if (lead != null) {
-      final outsideIds = <String>{};
-      for (final worker in lead.workers) {
-        if (!candidateIds.contains(worker.sessionId)) {
-          outsideIds.add(worker.sessionId);
-        }
-      }
-      return assignedInOptions + outsideIds.length;
+      // `lead.workers` from GET /managed/project-agent already lists every
+      // assigned Worker once (same-workspace, cross-workspace, policy-disabled
+      // providers omitted from options, and legacy index-ID lanes). Never add
+      // it to `options.candidates`, where legacy IDs are projected onto
+      // canonical catalog IDs.
+      final leadWorkers = {
+        for (final worker in lead.workers) worker.sessionId,
+      }.length;
+      return math.max<int>(leadWorkers, assignedInOptions);
     }
+    if (_leadSynced) return assignedInOptions;
     final orchestration =
         sessionsById[widget.leadSession.id]?.orchestration ??
         widget.leadSession.orchestration;
     if (orchestration == null || !orchestration.isLead) {
       return assignedInOptions;
     }
+    final candidateIds = {
+      for (final candidate in options.candidates) candidate.sessionId,
+    };
     var catalogAssignedInOptions = 0;
     for (final id in candidateIds) {
       final item = sessionsById[id]?.orchestration;
