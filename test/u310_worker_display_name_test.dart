@@ -1177,7 +1177,8 @@ void main() {
           ]).json,
           'id': 'item-sep-b',
         });
-        // w-cat-5e6f has a same-name no-role teammate w-cat-7a8b in catalog (who has not reported yet).
+        // w-cat-5e6f has a same-name teammate w-cat-7a8b in catalog who has NOT
+        // reported yet and panel data is NOT loaded -> role unknown, must NOT collide.
         final itemCat = ConversationItem.fromJson({
           ..._reportItem([
             {
@@ -1267,13 +1268,35 @@ void main() {
 
         expect(find.bySemanticsLabel('代码审查 · 1a2b'), findsOneWidget);
         expect(find.bySemanticsLabel('代码审查 · 3c4d'), findsOneWidget);
-        expect(find.bySemanticsLabel('接口联调 · 5e6f'), findsOneWidget);
         expect(find.text(' · 1a2b'), findsOneWidget);
         expect(find.text(' · 3c4d'), findsOneWidget);
-        expect(find.text(' · 5e6f'), findsOneWidget);
+        // Without panel data or a report from w-cat-7a8b, its role is unknown so
+        // w-cat-5e6f must NOT get a spurious suffix.
+        expect(find.text('接口联调'), findsOneWidget);
+        expect(find.text(' · 5e6f'), findsNothing);
         // Different visible roles across separate cards keep no suffix.
         expect(find.text(' · 9001'), findsNothing);
         expect(find.text(' · 9002'), findsNothing);
+
+        // Once panel data confirms w-cat-7a8b also has no role, w-cat-5e6f DOES
+        // disambiguate with its canonical tail.
+        await tester.pumpWidget(
+          _app(
+            SingleChildScrollView(
+              child: WorkerReportCard(
+                item: itemCat,
+                report: itemCat.workerReports!,
+                controller: controller,
+                teamMembers: const [
+                  (sessionId: 'w-cat-5e6f', fallbackName: 'worker-3', roleLabel: null),
+                  (sessionId: 'w-cat-7a8b', fallbackName: 'worker-4', roleLabel: null),
+                ],
+              ),
+            ),
+          ),
+        );
+        expect(find.bySemanticsLabel('接口联调 · 5e6f'), findsOneWidget);
+        expect(find.text(' · 5e6f'), findsOneWidget);
       },
     );
 
@@ -1443,6 +1466,589 @@ void main() {
         expect(tester.getRect(suffixBFinder).right, lessThanOrEqualTo(140.5));
         expect(find.bySemanticsLabel('$longTitle · 1a2b'), findsOneWidget);
         expect(find.bySemanticsLabel('$longTitle · 3c4d'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      '§5.1 legacy alias lookup: matches singular/plural aliases, ignores readable filter, rejects canonical-ID or multi-owner aliases, canonicalizes leadId, and uses canonical tail',
+      (tester) async {
+        tester.view.physicalSize = const Size(430, 1200);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        var currentCatalog = _catalog([
+          {
+            'id': 'lead-canon-0001',
+            'agent': 'claude-code',
+            'title': '发布主控',
+            'indexedSessionId': 'lead-legacy-alias',
+          },
+          {
+            // Singular indexedSessionId (Claude) + metadata-only (readable == false).
+            'id': 'canon-claude-a1b2',
+            'agent': 'claude-code',
+            'availability': 'metadata-only',
+            'title': '代码审查',
+            'indexedSessionId': 'legacy-claude-1111',
+            'orchestration': {
+              'role': 'worker',
+              'leadId': 'lead-legacy-alias',
+              'name': 'worker-1',
+            },
+          },
+          {
+            // Plural indexedSessionIds (Codex).
+            'id': 'canon-codex-c3d4',
+            'agent': 'codex',
+            'title': '代码审查',
+            'indexedSessionIds': ['legacy-codex-2222', 'shared-ambig-alias'],
+            'orchestration': {
+              'role': 'worker',
+              'leadId': 'lead-canon-0001',
+              'name': 'worker-2',
+            },
+          },
+          {
+            // Claims 'shared-ambig-alias' too (multi-owner -> invalid) and
+            // claims 'canon-owner-7777' which is another row's canonical id (-> invalid).
+            'id': 'canon-claimer-5555',
+            'agent': 'codex',
+            'title': '误认领会话',
+            'indexedSessionIds': ['shared-ambig-alias', 'canon-owner-7777'],
+          },
+          {
+            'id': 'canon-owner-7777',
+            'agent': 'codex',
+            'title': '规范 ID 真身',
+          },
+        ]);
+        when(() => host.catalog).thenAnswer((_) => currentCatalog);
+        when(() => controller.session).thenReturn(
+          SessionSummary.fromJson({
+            'id': 'lead-canon-0001',
+            'agent': 'claude-code',
+            'title': '发布主控',
+            'workspace_id': 'w1',
+          }),
+        );
+
+        // 1. Delegation mark resolves legacy leadId alias to canonical lead title.
+        final s = lookupAppLocalizations(const Locale('zh'));
+        final workerRole = SessionOrchestration.fromJson({
+          'role': 'worker',
+          'leadId': 'lead-legacy-alias',
+          'name': 'worker-1',
+        });
+        expect(
+          delegationMark(workerRole, s, catalog: currentCatalog, host: host)?.text,
+          'Worker · 委派自 发布主控',
+        );
+
+        // 2. Old legacy-ID single card & new canonical-ID single card for the
+        // SAME colliding session both show canonical tail 'a1b2', NOT '1111';
+        // metadata-only session still shows title and open-session button;
+        // multi-owner alias quietly falls back to worker-9;
+        // alias matching another row's canonical ID resolves to the canonical row.
+        final oldCardItem = ConversationItem.fromJson({
+          ..._reportItem([
+            {
+              'kind': 'turn-ended',
+              'outcome': 'completed',
+              'workerSessionId': 'legacy-claude-1111',
+              'workerName': 'worker-1',
+              'workerRoleLabel': '主审',
+              'agent': 'claude-code',
+              'reply': '旧 ID 汇报',
+            },
+          ]).json,
+          'id': 'item-old-legacy',
+        });
+        final newCardItem = ConversationItem.fromJson({
+          ..._reportItem([
+            {
+              'kind': 'turn-ended',
+              'outcome': 'completed',
+              'workerSessionId': 'canon-claude-a1b2',
+              'workerName': 'worker-1',
+              'workerRoleLabel': '主审',
+              'agent': 'claude-code',
+              'reply': '新 ID 汇报',
+            },
+          ]).json,
+          'id': 'item-new-canon',
+        });
+        final peerCardItem = ConversationItem.fromJson({
+          ..._reportItem([
+            {
+              'kind': 'turn-ended',
+              'outcome': 'completed',
+              'workerSessionId': 'legacy-codex-2222',
+              'workerName': 'worker-2',
+              'workerRoleLabel': '主审',
+              'agent': 'codex',
+              'reply': '同队复数别名汇报',
+            },
+          ]).json,
+          'id': 'item-peer-plural',
+        });
+        final invalidAliasBatch = ConversationItem.fromJson({
+          ..._reportItem([
+            {
+              'kind': 'turn-ended',
+              'outcome': 'completed',
+              'workerSessionId': 'shared-ambig-alias',
+              'workerName': 'worker-9',
+              'agent': 'codex',
+              'reply': '冲突别名',
+            },
+            {
+              'kind': 'turn-ended',
+              'outcome': 'completed',
+              'workerSessionId': 'canon-owner-7777',
+              'workerName': 'worker-8',
+              'agent': 'codex',
+              'reply': '规范 ID 优先',
+            },
+          ]).json,
+          'id': 'item-invalid-alias',
+        });
+        // Same session twice in one batch (once by legacy alias, once by canonical ID)
+        // must NOT self-collide.
+        final sameSessionBatch = ConversationItem.fromJson({
+          ..._reportItem([
+            {
+              'kind': 'turn-ended',
+              'outcome': 'completed',
+              'workerSessionId': 'legacy-claude-1111',
+              'workerName': 'worker-1',
+              'workerRoleLabel': '主审',
+              'agent': 'claude-code',
+              'reply': '同会话旧 ID',
+            },
+            {
+              'kind': 'turn-ended',
+              'outcome': 'completed',
+              'workerSessionId': 'canon-claude-a1b2',
+              'workerName': 'worker-1',
+              'workerRoleLabel': '主审',
+              'agent': 'claude-code',
+              'reply': '同会话新 ID',
+            },
+          ]).json,
+          'id': 'item-same-session-batch',
+        });
+
+        when(() => controller.items).thenReturn([
+          oldCardItem,
+          newCardItem,
+          peerCardItem,
+        ]);
+
+        SessionSummary? opened;
+        await tester.pumpWidget(
+          _app(
+            SingleChildScrollView(
+              child: Column(
+                children: [
+                  WorkerReportCard(
+                    item: oldCardItem,
+                    report: oldCardItem.workerReports!,
+                    controller: controller,
+                    onOpenWorker: (session) => opened = session,
+                  ),
+                  WorkerReportCard(
+                    item: newCardItem,
+                    report: newCardItem.workerReports!,
+                    controller: controller,
+                  ),
+                  WorkerReportCard(
+                    item: peerCardItem,
+                    report: peerCardItem.workerReports!,
+                    controller: controller,
+                  ),
+                  WorkerReportCard(
+                    item: invalidAliasBatch,
+                    report: invalidAliasBatch.workerReports!,
+                    controller: controller,
+                  ),
+                  WorkerReportCard(
+                    item: sameSessionBatch,
+                    report: sameSessionBatch.workerReports!,
+                    controller: controller,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+
+        // Both old legacy card and new canonical card resolve to '代码审查 · a1b2'.
+        expect(
+          find.byWidgetPredicate(
+            (w) => w is WorkerDisplayNameText && w.info.displayName == '代码审查 · a1b2',
+          ),
+          findsNWidgets(2),
+        );
+        expect(find.text(' · a1b2'), findsNWidgets(2));
+        expect(find.text(' · 1111'), findsNothing);
+        // Plural alias peer resolves to canonical '代码审查 · c3d4', NOT '2222'.
+        expect(
+          find.byWidgetPredicate(
+            (w) => w is WorkerDisplayNameText && w.info.displayName == '代码审查 · c3d4',
+          ),
+          findsOneWidget,
+        );
+        expect(find.text(' · c3d4'), findsOneWidget);
+        expect(find.text(' · 2222'), findsNothing);
+        // Same-session batch (legacy + canonical) does NOT self-collide.
+        expect(
+          find.byWidgetPredicate(
+            (w) =>
+                w is WorkerDisplayNameText &&
+                w.info.displayName == '代码审查' &&
+                w.info.disambiguator == null,
+          ),
+          findsNWidgets(2),
+        );
+        // Multi-owner alias falls back quietly to worker-9; canonical ID beats alias.
+        expect(find.text('worker-9'), findsOneWidget);
+        expect(find.text('规范 ID 真身'), findsOneWidget);
+        expect(find.text('误认领会话'), findsNothing);
+        // Metadata-only visible row still opens via canonical SessionSummary (no readable filter).
+        await tester.tap(find.text('查看会话').first);
+        await tester.pump();
+        expect(opened?.id, 'canon-claude-a1b2');
+
+        // Renaming the canonical row updates the legacy-ID card live too.
+        currentCatalog = _catalog([
+          {
+            'id': 'lead-canon-0001',
+            'agent': 'claude-code',
+            'title': '发布主控',
+            'indexedSessionId': 'lead-legacy-alias',
+          },
+          {
+            'id': 'canon-claude-a1b2',
+            'agent': 'claude-code',
+            'availability': 'metadata-only',
+            'title': '新鉴权审查',
+            'indexedSessionId': 'legacy-claude-1111',
+            'orchestration': {
+              'role': 'worker',
+              'leadId': 'lead-legacy-alias',
+              'name': 'worker-1',
+            },
+          },
+          {
+            'id': 'canon-codex-c3d4',
+            'agent': 'codex',
+            'title': '代码审查',
+            'indexedSessionIds': ['legacy-codex-2222'],
+            'orchestration': {
+              'role': 'worker',
+              'leadId': 'lead-canon-0001',
+              'name': 'worker-2',
+            },
+          },
+        ]);
+        host.notifyListeners();
+        await tester.pump();
+        expect(find.text('新鉴权审查'), findsWidgets);
+        expect(find.text(' · a1b2'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      '§5.2 role change fallback order: current member title -> worker-N -> catalog title -> 4-locale generic Worker, never exposing raw sessionId',
+      (tester) async {
+        tester.view.physicalSize = const Size(430, 1200);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        when(() => host.catalog).thenReturn(
+          _catalog([
+            {'id': 'lead-1', 'agent': 'claude-code', 'title': '主控发布'},
+            {
+              'id': 'canon-active-1111',
+              'title': '现役别名成员',
+              'indexedSessionId': 'legacy-active-1111',
+            },
+            {
+              'id': 'canon-removed-2222',
+              'title': '已移出仍在目录',
+              'indexedSessionIds': ['legacy-removed-2222'],
+            },
+          ]),
+        );
+
+        when(() => client.projectAgent('lead-1')).thenAnswer(
+          (_) async => ProjectAgentStatus.fromJson({
+            'capable': true,
+            'lead': {
+              'sessionId': 'lead-1',
+              'paused': false,
+              'scope': {
+                'workspaceIds': ['w1'],
+                'policies': ['workspace-write-on-request'],
+                'maxLanes': 4,
+                'maxAutoTurns': 25,
+                'approvals': <String>[],
+                'answers': false,
+              },
+              'pendingReports': 0,
+              'workers': [
+                {
+                  'name': 'worker-1',
+                  'sessionId': 'legacy-active-1111',
+                  'status': 'idle',
+                  'title': null,
+                  'lastReportAt': null,
+                },
+                {
+                  'name': 'worker-2',
+                  'sessionId': 'active-missing-3333',
+                  'status': 'idle',
+                  'title': null,
+                  'lastReportAt': null,
+                },
+              ],
+              'reviews': const [],
+              'roleChanges': [
+                {
+                  // 1a. Current member matched via canonical/legacy ID -> conversation title.
+                  'workerSessionId': 'canon-active-1111',
+                  'roleLabel': '后端',
+                  'updatedBy': 'user',
+                  'updatedAt': '2026-12-08T01:00:00Z',
+                },
+                {
+                  // 1b. Current member missing from catalog -> worker-2.
+                  'workerSessionId': 'active-missing-3333',
+                  'roleLabel': '测试',
+                  'updatedBy': 'user',
+                  'updatedAt': '2026-12-08T01:01:00Z',
+                },
+                {
+                  // 2. Removed member still in visible catalog (via alias) -> conversation title.
+                  'workerSessionId': 'legacy-removed-2222',
+                  'roleLabel': null,
+                  'updatedBy': 'user',
+                  'updatedAt': '2026-12-08T01:02:00Z',
+                },
+                {
+                  // 3. Removed member NOT in catalog -> generic 4-locale Worker, NEVER raw sessionId.
+                  'workerSessionId': 'w-gone-secret-9999',
+                  'roleLabel': null,
+                  'updatedBy': 'project-agent',
+                  'updatedAt': '2026-12-08T01:03:00Z',
+                },
+              ],
+            },
+          }),
+        );
+
+        final localeExpectations = <(Locale, String)>[
+          (const Locale('zh'), '项目 Agent 清除了 Worker 的职责'),
+          (
+            const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
+            '專案 Agent 清除了 Worker 的職責',
+          ),
+          (const Locale('ja'), 'プロジェクト Agentが ワーカー の役割をクリア'),
+          (const Locale('en'), "Project Agent cleared Worker's role"),
+        ];
+
+        for (final (locale, expectedRemovedFallback) in localeExpectations) {
+          await tester.pumpWidget(
+            _app(ProjectAgentScreen(controller: controller), locale: locale),
+          );
+          await tester.pumpAndSettle();
+
+          expect(find.textContaining('现役别名成员'), findsWidgets, reason: '$locale');
+          expect(find.textContaining('worker-2'), findsWidgets, reason: '$locale');
+          expect(find.textContaining('已移出仍在目录'), findsOneWidget, reason: '$locale');
+          expect(find.text(expectedRemovedFallback), findsOneWidget, reason: '$locale');
+          // Raw session IDs must NEVER leak into the UI.
+          expect(find.textContaining('w-gone-secret-9999'), findsNothing, reason: '$locale');
+          expect(find.textContaining('active-missing-3333'), findsNothing, reason: '$locale');
+          expect(find.textContaining('9999'), findsNothing, reason: '$locale');
+        }
+      },
+    );
+
+    testWidgets(
+      '§5.5 narrowed disambiguation: cross-batch historical records do not collide, unresolved fallbacks never get suffixes or collide, and same-batch resolved rows disambiguate normally',
+      (tester) async {
+        when(() => host.catalog).thenReturn(
+          _catalog([
+            {'id': 'lead-1', 'agent': 'claude-code', 'title': '主控发布'},
+            // Two removed historical workers (NOT pointing to lead-1 in orchestration).
+            {'id': 'old-hist-1111', 'title': '历史审查'},
+            {'id': 'old-hist-2222', 'title': '历史审查'},
+            // A visible session literally named 'worker-1' to prove an unresolved
+            // fallback 'worker-1' does not trigger collision against it.
+            {'id': 'literal-w1-3333', 'title': 'worker-1'},
+          ]),
+        );
+
+        // 1. Cross-batch historical single-part cards for removed workers -> NO suffix.
+        final histCardA = ConversationItem.fromJson({
+          ..._reportItem([
+            {
+              'kind': 'turn-ended',
+              'outcome': 'completed',
+              'workerSessionId': 'old-hist-1111',
+              'workerName': 'worker-1',
+              'workerRoleLabel': '主审',
+              'agent': 'codex',
+              'reply': '异批旧记录 A',
+            },
+          ]).json,
+          'id': 'item-hist-a',
+        });
+        final histCardB = ConversationItem.fromJson({
+          ..._reportItem([
+            {
+              'kind': 'turn-ended',
+              'outcome': 'completed',
+              'workerSessionId': 'old-hist-2222',
+              'workerName': 'worker-2',
+              'workerRoleLabel': '主审',
+              'agent': 'codex',
+              'reply': '异批旧记录 B',
+            },
+          ]).json,
+          'id': 'item-hist-b',
+        });
+
+        // 2. Unauthorized / missing sessions falling back to 'worker-1' in a batch
+        // alongside a visible session literally named 'worker-1' -> NO suffixes at all!
+        final unauthBatch = ConversationItem.fromJson({
+          ..._reportItem([
+            {
+              'kind': 'turn-ended',
+              'outcome': 'completed',
+              'workerSessionId': 'unauth-12aa',
+              'workerName': 'worker-1',
+              'agent': 'codex',
+              'reply': '无权限 1',
+            },
+            {
+              'kind': 'turn-ended',
+              'outcome': 'completed',
+              'workerSessionId': 'unauth-34bb',
+              'workerName': 'worker-1',
+              'agent': 'codex',
+              'reply': '无权限 2',
+            },
+            {
+              'kind': 'turn-ended',
+              'outcome': 'completed',
+              'workerSessionId': 'literal-w1-3333',
+              'workerName': 'worker-3',
+              'agent': 'codex',
+              'reply': '同名目录会话',
+            },
+          ]).json,
+          'id': 'item-unauth-batch',
+        });
+
+        // 3. Same-batch normal disambiguation: two resolved sessions in the SAME
+        // batch card with same name & same role DO disambiguate with canonical tails.
+        final sameBatch = ConversationItem.fromJson({
+          ..._reportItem([
+            {
+              'kind': 'turn-ended',
+              'outcome': 'completed',
+              'workerSessionId': 'old-hist-1111',
+              'workerName': 'worker-1',
+              'workerRoleLabel': '主审',
+              'agent': 'codex',
+              'reply': '同批 A',
+            },
+            {
+              'kind': 'turn-ended',
+              'outcome': 'completed',
+              'workerSessionId': 'old-hist-2222',
+              'workerName': 'worker-2',
+              'workerRoleLabel': '主审',
+              'agent': 'codex',
+              'reply': '同批 B',
+            },
+          ]).json,
+          'id': 'item-same-batch',
+        });
+
+        when(() => controller.items).thenReturn([
+          histCardA,
+          histCardB,
+          unauthBatch,
+          sameBatch,
+        ]);
+
+        await tester.pumpWidget(
+          _app(
+            SingleChildScrollView(
+              child: Column(
+                children: [
+                  WorkerReportCard(
+                    item: histCardA,
+                    report: histCardA.workerReports!,
+                    controller: controller,
+                  ),
+                  WorkerReportCard(
+                    item: histCardB,
+                    report: histCardB.workerReports!,
+                    controller: controller,
+                  ),
+                  WorkerReportCard(
+                    item: unauthBatch,
+                    report: unauthBatch.workerReports!,
+                    controller: controller,
+                  ),
+                  WorkerReportCard(
+                    item: sameBatch,
+                    report: sameBatch.workerReports!,
+                    controller: controller,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+
+        // Cross-batch historical single cards have NO suffixes (2 plain '历史审查' + 2 in sameBatch = 4 '历史审查' texts, only 1 each of ' · 1111' and ' · 2222' from sameBatch!).
+        expect(
+          find.byWidgetPredicate(
+            (w) =>
+                w is WorkerDisplayNameText &&
+                w.info.displayName == '历史审查' &&
+                w.info.disambiguator == null,
+          ),
+          findsNWidgets(2),
+        );
+        // Same-batch card disambiguates BOTH with canonical tails.
+        expect(
+          find.byWidgetPredicate(
+            (w) => w is WorkerDisplayNameText && w.info.displayName == '历史审查 · 1111',
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.byWidgetPredicate(
+            (w) => w is WorkerDisplayNameText && w.info.displayName == '历史审查 · 2222',
+          ),
+          findsOneWidget,
+        );
+        expect(find.text(' · 1111'), findsOneWidget);
+        expect(find.text(' · 2222'), findsOneWidget);
+
+        // Unresolved fallbacks NEVER get suffixes and NEVER trigger suffix on literal 'worker-1'.
+        expect(find.text(' · 12aa'), findsNothing);
+        expect(find.text(' · 34bb'), findsNothing);
+        expect(find.text(' · 3333'), findsNothing);
+        expect(find.text('worker-1'), findsNWidgets(3));
       },
     );
   });

@@ -1912,6 +1912,10 @@
   "@delegationRecovering": {
     "description": "A Project Agent waiting for delegation to resume automatically."
   },
+  "worker": "Worker",
+  "@worker": {
+    "description": "Generic fallback name for a removed Worker whose conversation is no longer in the catalog."
+  },
   "workerOf": "Worker · Delegated by {lead}",
   "@workerOf": {
     "description": "A worker and the Project Agent it works for.",

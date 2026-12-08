@@ -58,78 +58,82 @@ class WorkerReportCard extends StatelessWidget {
 
   SessionSummary? _resolveWorkerSession(
     String workerSessionId,
-    Map<String, SessionSummary> visibleSessions,
-  ) {
-    final session = visibleSessions[workerSessionId];
-    return session != null && session.readable ? session : null;
-  }
+    VisibleCatalogSessionIndex sessionIndex,
+  ) => sessionIndex.resolve(workerSessionId);
 
-  List<WorkerDisplayEntry> _collectTeamContextEntries(
-    List<WorkerReportPart> parts,
-    Map<String, SessionSummary> visibleSessions,
+  /// Collects current-team peers for single-part report card disambiguation.
+  ///
+  /// - Batch cards compare only within their own parts and never call this.
+  /// - Unresolved or non-team reporters (e.g. historical cards from removed
+  ///   workers) do not participate in team disambiguation.
+  /// - When panel [teamMembers] are loaded, they are the authoritative roster
+  ///   and roles. Otherwise the roster comes from visible catalog rows whose
+  ///   canonicalized `orchestration.leadId` matches this Lead, and roles come
+  ///   strictly from each member's latest report on this page (members whose
+  ///   role is unknown do not participate).
+  List<WorkerDisplayEntry> _collectSingleCardTeamContext(
+    WorkerReportPart part,
+    VisibleCatalogSessionIndex sessionIndex,
   ) {
-    final byId = <String, WorkerDisplayEntry>{};
+    final partSession = sessionIndex.resolve(part.workerSessionId);
+    if (partSession == null) return const [];
 
-    // 1. Sibling Worker report parts already loaded on this Lead conversation,
-    // keeping each Worker's latest role label so separate single-part cards
-    // share team-wide disambiguation context.
+    final loadedTeam = teamMembers;
+    if (loadedTeam != null) {
+      final teamCanonicalIds = <String>{
+        for (final member in loadedTeam)
+          if (sessionIndex.resolve(member.sessionId) case final s?) s.id,
+      };
+      return teamCanonicalIds.contains(partSession.id) ? loadedTeam : const [];
+    }
+
+    final rawLeadId = controller?.session.id;
+    final canonicalLeadId =
+        (rawLeadId != null && rawLeadId.isNotEmpty
+            ? sessionIndex.canonicalId(rawLeadId)
+            : null) ??
+        (partSession.orchestration?.isWorker == true
+            ? sessionIndex.canonicalId(partSession.orchestration!.leadId)
+            : null);
+    if (canonicalLeadId == null || canonicalLeadId.isEmpty) return const [];
+
+    final teamSessions = <SessionSummary>[
+      for (final session in sessionIndex.sessions)
+        if (session.orchestration?.isWorker == true &&
+            sessionIndex.canonicalId(session.orchestration?.leadId) ==
+                canonicalLeadId)
+          session,
+    ];
+    final inCurrentTeam = teamSessions.any((s) => s.id == partSession.id);
+    if (!inCurrentTeam) return const [];
+
+    final latestRoleByCanonicalId = <String, String?>{};
     final transcriptItems = controller?.items;
     if (transcriptItems != null) {
       for (final transcriptItem in transcriptItems) {
         final siblingReport = transcriptItem.workerReports;
         if (siblingReport == null) continue;
         for (final siblingPart in siblingReport.parts) {
-          final id = siblingPart.workerSessionId.trim();
-          if (id.isEmpty) continue;
-          byId[id] = (
-            sessionId: id,
-            fallbackName: siblingPart.workerName,
-            roleLabel: siblingPart.workerRoleLabel,
+          final siblingSession = sessionIndex.resolve(
+            siblingPart.workerSessionId,
           );
+          if (siblingSession == null) continue;
+          latestRoleByCanonicalId[siblingSession.id] =
+              siblingPart.workerRoleLabel;
         }
       }
     }
 
-    // 2. Authoritative team members supplied by caller (if any) take priority
-    // over historical report role labels.
-    for (final member in teamMembers ?? const <WorkerDisplayEntry>[]) {
-      final id = member.sessionId?.trim();
-      if (id != null && id.isNotEmpty) {
-        byId[id] = member;
-      }
-    }
-
-    // 3. Visible same-team Worker sessions in the authorized catalog (catches
-    // teammates that have not sent a report card yet).
-    String? leadId = controller?.session.id;
-    if (leadId == null || leadId.isEmpty) {
-      for (final part in parts) {
-        final session = visibleSessions[part.workerSessionId];
-        final candidate = session?.orchestration?.leadId;
-        if (session?.orchestration?.isWorker == true &&
-            candidate != null &&
-            candidate.isNotEmpty) {
-          leadId = candidate;
-          break;
-        }
-      }
-    }
-    if (leadId != null && leadId.isNotEmpty) {
-      for (final session in visibleSessions.values) {
-        final orch = session.orchestration;
-        if (orch == null || !orch.isWorker || orch.leadId != leadId) continue;
-        byId.putIfAbsent(
-          session.id,
-          () => (
-            sessionId: session.id,
-            fallbackName: orch.name ?? '',
-            roleLabel: null,
+    return [
+      for (final member in teamSessions)
+        if (member.id != partSession.id &&
+            latestRoleByCanonicalId.containsKey(member.id))
+          (
+            sessionId: member.id,
+            fallbackName: member.orchestration?.name ?? '',
+            roleLabel: latestRoleByCanonicalId[member.id],
           ),
-        );
-      }
-    }
-
-    return byId.values.toList(growable: false);
+    ];
   }
 
   void _openWorker(BuildContext context, SessionSummary session) {
@@ -176,11 +180,13 @@ class WorkerReportCard extends StatelessWidget {
   Widget _buildCard(BuildContext context) {
     final parts = report.parts;
     if (parts.isEmpty) return const SizedBox.shrink();
-    final visibleSessions = visibleCatalogSessionsById(
+    final sessionIndex = VisibleCatalogSessionIndex.fromCatalog(
       catalog: _effectiveCatalog,
       host: controller?.host,
     );
-    final contextEntries = _collectTeamContextEntries(parts, visibleSessions);
+    final contextEntries = parts.length == 1
+        ? _collectSingleCardTeamContext(parts.single, sessionIndex)
+        : const <WorkerDisplayEntry>[];
     final displays = resolveWorkerDisplayGroup(
       [
         for (final part in parts)
@@ -192,8 +198,7 @@ class WorkerReportCard extends StatelessWidget {
       ],
       contextEntries: contextEntries,
       strings: context.strings,
-      catalog: _effectiveCatalog,
-      host: controller?.host,
+      sessionIndex: sessionIndex,
     );
     final resolved = [
       for (var i = 0; i < parts.length; i++)
@@ -209,7 +214,7 @@ class WorkerReportCard extends StatelessWidget {
               omittedDetails: report.omittedDetails,
               targetSession: _resolveWorkerSession(
                 resolved.single.part.workerSessionId,
-                visibleSessions,
+                sessionIndex,
               ),
               onOpenSession: (session) => _openWorker(context, session),
               markdownBuilder: (text) => _buildMarkdown(context, text),
@@ -217,7 +222,7 @@ class WorkerReportCard extends StatelessWidget {
           : _BatchWorkerReportCard(
               parts: resolved,
               omittedDetails: report.omittedDetails,
-              resolveSession: (id) => _resolveWorkerSession(id, visibleSessions),
+              resolveSession: (id) => _resolveWorkerSession(id, sessionIndex),
               onOpenSession: (session) => _openWorker(context, session),
               markdownBuilder: (text) => _buildMarkdown(context, text),
             ),

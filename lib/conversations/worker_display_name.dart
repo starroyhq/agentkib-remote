@@ -23,8 +23,8 @@ typedef WorkerDisplayInfo = ({
   String? visibleRoleLabel,
 });
 
-/// Last 4 characters of a non-empty session ID, used only when disambiguating
-/// colliding Workers with the same display name and effective visible role.
+/// Last 4 characters of a non-empty canonical session ID, used only when
+/// disambiguating colliding Workers resolved to distinct catalog rows.
 String workerSessionShortId(String sessionId) {
   final clean = sessionId.trim();
   return clean.length <= 4 ? clean : clean.substring(clean.length - 4);
@@ -46,26 +46,97 @@ bool _sessionIncluded(
     (host == null || !host.isSessionExcluded(session.id)) &&
     (isVisible == null || isVisible(session));
 
+/// Sidebar-visible session lookup index for a single host, matching canonical
+/// `session.id` first and then validated unique aliases from both singular
+/// `indexedSessionId` and plural `indexedSessionIds`.
+///
+/// Does not filter by `session.readable`: metadata-only rows visible in the
+/// sidebar still resolve their conversation title.
+///
+/// An alias is ignored if it equals any visible row's canonical ID or is
+/// claimed by two or more distinct visible rows.
+class VisibleCatalogSessionIndex {
+  const VisibleCatalogSessionIndex._(this.byId, this._byAlias);
+
+  factory VisibleCatalogSessionIndex.fromCatalog({
+    ConversationCatalog? catalog,
+    HostRepository? host,
+    SessionVisibilityFilter? isVisible,
+  }) {
+    final sessions = (catalog ?? host?.catalog)?.sessions;
+    if (sessions == null || sessions.isEmpty) {
+      return const VisibleCatalogSessionIndex._({}, {});
+    }
+    final byId = <String, SessionSummary>{};
+    for (final session in sessions) {
+      if (!_sessionIncluded(session, host: host, isVisible: isVisible)) {
+        continue;
+      }
+      final canonicalId = session.id.trim();
+      if (canonicalId.isEmpty) continue;
+      byId[canonicalId] = session;
+    }
+
+    final aliasOwners = <String, Set<String>>{};
+    for (final entry in byId.entries) {
+      final canonicalId = entry.key;
+      final session = entry.value;
+      final aliases = <String>{
+        if (session.indexedSessionId != null) session.indexedSessionId!.trim(),
+        for (final raw in session.indexedSessionIds) raw.trim(),
+      };
+      for (final alias in aliases) {
+        if (alias.isEmpty || byId.containsKey(alias)) continue;
+        aliasOwners.putIfAbsent(alias, () => <String>{}).add(canonicalId);
+      }
+    }
+
+    final byAlias = <String, SessionSummary>{
+      for (final entry in aliasOwners.entries)
+        if (entry.value.length == 1) entry.key: byId[entry.value.single]!,
+    };
+    return VisibleCatalogSessionIndex._(byId, byAlias);
+  }
+
+  /// Visible sessions keyed strictly by canonical `session.id`.
+  final Map<String, SessionSummary> byId;
+  final Map<String, SessionSummary> _byAlias;
+
+  Iterable<SessionSummary> get sessions => byId.values;
+
+  /// Resolves [sessionId] first by canonical `id`, then by valid unique alias.
+  SessionSummary? resolve(String? sessionId) {
+    final id = sessionId?.trim();
+    if (id == null || id.isEmpty) return null;
+    return byId[id] ?? _byAlias[id];
+  }
+
+  /// Maps [sessionId] (canonical or alias) to its canonical visible row's ID,
+  /// or returns the trimmed [sessionId] when not present in this index.
+  String? canonicalId(String? sessionId) {
+    final id = sessionId?.trim();
+    if (id == null || id.isEmpty) return null;
+    return resolve(id)?.id ?? id;
+  }
+}
+
 /// Returns the catalog sessions currently visible to the user, matching the
 /// sidebar filter (`isSessionVisible(item) && !host.isSessionExcluded(id)`).
 Map<String, SessionSummary> visibleCatalogSessionsById({
   ConversationCatalog? catalog,
   HostRepository? host,
   SessionVisibilityFilter? isVisible,
-}) {
-  final sessions = (catalog ?? host?.catalog)?.sessions;
-  if (sessions == null || sessions.isEmpty) return const {};
-  return {
-    for (final session in sessions)
-      if (_sessionIncluded(session, host: host, isVisible: isVisible))
-        session.id: session,
-  };
-}
+}) => VisibleCatalogSessionIndex.fromCatalog(
+  catalog: catalog,
+  host: host,
+  isVisible: isVisible,
+).byId;
 
 /// Resolves a single Worker's base conversation title from the authorized
-/// visible [catalog], falling back to 4-locale [AppLocalizations.untitledSession]
-/// when the session is found with an empty/internal title, or quietly falling
-/// back to [fallbackName] (`worker-N`) when absent or currently excluded.
+/// visible [catalog] (matching canonical `id` first, then validated unique
+/// aliases), falling back to 4-locale [AppLocalizations.untitledSession] when
+/// the session is found with an empty/internal title, or quietly falling back
+/// to [fallbackName] (`worker-N`) when absent, ambiguous, or excluded.
 String resolveWorkerBaseName({
   required String? sessionId,
   required String fallbackName,
@@ -73,24 +144,22 @@ String resolveWorkerBaseName({
   ConversationCatalog? catalog,
   HostRepository? host,
   SessionVisibilityFilter? isVisible,
+  VisibleCatalogSessionIndex? sessionIndex,
   Map<String, SessionSummary>? sessionsById,
 }) {
   final id = sessionId?.trim();
   if (id != null && id.isNotEmpty) {
     SessionSummary? session;
-    if (sessionsById != null) {
+    if (sessionIndex != null) {
+      session = sessionIndex.resolve(id);
+    } else if (sessionsById != null) {
       session = sessionsById[id];
     } else {
-      final effective = catalog ?? host?.catalog;
-      if (effective != null) {
-        for (final item in effective.sessions) {
-          if (item.id == id &&
-              _sessionIncluded(item, host: host, isVisible: isVisible)) {
-            session = item;
-            break;
-          }
-        }
-      }
+      session = VisibleCatalogSessionIndex.fromCatalog(
+        catalog: catalog,
+        host: host,
+        isVisible: isVisible,
+      ).resolve(id);
     }
     if (session != null) {
       return displaySessionTitle(session.title, strings.untitledSession);
@@ -102,13 +171,16 @@ String resolveWorkerBaseName({
 /// Resolves display names and deduplicated role labels for a team or batch of
 /// Workers.
 ///
-/// Additional team or transcript [contextEntries] participate in collision
-/// detection without appearing in the returned list. Only when at least two
-/// distinct non-empty session IDs across [entries] and [contextEntries] share
-/// both the same resolved base display name and the same visible disambiguation
-/// role (ignoring leading/trailing whitespace and case; omitted when
-/// [useRoleForDisambiguation] is `false`, e.g. on surfaces that hide role pills)
-/// is ` · <last 4 chars of sessionId>` appended.
+/// Only entries resolved to a visible catalog row participate in collision
+/// detection; unresolved `worker-N` fallbacks never receive a suffix and never
+/// act as collision peers. Additional team [contextEntries] participate in
+/// collision detection without appearing in the returned list.
+///
+/// Only when at least two distinct canonical catalog rows share both the same
+/// resolved base display name and the same visible disambiguation role
+/// (ignoring leading/trailing whitespace and case; omitted when
+/// [useRoleForDisambiguation] is `false`) is ` · <last 4 chars of canonical id>`
+/// appended.
 List<WorkerDisplayInfo> resolveWorkerDisplayGroup(
   List<WorkerDisplayEntry> entries, {
   List<WorkerDisplayEntry> contextEntries = const [],
@@ -116,64 +188,76 @@ List<WorkerDisplayInfo> resolveWorkerDisplayGroup(
   ConversationCatalog? catalog,
   HostRepository? host,
   SessionVisibilityFilter? isVisible,
+  VisibleCatalogSessionIndex? sessionIndex,
   bool useRoleForDisambiguation = true,
 }) {
   if (entries.isEmpty) return const [];
-  final sessionsById = visibleCatalogSessionsById(
-    catalog: catalog,
-    host: host,
-    isVisible: isVisible,
-  );
-  final preliminary =
-      <({String? id, String baseName, String? visibleRole, (String, String) key})>[];
-  final idsByKey = <(String, String), Set<String>>{};
-  final entryIds = <String>{};
+  final index =
+      sessionIndex ??
+      VisibleCatalogSessionIndex.fromCatalog(
+        catalog: catalog,
+        host: host,
+        isVisible: isVisible,
+      );
+  final preliminary = <({
+    String? canonicalId,
+    String baseName,
+    String? visibleRole,
+    (String, String)? key,
+  })>[];
+  final canonicalIdsByKey = <(String, String), Set<String>>{};
+  final entryCanonicalIds = <String>{};
 
   for (final entry in entries) {
-    final id = entry.sessionId?.trim();
-    final nonEmptyId = id != null && id.isNotEmpty ? id : null;
-    final baseName = resolveWorkerBaseName(
-      sessionId: nonEmptyId,
-      fallbackName: entry.fallbackName,
-      strings: strings,
-      sessionsById: sessionsById,
-    );
+    final session = index.resolve(entry.sessionId);
+    if (session == null) {
+      final baseName = entry.fallbackName;
+      final visibleRole = _deduplicatedRoleLabel(entry.roleLabel, baseName);
+      preliminary.add((
+        canonicalId: null,
+        baseName: baseName,
+        visibleRole: visibleRole,
+        key: null,
+      ));
+      continue;
+    }
+    final canonicalId = session.id;
+    final baseName = displaySessionTitle(session.title, strings.untitledSession);
     final visibleRole = _deduplicatedRoleLabel(entry.roleLabel, baseName);
     final keyRole = useRoleForDisambiguation ? (visibleRole ?? '') : '';
     final key = (baseName.trim().toLowerCase(), keyRole.toLowerCase());
     preliminary.add((
-      id: nonEmptyId,
+      canonicalId: canonicalId,
       baseName: baseName,
       visibleRole: visibleRole,
       key: key,
     ));
-    if (nonEmptyId != null) {
-      entryIds.add(nonEmptyId);
-      idsByKey.putIfAbsent(key, () => <String>{}).add(nonEmptyId);
-    }
+    entryCanonicalIds.add(canonicalId);
+    canonicalIdsByKey.putIfAbsent(key, () => <String>{}).add(canonicalId);
   }
 
   for (final peer in contextEntries) {
-    final id = peer.sessionId?.trim();
-    if (id == null || id.isEmpty || entryIds.contains(id)) continue;
-    final baseName = resolveWorkerBaseName(
-      sessionId: id,
-      fallbackName: peer.fallbackName,
-      strings: strings,
-      sessionsById: sessionsById,
-    );
+    final session = index.resolve(peer.sessionId);
+    if (session == null) continue;
+    final canonicalId = session.id;
+    if (entryCanonicalIds.contains(canonicalId)) continue;
+    final baseName = displaySessionTitle(session.title, strings.untitledSession);
     final visibleRole = _deduplicatedRoleLabel(peer.roleLabel, baseName);
     final keyRole = useRoleForDisambiguation ? (visibleRole ?? '') : '';
     final key = (baseName.trim().toLowerCase(), keyRole.toLowerCase());
-    idsByKey.putIfAbsent(key, () => <String>{}).add(id);
+    canonicalIdsByKey.putIfAbsent(key, () => <String>{}).add(canonicalId);
   }
 
   return [
     for (final item in preliminary)
       () {
         final needsSuffix =
-            item.id != null && (idsByKey[item.key]?.length ?? 0) >= 2;
-        final suffix = needsSuffix ? workerSessionShortId(item.id!) : null;
+            item.canonicalId != null &&
+            item.key != null &&
+            (canonicalIdsByKey[item.key!]?.length ?? 0) >= 2;
+        final suffix = needsSuffix
+            ? workerSessionShortId(item.canonicalId!)
+            : null;
         return (
           displayName:
               suffix == null ? item.baseName : '${item.baseName} · $suffix',
@@ -193,6 +277,7 @@ Map<String, WorkerDisplayInfo> resolveProjectAgentWorkerDisplayMap(
   ConversationCatalog? catalog,
   HostRepository? host,
   SessionVisibilityFilter? isVisible,
+  VisibleCatalogSessionIndex? sessionIndex,
   bool useRoleForDisambiguation = true,
 }) {
   final workers = lead.workers;
@@ -210,11 +295,69 @@ Map<String, WorkerDisplayInfo> resolveProjectAgentWorkerDisplayMap(
     catalog: catalog,
     host: host,
     isVisible: isVisible,
+    sessionIndex: sessionIndex,
     useRoleForDisambiguation: useRoleForDisambiguation,
   );
   return {
     for (var i = 0; i < workers.length; i++) workers[i].sessionId: resolved[i],
   };
+}
+
+/// Resolves the user-facing Worker name for a role-change log row:
+/// 1. Current team member (matched by raw ID or canonical row): resolved
+///    conversation title, or its `worker-N` slot name if unavailable.
+/// 2. Not a current member, but present in the visible catalog (canonical ID
+///    or valid unique alias): resolved conversation title.
+/// 3. Neither found: generic 4-locale Worker label ([AppLocalizations.worker]).
+///
+/// Never exposes raw session IDs or appends a short-ID suffix.
+String resolveRoleChangeWorkerName({
+  required String workerSessionId,
+  required List<ProjectAgentWorker> workers,
+  required AppLocalizations strings,
+  ConversationCatalog? catalog,
+  HostRepository? host,
+  SessionVisibilityFilter? isVisible,
+  VisibleCatalogSessionIndex? sessionIndex,
+}) {
+  final index =
+      sessionIndex ??
+      VisibleCatalogSessionIndex.fromCatalog(
+        catalog: catalog,
+        host: host,
+        isVisible: isVisible,
+      );
+  final changeId = workerSessionId.trim();
+  final changeSession = index.resolve(changeId);
+  final changeCanonicalId = changeSession?.id;
+
+  ProjectAgentWorker? currentMember;
+  for (final worker in workers) {
+    final workerId = worker.sessionId.trim();
+    if (workerId == changeId) {
+      currentMember = worker;
+      break;
+    }
+    if (changeCanonicalId != null &&
+        index.resolve(workerId)?.id == changeCanonicalId) {
+      currentMember = worker;
+      break;
+    }
+  }
+
+  if (currentMember != null) {
+    final session = changeSession ?? index.resolve(currentMember.sessionId);
+    if (session != null) {
+      return displaySessionTitle(session.title, strings.untitledSession);
+    }
+    final slotName = currentMember.name.trim();
+    return slotName.isNotEmpty ? slotName : strings.worker;
+  }
+
+  if (changeSession != null) {
+    return displaySessionTitle(changeSession.title, strings.untitledSession);
+  }
+  return strings.worker;
 }
 
 /// Renders a [WorkerDisplayInfo] on a single line, reserving independent width

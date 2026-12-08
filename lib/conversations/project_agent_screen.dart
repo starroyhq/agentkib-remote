@@ -727,7 +727,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
                 context,
                 s,
                 change,
-                workerDisplay: workerDisplay,
+                workers: lead.workers,
                 catalog: catalog,
               ),
           ],
@@ -1058,7 +1058,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
     BuildContext context,
     AppLocalizations s,
     WorkerRoleChange change, {
-    required Map<String, WorkerDisplayInfo> workerDisplay,
+    required List<ProjectAgentWorker> workers,
     required ConversationCatalog? catalog,
   }) {
     final colors = AppColors.of(context);
@@ -1071,15 +1071,13 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
             RegExp(r'[A-Za-z0-9]$').hasMatch(rawActor)
         ? '$rawActor '
         : rawActor;
-    final workerName =
-        workerDisplay[change.workerSessionId]?.displayName ??
-        resolveWorkerBaseName(
-          sessionId: change.workerSessionId,
-          fallbackName: change.workerSessionId,
-          strings: s,
-          catalog: catalog,
-          host: c.host,
-        );
+    final workerName = resolveRoleChangeWorkerName(
+      workerSessionId: change.workerSessionId,
+      workers: workers,
+      strings: s,
+      catalog: catalog,
+      host: c.host,
+    );
     final summary = change.roleLabel != null
         ? s.projectAgentRoleChangedSet(actor, workerName, change.roleLabel!)
         : s.projectAgentRoleChangedCleared(actor, workerName);

@@ -953,6 +953,7 @@
   "projectAgentFailed": "操作に失敗しました",
   "delegationPaused": "委任を一時停止中",
   "delegationRecovering": "委任を再開中",
+  "worker": "ワーカー",
   "workerOf": "ワーカー · 委任元 {lead}",
   "projectAgentEdit": "設定を変更…",
   "projectAgentStopWorker": "停止",

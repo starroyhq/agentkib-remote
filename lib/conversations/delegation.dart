@@ -26,12 +26,11 @@ DelegationMark? delegationMark(
     return (text: text, label: text, lead: true);
   }
   if (!role.isWorker) return null;
-  final visibleSessions = visibleCatalogSessionsById(
+  final lead = VisibleCatalogSessionIndex.fromCatalog(
     catalog: catalog,
     host: host,
     isVisible: isVisible,
-  );
-  final lead = role.leadId == null ? null : visibleSessions[role.leadId!];
+  ).resolve(role.leadId);
   final leadTitle = lead == null
       ? s.projectAgent
       : displaySessionTitle(lead.title, s.untitledSession);

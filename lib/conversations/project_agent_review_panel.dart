@@ -96,9 +96,19 @@ class ProjectAgentReviewProjection {
     SessionVisibilityFilter? isVisible,
     Map<String, WorkerDisplayInfo>? workerDisplay,
   }) {
+    final sessionIndex = VisibleCatalogSessionIndex.fromCatalog(
+      catalog: catalog,
+      host: host,
+      isVisible: isVisible,
+    );
     final ids = <String, String?>{};
+    final workerIdsByCanonical = <String, String>{};
     for (final worker in lead.workers) {
       ids[worker.name] = ids.containsKey(worker.name) ? null : worker.sessionId;
+      final resolved = sessionIndex.resolve(worker.sessionId);
+      if (resolved != null) {
+        workerIdsByCanonical.putIfAbsent(resolved.id, () => worker.sessionId);
+      }
     }
 
     final reviews = [...lead.reviews]
@@ -108,19 +118,25 @@ class ProjectAgentReviewProjection {
       });
 
     // Review chips omit role pills, so disambiguation uses visible names alone
-    // across both active team members and all review participants.
-    final resolvedById = <String, WorkerDisplayInfo>{};
+    // across resolved active team members and review participants. Unresolved
+    // fallbacks never participate in collision detection.
+    final resolvedByKey = <String, WorkerDisplayInfo>{};
     if (strings != null) {
       final entries = <WorkerDisplayEntry>[];
-      final seenIds = <String>{};
+      final entryKeys = <String>[];
+      final seenKeys = <String>{};
       void addEntry(String? sessionId, String fallbackName) {
         final id = sessionId?.trim();
-        if (id == null || id.isEmpty || !seenIds.add(id)) return;
+        if (id == null || id.isEmpty) return;
+        final canonical = sessionIndex.resolve(id)?.id;
+        final key = canonical ?? id;
+        if (!seenKeys.add(key)) return;
         entries.add((
           sessionId: id,
           fallbackName: fallbackName,
           roleLabel: null,
         ));
+        entryKeys.add(key);
       }
 
       for (final worker in lead.workers) {
@@ -136,40 +152,25 @@ class ProjectAgentReviewProjection {
       final resolved = resolveWorkerDisplayGroup(
         entries,
         strings: strings,
-        catalog: catalog,
-        host: host,
-        isVisible: isVisible,
+        sessionIndex: sessionIndex,
         useRoleForDisambiguation: false,
       );
       for (var i = 0; i < entries.length; i++) {
-        resolvedById[entries[i].sessionId!] = resolved[i];
+        resolvedByKey[entryKeys[i]] = resolved[i];
       }
     } else if (workerDisplay != null) {
-      final idsByBaseName = <String, Set<String>>{};
       for (final entry in workerDisplay.entries) {
-        final key = entry.value.baseName.trim().toLowerCase();
-        idsByBaseName.putIfAbsent(key, () => <String>{}).add(entry.key);
-      }
-      for (final entry in workerDisplay.entries) {
-        final key = entry.value.baseName.trim().toLowerCase();
-        final suffix = (idsByBaseName[key]?.length ?? 0) >= 2
-            ? workerSessionShortId(entry.key)
-            : null;
-        resolvedById[entry.key] = (
-          displayName: suffix == null
-              ? entry.value.baseName
-              : '${entry.value.baseName} · $suffix',
-          baseName: entry.value.baseName,
-          disambiguator: suffix,
-          visibleRoleLabel: null,
-        );
+        resolvedByKey[entry.key] = entry.value;
       }
     }
 
     WorkerDisplayInfo participantDisplay(String? id, String fallbackName) {
       final cleanId = id?.trim();
       if (cleanId != null && cleanId.isNotEmpty) {
-        final info = resolvedById[cleanId];
+        final canonical = sessionIndex.resolve(cleanId)?.id;
+        final info =
+            (canonical == null ? null : resolvedByKey[canonical]) ??
+            resolvedByKey[cleanId];
         if (info != null) return info;
       }
       return _plainParticipantDisplay(fallbackName);
@@ -189,12 +190,20 @@ class ProjectAgentReviewProjection {
       for (final participant in [row._author, row._reviewer]) {
         final id = participant.id;
         if (id == null || id.isEmpty) continue;
-        if (participant.active &&
-            (row.badge == ReviewBadge.reviewing ||
-                row.badge == ReviewBadge.fixing)) {
-          workerBadges[id] = row.badge;
-        } else {
-          workerBadges.putIfAbsent(id, () => ReviewBadge.participating);
+        final canonical = sessionIndex.resolve(id)?.id;
+        final targetIds = <String>{
+          id,
+          if (canonical != null && workerIdsByCanonical[canonical] != null)
+            workerIdsByCanonical[canonical]!,
+        };
+        for (final targetId in targetIds) {
+          if (participant.active &&
+              (row.badge == ReviewBadge.reviewing ||
+                  row.badge == ReviewBadge.fixing)) {
+            workerBadges[targetId] = row.badge;
+          } else {
+            workerBadges.putIfAbsent(targetId, () => ReviewBadge.participating);
+          }
         }
       }
     }

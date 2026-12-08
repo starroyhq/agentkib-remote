@@ -20,6 +20,7 @@ import 'conversation_inspector.dart';
 import 'conversation_status.dart';
 import 'delegation.dart';
 import 'project_agent_screen.dart';
+import 'worker_display_name.dart';
 import 'session_row_menu.dart';
 
 Future<void> showConversationMenu(
@@ -45,14 +46,10 @@ Future<void> showConversationMenu(
       capability?.sessionId == session.id &&
       capability!.features.containsKey(action);
   bool canAccessFiles() => current() && host.access?.device?.files == true;
-  final lead = host.catalog?.sessions
-      .where(
-        (candidate) =>
-            candidate.id == session.orchestration?.leadId &&
-            isSessionVisible(candidate) &&
-            !host.isSessionExcluded(candidate.id),
-      )
-      .firstOrNull;
+  final lead = VisibleCatalogSessionIndex.fromCatalog(
+    catalog: host.catalog,
+    host: host,
+  ).resolve(session.orchestration?.leadId);
   final workspace = conversationWorkspaceName(
     host.catalog,
     session.workspaceId,
@@ -291,16 +288,15 @@ Future<void> showConversationMenu(
         unawaited(host.refresh().catchError((Object _) {}));
       }
     case 'menu-open-lead':
-      if (lead != null && controls.session.orchestration?.leadId == lead.id) {
-        final currentLead = host.catalog?.sessions
-            .where(
-              (candidate) =>
-                  candidate.id == lead.id &&
-                  isSessionVisible(candidate) &&
-                  !host.isSessionExcluded(candidate.id),
-            )
-            .firstOrNull;
-        if (currentLead != null) {
+      if (lead != null) {
+        final currentIndex = VisibleCatalogSessionIndex.fromCatalog(
+          catalog: host.catalog,
+          host: host,
+        );
+        final currentLead = currentIndex.resolve(
+          controls.session.orchestration?.leadId,
+        );
+        if (currentLead != null && currentLead.id == lead.id) {
           GoRouter.maybeOf(context)?.push(
             '/conversation/${Uri.encodeComponent(currentLead.id)}',
             extra: currentLead,

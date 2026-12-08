@@ -953,6 +953,7 @@
   "projectAgentFailed": "操作未完成",
   "delegationPaused": "委派已暂停",
   "delegationRecovering": "正在恢复委派",
+  "worker": "Worker",
   "workerOf": "Worker · 委派自 {lead}",
   "projectAgentEdit": "修改设定…",
   "projectAgentStopWorker": "停止",
