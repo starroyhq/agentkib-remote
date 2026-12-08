@@ -166,13 +166,14 @@ class SessionRowMenuState extends ConsumerState<SessionRowMenu> {
               : 'envelope.badge',
           enabled: canReadMark,
         ),
-      LiquidGlassMenuItem(
-        value: 'session-menu-pin',
-        label: wasPinned ? s.unpinSession : s.pinSession,
-        icon: wasPinned ? Icons.push_pin : Icons.push_pin_outlined,
-        sfSymbol: wasPinned ? 'pin.slash' : 'pin',
-        enabled: _canPin(client),
-      ),
+      if (session.pinningAvailable != null)
+        LiquidGlassMenuItem(
+          value: 'session-menu-pin',
+          label: wasPinned ? s.unpinSession : s.pinSession,
+          icon: wasPinned ? Icons.push_pin : Icons.push_pin_outlined,
+          sfSymbol: wasPinned ? 'pin.slash' : 'pin',
+          enabled: _canPin(client),
+        ),
       if (_canManage)
         LiquidGlassMenuItem(
           value: 'session-menu-rename',

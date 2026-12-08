@@ -197,27 +197,124 @@ void main() {
     );
   });
 
-  testWidgets('pin remains disabled when the host omits its availability', (
-    tester,
-  ) async {
-    final host = await _mount(
-      tester,
-      session: _session(),
-      features: {},
-      organize: true,
+  testWidgets(
+    'pin is omitted when the host omits pinningAvailable (even if pinned is present)',
+    (tester) async {
+      final host = await _mount(
+        tester,
+        session: {..._session(), 'pinned': false},
+        features: {
+          'rename': {'available': true},
+        },
+        organize: true,
+      );
+      await tester.longPress(find.byKey(const ValueKey('session:S1')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('session-menu-rename')), findsOneWidget);
+      expect(find.byKey(const ValueKey('session-menu-pin')), findsNothing);
+      expect(find.text(en.pinSession), findsNothing);
+      expect(find.text(en.unpinSession), findsNothing);
+      expect((host.client! as _MenuClient).pinCalls, isEmpty);
+    },
+  );
+
+  for (final (pinned, expectedLabel) in [
+    (false, en.pinSession),
+    (true, en.unpinSession),
+  ]) {
+    testWidgets(
+      'pin stays visible and disabled when pinningAvailable is false (pinned=$pinned)',
+      (tester) async {
+        final host = await _mount(
+          tester,
+          session: {
+            ..._session(),
+            'pinned': pinned,
+            'pinningAvailable': false,
+          },
+          features: {
+            'rename': {'available': true},
+          },
+          organize: true,
+        );
+        await tester.longPress(find.byKey(const ValueKey('session:S1')));
+        await tester.pumpAndSettle();
+        final pin = find.byKey(const ValueKey('session-menu-pin'));
+        expect(pin, findsOneWidget);
+        expect(find.text(expectedLabel), findsOneWidget);
+        expect(
+          tester
+              .widget<InkWell>(
+                find.descendant(of: pin, matching: find.byType(InkWell)),
+              )
+              .onTap,
+          isNull,
+        );
+        expect(
+          tester
+              .widget<Opacity>(
+                find.descendant(of: pin, matching: find.byType(Opacity)),
+              )
+              .opacity,
+          lessThan(1),
+        );
+        await tester.tap(pin);
+        await tester.pumpAndSettle();
+        expect((host.client! as _MenuClient).pinCalls, isEmpty);
+      },
     );
-    await _openMenu(tester);
-    final pin = find.byKey(const ValueKey('session-menu-pin'));
-    expect(
-      tester
-          .widget<InkWell>(
-            find.descendant(of: pin, matching: find.byType(InkWell)),
-          )
-          .onTap,
-      isNull,
-    );
-    expect((host.client! as _MenuClient).pinCalls, isEmpty);
-  });
+  }
+
+  testWidgets(
+    'pin is enabled and clickable via long-press when pinningAvailable is true',
+    (tester) async {
+      final host = await _mount(
+        tester,
+        session: {
+          ..._session(),
+          'pinned': false,
+          'pinningAvailable': true,
+        },
+        features: {
+          'rename': {'available': true},
+        },
+        organize: true,
+      );
+      final client = host.client! as _MenuClient;
+      await tester.longPress(find.byKey(const ValueKey('session:S1')));
+      await tester.pumpAndSettle();
+      final pin = find.byKey(const ValueKey('session-menu-pin'));
+      expect(pin, findsOneWidget);
+      expect(find.text(en.pinSession), findsOneWidget);
+      expect(
+        tester
+            .widget<InkWell>(
+              find.descendant(of: pin, matching: find.byType(InkWell)),
+            )
+            .onTap,
+        isNotNull,
+      );
+      await tester.tap(pin);
+      await tester.pumpAndSettle();
+      expect(client.pinCalls, [('S1', true)]);
+    },
+  );
+
+  testWidgets(
+    'menu stays closed cleanly when no actions are offered and pinningAvailable is absent',
+    (tester) async {
+      final host = await _mount(
+        tester,
+        session: _session(agent: 'deepseek-harness'),
+        features: {},
+        organize: true,
+      );
+      await tester.longPress(find.byKey(const ValueKey('session:S1')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('session-menu-pin')), findsNothing);
+      expect((host.client! as _MenuClient).pinCalls, isEmpty);
+    },
+  );
 
   testWidgets('pin remains disabled when organize was not granted', (
     tester,
