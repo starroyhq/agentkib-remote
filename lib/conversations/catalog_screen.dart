@@ -430,6 +430,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
           item.orchestration,
           context.strings,
           catalog: host.catalog,
+          host: host,
         ),
     };
     // Folded groups are remembered per computer; they start unfolded.

@@ -297,6 +297,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
             lead,
             strings: s,
             catalog: catalog,
+            host: c.host,
           );
     ProjectAgentWorker? editingRoleWorker;
     if (lead != null && _editingRoleWorkerId != null) {
@@ -606,6 +607,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
       lead,
       strings: s,
       catalog: catalog,
+      host: c.host,
       workerDisplay: workerDisplay,
     );
     final roleChanges = lead.roleChanges == null
@@ -1076,6 +1078,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
           fallbackName: change.workerSessionId,
           strings: s,
           catalog: catalog,
+          host: c.host,
         );
     final summary = change.roleLabel != null
         ? s.projectAgentRoleChangedSet(actor, workerName, change.roleLabel!)

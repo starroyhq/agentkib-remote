@@ -1551,6 +1551,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                     title: title,
                     session: session,
                     catalog: host.catalog,
+                    host: host,
                     workspace: conversationWorkspaceName(host.catalog, session.workspaceId),
                     computer: computer,
                     terminalClaude: controls.terminalClaude,

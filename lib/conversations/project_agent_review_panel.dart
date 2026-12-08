@@ -4,6 +4,7 @@ import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
 
 import '../core/strings.dart';
+import '../hosts/host_repository.dart';
 import '../ui/app_theme.dart';
 import '../ui/group.dart';
 import '../ui/status_tag.dart';
@@ -91,36 +92,13 @@ class ProjectAgentReviewProjection {
     ProjectAgent lead, {
     AppLocalizations? strings,
     ConversationCatalog? catalog,
+    HostRepository? host,
+    SessionVisibilityFilter? isVisible,
     Map<String, WorkerDisplayInfo>? workerDisplay,
   }) {
     final ids = <String, String?>{};
     for (final worker in lead.workers) {
       ids[worker.name] = ids.containsKey(worker.name) ? null : worker.sessionId;
-    }
-    final resolvedWorkers =
-        workerDisplay ??
-        (strings == null
-            ? const <String, WorkerDisplayInfo>{}
-            : resolveProjectAgentWorkerDisplayMap(
-                lead,
-                strings: strings,
-                catalog: catalog,
-              ));
-    WorkerDisplayInfo participantDisplay(String? id, String fallbackName) {
-      if (id != null && id.isNotEmpty) {
-        final teamInfo = resolvedWorkers[id];
-        if (teamInfo != null) return teamInfo;
-        if (strings != null) {
-          final name = resolveWorkerBaseName(
-            sessionId: id,
-            fallbackName: fallbackName,
-            strings: strings,
-            catalog: catalog,
-          );
-          return _plainParticipantDisplay(name);
-        }
-      }
-      return _plainParticipantDisplay(fallbackName);
     }
 
     final reviews = [...lead.reviews]
@@ -128,6 +106,75 @@ class ProjectAgentReviewProjection {
         final byTime = left.createdAt.compareTo(right.createdAt);
         return byTime != 0 ? byTime : left.exchange.compareTo(right.exchange);
       });
+
+    // Review chips omit role pills, so disambiguation uses visible names alone
+    // across both active team members and all review participants.
+    final resolvedById = <String, WorkerDisplayInfo>{};
+    if (strings != null) {
+      final entries = <WorkerDisplayEntry>[];
+      final seenIds = <String>{};
+      void addEntry(String? sessionId, String fallbackName) {
+        final id = sessionId?.trim();
+        if (id == null || id.isEmpty || !seenIds.add(id)) return;
+        entries.add((
+          sessionId: id,
+          fallbackName: fallbackName,
+          roleLabel: null,
+        ));
+      }
+
+      for (final worker in lead.workers) {
+        addEntry(worker.sessionId, worker.name);
+      }
+      for (final review in reviews) {
+        addEntry(review.authorSessionId ?? ids[review.author], review.author);
+        addEntry(
+          review.reviewerSessionId ?? ids[review.reviewer],
+          review.reviewer,
+        );
+      }
+      final resolved = resolveWorkerDisplayGroup(
+        entries,
+        strings: strings,
+        catalog: catalog,
+        host: host,
+        isVisible: isVisible,
+        useRoleForDisambiguation: false,
+      );
+      for (var i = 0; i < entries.length; i++) {
+        resolvedById[entries[i].sessionId!] = resolved[i];
+      }
+    } else if (workerDisplay != null) {
+      final idsByBaseName = <String, Set<String>>{};
+      for (final entry in workerDisplay.entries) {
+        final key = entry.value.baseName.trim().toLowerCase();
+        idsByBaseName.putIfAbsent(key, () => <String>{}).add(entry.key);
+      }
+      for (final entry in workerDisplay.entries) {
+        final key = entry.value.baseName.trim().toLowerCase();
+        final suffix = (idsByBaseName[key]?.length ?? 0) >= 2
+            ? workerSessionShortId(entry.key)
+            : null;
+        resolvedById[entry.key] = (
+          displayName: suffix == null
+              ? entry.value.baseName
+              : '${entry.value.baseName} · $suffix',
+          baseName: entry.value.baseName,
+          disambiguator: suffix,
+          visibleRoleLabel: null,
+        );
+      }
+    }
+
+    WorkerDisplayInfo participantDisplay(String? id, String fallbackName) {
+      final cleanId = id?.trim();
+      if (cleanId != null && cleanId.isNotEmpty) {
+        final info = resolvedById[cleanId];
+        if (info != null) return info;
+      }
+      return _plainParticipantDisplay(fallbackName);
+    }
+
     for (final review in reviews) {
       final authorId = review.authorSessionId ?? ids[review.author];
       final reviewerId = review.reviewerSessionId ?? ids[review.reviewer];

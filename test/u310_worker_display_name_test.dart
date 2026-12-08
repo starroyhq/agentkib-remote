@@ -10,9 +10,13 @@ import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/l10n/app_localizations.dart';
 import 'package:agentkib_remote/ui/app_theme.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'support/fakes.dart';
 
 class _Host extends Mock implements HostRepository {
   final List<VoidCallback> _listeners = [];
@@ -240,8 +244,10 @@ void main() {
           },
         }),
       );
+      when(() => host.isSessionExcluded(any())).thenReturn(false);
       when(() => controller.host).thenReturn(host);
       when(() => controller.client).thenReturn(client);
+      when(() => controller.items).thenReturn(const []);
       when(() => controller.session).thenReturn(
         SessionSummary.fromJson({
           'id': 'lead-1',
@@ -401,8 +407,20 @@ void main() {
         await tester.pump();
 
         // Two untitled sessions (same empty role) -> disambiguated with last 4 chars.
-        expect(find.text('未命名会话 · 1111'), findsOneWidget);
-        expect(find.text('未命名会话 · 2222'), findsOneWidget);
+        expect(
+          find.byWidgetPredicate(
+            (w) => w is WorkerDisplayNameText && w.info.displayName == '未命名会话 · 1111',
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.byWidgetPredicate(
+            (w) => w is WorkerDisplayNameText && w.info.displayName == '未命名会话 · 2222',
+          ),
+          findsOneWidget,
+        );
+        expect(find.text(' · 1111'), findsOneWidget);
+        expect(find.text(' · 2222'), findsOneWidget);
         expect(find.text('worker-1'), findsNothing);
         expect(find.text('worker-2'), findsNothing);
 
@@ -550,8 +568,10 @@ void main() {
           },
         }),
       );
+      when(() => host.isSessionExcluded(any())).thenReturn(false);
       when(() => controller.host).thenReturn(host);
       when(() => controller.client).thenReturn(client);
+      when(() => controller.items).thenReturn(const []);
       when(() => controller.session).thenReturn(
         SessionSummary.fromJson({
           'id': 'lead-1',
@@ -703,8 +723,20 @@ void main() {
         // 1. Member primary titles + kept secondary task title + role dedupe + disambiguation + quiet fallback.
         expect(find.text('登录鉴权改造'), findsWidgets);
         expect(find.text('最近任务：修复 JWT'), findsOneWidget);
-        expect(find.text('未命名会话 · c3d4'), findsWidgets);
-        expect(find.text('未命名会话 · e5f6'), findsOneWidget);
+        expect(
+          find.byWidgetPredicate(
+            (w) => w is WorkerDisplayNameText && w.info.displayName == '未命名会话 · c3d4',
+          ),
+          findsWidgets,
+        );
+        expect(
+          find.byWidgetPredicate(
+            (w) => w is WorkerDisplayNameText && w.info.displayName == '未命名会话 · e5f6',
+          ),
+          findsOneWidget,
+        );
+        expect(find.text(' · c3d4'), findsWidgets);
+        expect(find.text(' · e5f6'), findsOneWidget);
         expect(find.text('架构'), findsWidgets);
         // Same name & role label ('架构') -> worker role badge hidden.
         expect(
@@ -880,5 +912,559 @@ void main() {
       expect(projection.rows.single.authorDisplayName, 'Auth Refactor');
       expect(projection.rows.single.reviewerDisplayName, 'Untitled session');
     });
+
+    testWidgets(
+      'visibility filter: disabling provider before next catalog GET quietly falls back to worker-N on WorkerReportCard and ProjectAgentScreen',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        tester.view.physicalSize = const Size(430, 1200);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final initialCatalog = _catalog([
+          {'id': 'lead-1', 'agent': 'claude-code', 'title': '主控发布'},
+          {'id': 'w-codex-1111', 'agent': 'codex', 'title': '登录鉴权改造'},
+          {
+            'id': 'w-aux-2222',
+            'agent': 'codex',
+            'title': '隐藏辅助会话标题',
+            'origin': 'auxiliary',
+          },
+        ]);
+        late _CatalogFakeClient fakeClient;
+        final realHost = HostRepository(
+          MemorySecrets(),
+          clientFactory: (conn, _, _) {
+            fakeClient = _CatalogFakeClient(
+              conn,
+              catalogResponse: initialCatalog,
+              leadResponse: ProjectAgentStatus.fromJson({
+                'capable': true,
+                'lead': {
+                  'sessionId': 'lead-1',
+                  'paused': false,
+                  'scope': {
+                    'workspaceIds': ['w1'],
+                    'policies': ['workspace-write-on-request'],
+                    'maxLanes': 4,
+                    'maxAutoTurns': 25,
+                    'approvals': <String>[],
+                    'answers': false,
+                  },
+                  'pendingReports': 0,
+                  'workers': [
+                    {
+                      'name': 'worker-1',
+                      'sessionId': 'w-codex-1111',
+                      'status': 'idle',
+                      'title': null,
+                      'lastReportAt': null,
+                    },
+                    {
+                      'name': 'worker-2',
+                      'sessionId': 'w-aux-2222',
+                      'status': 'idle',
+                      'title': null,
+                      'lastReportAt': null,
+                    },
+                  ],
+                  'reviews': [
+                    {
+                      'exchange': 'rev-vis',
+                      'subject': '权限收紧审查',
+                      'author': 'worker-1',
+                      'reviewer': 'worker-2',
+                      'authorSessionId': 'w-codex-1111',
+                      'reviewerSessionId': 'w-aux-2222',
+                      'round': 1,
+                      'maxRounds': 3,
+                      'waitingFor': 'worker-1',
+                      'status': 'reviewing',
+                      'createdAt': '2026-12-08T01:05:00Z',
+                    },
+                  ],
+                  'roleChanges': [
+                    {
+                      'workerSessionId': 'w-codex-1111',
+                      'roleLabel': '后端',
+                      'updatedBy': 'user',
+                      'updatedAt': '2026-12-08T01:00:00Z',
+                    },
+                  ],
+                },
+              }),
+            );
+            return fakeClient;
+          },
+        );
+        addTearDown(realHost.dispose);
+        await realHost.connect('https://vis.example.test', name: 'Mac');
+        expect(realHost.catalog?.sessions, hasLength(3));
+
+        final realController = _Controller();
+        when(() => realController.host).thenReturn(realHost);
+        when(() => realController.client).thenReturn(fakeClient);
+        when(() => realController.items).thenReturn(const []);
+        when(() => realController.session).thenReturn(
+          SessionSummary.fromJson({
+            'id': 'lead-1',
+            'agent': 'claude-code',
+            'title': '主控发布',
+            'workspace_id': 'w1',
+          }),
+        );
+
+        final reportItem = _reportItem([
+          {
+            'kind': 'turn-ended',
+            'outcome': 'completed',
+            'workerSessionId': 'w-codex-1111',
+            'workerName': 'worker-1',
+            'agent': 'codex',
+            'reply': '已完成鉴权检查。',
+          },
+          {
+            'kind': 'turn-ended',
+            'outcome': 'completed',
+            'workerSessionId': 'w-aux-2222',
+            'workerName': 'worker-2',
+            'agent': 'codex',
+            'reply': '辅助会话完成。',
+          },
+        ]);
+
+        await tester.pumpWidget(
+          _app(
+            Column(
+              children: [
+                WorkerReportCard(
+                  item: reportItem,
+                  report: reportItem.workerReports!,
+                  controller: realController,
+                ),
+                Expanded(child: ProjectAgentScreen(controller: realController)),
+              ],
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Visible session shows title; auxiliary session already quietly falls back.
+        expect(find.text('登录鉴权改造'), findsWidgets);
+        expect(find.text('隐藏辅助会话标题'), findsNothing);
+        expect(find.text('worker-2'), findsWidgets);
+
+        // Provider 'codex' is disabled via access update BEFORE any new catalog GET.
+        final accessCaps =
+            AgentKibRemoteContract.remoteCapabilities['access']
+                as Map<String, String>;
+        fakeClient.identity = Access.fromJson({
+          ...approvedAccess().json,
+          accessCaps['disabledSessionProviders']!: {
+            'codex':
+                AgentKibRemoteContract.remoteErrorCodes['sessionUnavailable']!,
+          },
+        });
+        realHost.synchronizeAccess();
+        await tester.pump();
+
+        expect(realHost.isSessionExcluded('w-codex-1111'), isTrue);
+        // Old catalog is still held in memory, yet both report card & ProjectAgentScreen
+        // MUST immediately hide the disabled session's title and quietly fall back to worker-1.
+        expect(realHost.catalog?.sessions, hasLength(3));
+        expect(find.text('登录鉴权改造'), findsNothing);
+        expect(find.text('worker-1'), findsWidgets);
+        expect(find.text('你将 worker-1 的职责设为「后端」'), findsOneWidget);
+        expect(find.textContaining('已删除'), findsNothing);
+        // Open-worker action is also hidden once the session is excluded.
+        expect(find.text('打开 Worker'), findsNothing);
+
+        // Excluding the Lead session before catalog refresh also falls back
+        // delegationMark cleanly from '主控发布' to '项目 Agent'.
+        final workerRole = SessionOrchestration.fromJson({
+          'role': 'worker',
+          'leadId': 'lead-1',
+          'name': 'worker-1',
+        });
+        final zh = lookupAppLocalizations(const Locale('zh'));
+        expect(
+          delegationMark(
+            workerRole,
+            zh,
+            catalog: realHost.catalog,
+            host: realHost,
+          )?.text,
+          'Worker · 委派自 主控发布',
+        );
+        realHost.dropDeletedSession('lead-1');
+        expect(
+          delegationMark(
+            workerRole,
+            zh,
+            catalog: realHost.catalog,
+            host: realHost,
+          )?.text,
+          'Worker · 委派自 项目 Agent',
+        );
+      },
+    );
+
+    testWidgets(
+      'separate single-part WorkerReportCards disambiguate same-team same-name same-role workers across transcript and catalog',
+      (tester) async {
+        when(() => host.catalog).thenReturn(
+          _catalog([
+            {'id': 'lead-1', 'agent': 'claude-code', 'title': '主控发布'},
+            {
+              'id': 'w-sep-1a2b',
+              'title': '代码审查',
+              'orchestration': {'role': 'worker', 'leadId': 'lead-1', 'name': 'worker-1'},
+            },
+            {
+              'id': 'w-sep-3c4d',
+              'title': '代码审查',
+              'orchestration': {'role': 'worker', 'leadId': 'lead-1', 'name': 'worker-2'},
+            },
+            {
+              'id': 'w-cat-5e6f',
+              'title': '接口联调',
+              'orchestration': {'role': 'worker', 'leadId': 'lead-1', 'name': 'worker-3'},
+            },
+            {
+              'id': 'w-cat-7a8b',
+              'title': '接口联调',
+              'orchestration': {'role': 'worker', 'leadId': 'lead-1', 'name': 'worker-4'},
+            },
+            {
+              'id': 'w-diff-9001',
+              'title': '专项核验',
+              'orchestration': {'role': 'worker', 'leadId': 'lead-1', 'name': 'worker-5'},
+            },
+            {
+              'id': 'w-diff-9002',
+              'title': '专项核验',
+              'orchestration': {'role': 'worker', 'leadId': 'lead-1', 'name': 'worker-6'},
+            },
+          ]),
+        );
+
+        final itemA = ConversationItem.fromJson({
+          ..._reportItem([
+            {
+              'kind': 'turn-ended',
+              'outcome': 'completed',
+              'workerSessionId': 'w-sep-1a2b',
+              'workerName': 'worker-1',
+              'workerRoleLabel': '主审',
+              'agent': 'codex',
+              'reply': '单卡 1',
+            },
+          ]).json,
+          'id': 'item-sep-a',
+        });
+        final itemB = ConversationItem.fromJson({
+          ..._reportItem([
+            {
+              'kind': 'turn-ended',
+              'outcome': 'completed',
+              'workerSessionId': 'w-sep-3c4d',
+              'workerName': 'worker-2',
+              'workerRoleLabel': '主审',
+              'agent': 'codex',
+              'reply': '单卡 2',
+            },
+          ]).json,
+          'id': 'item-sep-b',
+        });
+        // w-cat-5e6f has a same-name no-role teammate w-cat-7a8b in catalog (who has not reported yet).
+        final itemCat = ConversationItem.fromJson({
+          ..._reportItem([
+            {
+              'kind': 'turn-ended',
+              'outcome': 'completed',
+              'workerSessionId': 'w-cat-5e6f',
+              'workerName': 'worker-3',
+              'agent': 'codex',
+              'reply': '单卡 3',
+            },
+          ]).json,
+          'id': 'item-cat-a',
+        });
+        // Same title but DIFFERENT roles across separate single-part cards -> NO suffix.
+        final itemDiffA = ConversationItem.fromJson({
+          ..._reportItem([
+            {
+              'kind': 'turn-ended',
+              'outcome': 'completed',
+              'workerSessionId': 'w-diff-9001',
+              'workerName': 'worker-5',
+              'workerRoleLabel': '主审',
+              'agent': 'codex',
+              'reply': '不同职责 1',
+            },
+          ]).json,
+          'id': 'item-diff-a',
+        });
+        final itemDiffB = ConversationItem.fromJson({
+          ..._reportItem([
+            {
+              'kind': 'turn-ended',
+              'outcome': 'completed',
+              'workerSessionId': 'w-diff-9002',
+              'workerName': 'worker-6',
+              'workerRoleLabel': '复审',
+              'agent': 'codex',
+              'reply': '不同职责 2',
+            },
+          ]).json,
+          'id': 'item-diff-b',
+        });
+
+        when(() => controller.items).thenReturn([
+          itemA,
+          itemB,
+          itemCat,
+          itemDiffA,
+          itemDiffB,
+        ]);
+
+        await tester.pumpWidget(
+          _app(
+            SingleChildScrollView(
+              child: Column(
+                children: [
+                  WorkerReportCard(
+                    item: itemA,
+                    report: itemA.workerReports!,
+                    controller: controller,
+                  ),
+                  WorkerReportCard(
+                    item: itemB,
+                    report: itemB.workerReports!,
+                    controller: controller,
+                  ),
+                  WorkerReportCard(
+                    item: itemCat,
+                    report: itemCat.workerReports!,
+                    controller: controller,
+                  ),
+                  WorkerReportCard(
+                    item: itemDiffA,
+                    report: itemDiffA.workerReports!,
+                    controller: controller,
+                  ),
+                  WorkerReportCard(
+                    item: itemDiffB,
+                    report: itemDiffB.workerReports!,
+                    controller: controller,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+
+        expect(find.bySemanticsLabel('代码审查 · 1a2b'), findsOneWidget);
+        expect(find.bySemanticsLabel('代码审查 · 3c4d'), findsOneWidget);
+        expect(find.bySemanticsLabel('接口联调 · 5e6f'), findsOneWidget);
+        expect(find.text(' · 1a2b'), findsOneWidget);
+        expect(find.text(' · 3c4d'), findsOneWidget);
+        expect(find.text(' · 5e6f'), findsOneWidget);
+        // Different visible roles across separate cards keep no suffix.
+        expect(find.text(' · 9001'), findsNothing);
+        expect(find.text(' · 9002'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'ProjectAgentReviews disambiguates same-name participants with different roles because review chips hide role pills',
+      (tester) async {
+        final s = lookupAppLocalizations(const Locale('zh'));
+        final catalog = _catalog([
+          {'id': 'w-rev-a111', 'title': '代码审查'},
+          {'id': 'w-rev-b222', 'title': '代码审查'},
+        ]);
+        final lead = ProjectAgent.fromJson({
+          'sessionId': 'lead-1',
+          'workers': [
+            {
+              'name': 'worker-1',
+              'sessionId': 'w-rev-a111',
+              'status': 'idle',
+              'role': {
+                'label': '主审',
+                'description': '主审',
+                'updatedBy': 'user',
+                'updatedAt': '2026-12-08T01:00:00Z',
+              },
+            },
+            {
+              'name': 'worker-2',
+              'sessionId': 'w-rev-b222',
+              'status': 'idle',
+              'role': {
+                'label': '复审',
+                'description': '复审',
+                'updatedBy': 'user',
+                'updatedAt': '2026-12-08T01:00:00Z',
+              },
+            },
+          ],
+          'reviews': [
+            {
+              'exchange': 'ex-same-name',
+              'subject': '审查同名不同职责',
+              'author': 'worker-1',
+              'reviewer': 'worker-2',
+              'authorSessionId': 'w-rev-a111',
+              'reviewerSessionId': 'w-rev-b222',
+              'round': 1,
+              'maxRounds': 3,
+              'waitingFor': 'worker-2',
+              'status': 'reviewing',
+              'createdAt': '2026-12-08T01:00:00Z',
+            },
+          ],
+        });
+
+        final memberDisplay = resolveProjectAgentWorkerDisplayMap(
+          lead,
+          strings: s,
+          catalog: catalog,
+        );
+        // Member list shows role pills -> no suffix needed there.
+        expect(memberDisplay['w-rev-a111']!.displayName, '代码审查');
+        expect(memberDisplay['w-rev-b222']!.displayName, '代码审查');
+
+        // Review panel hides role pills -> participants MUST disambiguate with short IDs.
+        final projection = ProjectAgentReviewProjection(
+          lead,
+          strings: s,
+          catalog: catalog,
+          workerDisplay: memberDisplay,
+        );
+        expect(projection.rows.single.authorDisplayName, '代码审查 · a111');
+        expect(projection.rows.single.reviewerDisplayName, '代码审查 · b222');
+
+        await tester.pumpWidget(
+          _app(ProjectAgentReviews(rows: projection.rows, open: (_) {})),
+        );
+        expect(find.text(' · a111'), findsOneWidget);
+        expect(find.text(' · b222'), findsOneWidget);
+        expect(find.bySemanticsLabel('代码审查 · a111'), findsOneWidget);
+        expect(find.bySemanticsLabel('代码审查 · b222'), findsOneWidget);
+
+        // Even on a narrow 320px screen with long identical names, both review
+        // chips keep their 4-char suffixes visible without overflowing.
+        tester.view.physicalSize = const Size(320, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final longCatalog = _catalog([
+          {'id': 'w-rev-a111', 'title': '非常长的跨端架构代码审查主对话标题'},
+          {'id': 'w-rev-b222', 'title': '非常长的跨端架构代码审查主对话标题'},
+        ]);
+        final narrowProjection = ProjectAgentReviewProjection(
+          lead,
+          strings: s,
+          catalog: longCatalog,
+        );
+        await tester.pumpWidget(
+          _app(ProjectAgentReviews(rows: narrowProjection.rows, open: (_) {})),
+        );
+        expect(tester.takeException(), isNull);
+        expect(
+          tester
+              .renderObject<RenderParagraph>(find.text(' · a111'))
+              .didExceedMaxLines,
+          isFalse,
+        );
+        expect(
+          tester
+              .renderObject<RenderParagraph>(find.text(' · b222'))
+              .didExceedMaxLines,
+          isFalse,
+        );
+      },
+    );
+
+    testWidgets(
+      'WorkerDisplayNameText reserves independent width for 4-char suffix on narrow widths while ellipsizing base title',
+      (tester) async {
+        const longTitle = '这是一条非常非常长的对话标题用于在窄屏上验证短尾号不会被一起截断';
+        const infoA = (
+          displayName: '$longTitle · 1a2b',
+          baseName: longTitle,
+          disambiguator: '1a2b',
+          visibleRoleLabel: null,
+        );
+        const infoB = (
+          displayName: '$longTitle · 3c4d',
+          baseName: longTitle,
+          disambiguator: '3c4d',
+          visibleRoleLabel: null,
+        );
+
+        await tester.pumpWidget(
+          _app(
+            const SizedBox(
+              width: 140,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  WorkerDisplayNameText(
+                    info: infoA,
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+                  ),
+                  SizedBox(height: 8),
+                  WorkerDisplayNameText(
+                    info: infoB,
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+
+        expect(tester.takeException(), isNull);
+        final suffixAFinder = find.text(' · 1a2b');
+        final suffixBFinder = find.text(' · 3c4d');
+        expect(suffixAFinder, findsOneWidget);
+        expect(suffixBFinder, findsOneWidget);
+
+        final suffixARender = tester.renderObject<RenderParagraph>(suffixAFinder);
+        final suffixBRender = tester.renderObject<RenderParagraph>(suffixBFinder);
+        expect(suffixARender.didExceedMaxLines, isFalse);
+        expect(suffixBRender.didExceedMaxLines, isFalse);
+        expect(tester.getRect(suffixAFinder).right, lessThanOrEqualTo(140.5));
+        expect(tester.getRect(suffixBFinder).right, lessThanOrEqualTo(140.5));
+        expect(find.bySemanticsLabel('$longTitle · 1a2b'), findsOneWidget);
+        expect(find.bySemanticsLabel('$longTitle · 3c4d'), findsOneWidget);
+      },
+    );
   });
+}
+
+class _CatalogFakeClient extends FakeHostClient {
+  _CatalogFakeClient(
+    super.connection, {
+    required this.catalogResponse,
+    required this.leadResponse,
+  });
+
+  ConversationCatalog catalogResponse;
+  ProjectAgentStatus leadResponse;
+
+  @override
+  Future<ConversationCatalog> catalog({
+    int? limit,
+    int? perWorkspaceLimit,
+  }) async => catalogResponse;
+
+  @override
+  Future<ProjectAgentStatus> projectAgent(String sessionId) async =>
+      leadResponse;
 }

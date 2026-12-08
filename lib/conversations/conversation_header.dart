@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
 import '../core/strings.dart';
+import '../hosts/host_repository.dart';
 import '../ui/activity_indicator.dart';
 import '../ui/agent_identity.dart';
 import '../ui/app_theme.dart';
@@ -20,6 +21,7 @@ class ConversationHeader extends StatelessWidget {
     required this.computer,
     required this.actions,
     this.catalog,
+    this.host,
     this.shortStatus,
     this.connectionStatus,
     this.reconnecting = false,
@@ -29,6 +31,7 @@ class ConversationHeader extends StatelessWidget {
   final String title, workspace, computer;
   final SessionSummary session;
   final ConversationCatalog? catalog;
+  final HostRepository? host;
   final String? shortStatus;
   final SessionConnectionStatus? connectionStatus;
   final bool reconnecting, terminalClaude;
@@ -52,7 +55,7 @@ class ConversationHeader extends StatelessWidget {
     String first = workspace;
     String last = computer;
     if (role?.isWorker == true) {
-      first = delegationMark(role, s, catalog: catalog)?.text ?? '';
+      first = delegationMark(role, s, catalog: catalog, host: host)?.text ?? '';
       last = workspace;
     } else if (role?.isLead == true) {
       first = s.projectAgent;

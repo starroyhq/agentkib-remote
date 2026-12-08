@@ -12,7 +12,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
-class _Host extends Mock implements HostRepository {}
+class _Host extends Mock implements HostRepository {
+  @override
+  bool isSessionExcluded(String id) => false;
+}
 
 class _Client extends Mock implements AgentKibClient {}
 

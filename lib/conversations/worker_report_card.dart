@@ -42,6 +42,7 @@ class WorkerReportCard extends StatelessWidget {
     required this.report,
     this.controller,
     this.catalog,
+    this.teamMembers,
     this.onOpenWorker,
   });
 
@@ -49,20 +50,86 @@ class WorkerReportCard extends StatelessWidget {
   final WorkerReportView report;
   final ConversationController? controller;
   final ConversationCatalog? catalog;
+  final List<WorkerDisplayEntry>? teamMembers;
   final ValueChanged<SessionSummary>? onOpenWorker;
 
   ConversationCatalog? get _effectiveCatalog =>
       catalog ?? controller?.host.catalog;
 
-  SessionSummary? _resolveWorkerSession(String workerSessionId) {
-    final sessions = _effectiveCatalog?.sessions;
-    if (sessions == null) return null;
-    for (final session in sessions) {
-      if (session.id == workerSessionId && session.readable) {
-        return session;
+  SessionSummary? _resolveWorkerSession(
+    String workerSessionId,
+    Map<String, SessionSummary> visibleSessions,
+  ) {
+    final session = visibleSessions[workerSessionId];
+    return session != null && session.readable ? session : null;
+  }
+
+  List<WorkerDisplayEntry> _collectTeamContextEntries(
+    List<WorkerReportPart> parts,
+    Map<String, SessionSummary> visibleSessions,
+  ) {
+    final byId = <String, WorkerDisplayEntry>{};
+
+    // 1. Sibling Worker report parts already loaded on this Lead conversation,
+    // keeping each Worker's latest role label so separate single-part cards
+    // share team-wide disambiguation context.
+    final transcriptItems = controller?.items;
+    if (transcriptItems != null) {
+      for (final transcriptItem in transcriptItems) {
+        final siblingReport = transcriptItem.workerReports;
+        if (siblingReport == null) continue;
+        for (final siblingPart in siblingReport.parts) {
+          final id = siblingPart.workerSessionId.trim();
+          if (id.isEmpty) continue;
+          byId[id] = (
+            sessionId: id,
+            fallbackName: siblingPart.workerName,
+            roleLabel: siblingPart.workerRoleLabel,
+          );
+        }
       }
     }
-    return null;
+
+    // 2. Authoritative team members supplied by caller (if any) take priority
+    // over historical report role labels.
+    for (final member in teamMembers ?? const <WorkerDisplayEntry>[]) {
+      final id = member.sessionId?.trim();
+      if (id != null && id.isNotEmpty) {
+        byId[id] = member;
+      }
+    }
+
+    // 3. Visible same-team Worker sessions in the authorized catalog (catches
+    // teammates that have not sent a report card yet).
+    String? leadId = controller?.session.id;
+    if (leadId == null || leadId.isEmpty) {
+      for (final part in parts) {
+        final session = visibleSessions[part.workerSessionId];
+        final candidate = session?.orchestration?.leadId;
+        if (session?.orchestration?.isWorker == true &&
+            candidate != null &&
+            candidate.isNotEmpty) {
+          leadId = candidate;
+          break;
+        }
+      }
+    }
+    if (leadId != null && leadId.isNotEmpty) {
+      for (final session in visibleSessions.values) {
+        final orch = session.orchestration;
+        if (orch == null || !orch.isWorker || orch.leadId != leadId) continue;
+        byId.putIfAbsent(
+          session.id,
+          () => (
+            sessionId: session.id,
+            fallbackName: orch.name ?? '',
+            roleLabel: null,
+          ),
+        );
+      }
+    }
+
+    return byId.values.toList(growable: false);
   }
 
   void _openWorker(BuildContext context, SessionSummary session) {
@@ -101,7 +168,7 @@ class WorkerReportCard extends StatelessWidget {
     final c = controller;
     if (c == null) return _buildCard(context);
     return ListenableBuilder(
-      listenable: c.host,
+      listenable: Listenable.merge([c.host, c]),
       builder: (context, _) => _buildCard(context),
     );
   }
@@ -109,6 +176,11 @@ class WorkerReportCard extends StatelessWidget {
   Widget _buildCard(BuildContext context) {
     final parts = report.parts;
     if (parts.isEmpty) return const SizedBox.shrink();
+    final visibleSessions = visibleCatalogSessionsById(
+      catalog: _effectiveCatalog,
+      host: controller?.host,
+    );
+    final contextEntries = _collectTeamContextEntries(parts, visibleSessions);
     final displays = resolveWorkerDisplayGroup(
       [
         for (final part in parts)
@@ -118,8 +190,10 @@ class WorkerReportCard extends StatelessWidget {
             roleLabel: part.workerRoleLabel,
           ),
       ],
+      contextEntries: contextEntries,
       strings: context.strings,
       catalog: _effectiveCatalog,
+      host: controller?.host,
     );
     final resolved = [
       for (var i = 0; i < parts.length; i++)
@@ -135,6 +209,7 @@ class WorkerReportCard extends StatelessWidget {
               omittedDetails: report.omittedDetails,
               targetSession: _resolveWorkerSession(
                 resolved.single.part.workerSessionId,
+                visibleSessions,
               ),
               onOpenSession: (session) => _openWorker(context, session),
               markdownBuilder: (text) => _buildMarkdown(context, text),
@@ -142,7 +217,7 @@ class WorkerReportCard extends StatelessWidget {
           : _BatchWorkerReportCard(
               parts: resolved,
               omittedDetails: report.omittedDetails,
-              resolveSession: _resolveWorkerSession,
+              resolveSession: (id) => _resolveWorkerSession(id, visibleSessions),
               onOpenSession: (session) => _openWorker(context, session),
               markdownBuilder: (text) => _buildMarkdown(context, text),
             ),

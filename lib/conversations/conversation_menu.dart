@@ -49,7 +49,8 @@ Future<void> showConversationMenu(
       .where(
         (candidate) =>
             candidate.id == session.orchestration?.leadId &&
-            isSessionVisible(candidate),
+            isSessionVisible(candidate) &&
+            !host.isSessionExcluded(candidate.id),
       )
       .firstOrNull;
   final workspace = conversationWorkspaceName(
@@ -59,7 +60,12 @@ Future<void> showConversationMenu(
   final computer = host.current == null
       ? ''
       : context.computerName(host.current!);
-  final role = delegationMark(session.orchestration, s, catalog: host.catalog);
+  final role = delegationMark(
+    session.orchestration,
+    s,
+    catalog: host.catalog,
+    host: host,
+  );
   final identity = [
     ?role?.label,
     agentName(session.agent),
@@ -289,7 +295,9 @@ Future<void> showConversationMenu(
         final currentLead = host.catalog?.sessions
             .where(
               (candidate) =>
-                  candidate.id == lead.id && isSessionVisible(candidate),
+                  candidate.id == lead.id &&
+                  isSessionVisible(candidate) &&
+                  !host.isSessionExcluded(candidate.id),
             )
             .firstOrNull;
         if (currentLead != null) {

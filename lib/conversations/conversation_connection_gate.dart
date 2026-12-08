@@ -427,6 +427,7 @@ class _ConnectingConversationView extends StatelessWidget {
               title: title,
               session: session,
               catalog: host.catalog,
+              host: host,
               workspace: conversationWorkspaceName(
                 host.catalog,
                 session.workspaceId,
