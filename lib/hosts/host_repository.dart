@@ -639,6 +639,7 @@ class HostRepository extends ChangeNotifier {
   // 时先显示它们，同时在后台重读；电脑仍会在执行前按实时目录核对。
   final _managedOptions = <String, ManagedOptions>{};
   final _sessionSettings = <String, SessionSettings>{};
+  final _projectAgentStatuses = <String, ProjectAgentStatus>{};
 
   String? _cacheKey(String part) {
     final address = current?.address;
@@ -671,10 +672,28 @@ class HostRepository extends ChangeNotifier {
     }
   }
 
+  ProjectAgentStatus? cachedProjectAgentStatus(String sessionId) {
+    final key = _cacheKey(sessionId);
+    return key == null ? null : _projectAgentStatuses[key];
+  }
+
+  void rememberProjectAgentStatus(String sessionId, ProjectAgentStatus status) {
+    final key = _cacheKey(sessionId);
+    if (key == null || sessionId.isEmpty) return;
+    _projectAgentStatuses
+      ..remove(key)
+      ..[key] = status;
+    while (_projectAgentStatuses.length > 64) {
+      _projectAgentStatuses.remove(_projectAgentStatuses.keys.first);
+    }
+    notifyListeners();
+  }
+
   void _forgetCachedOptions(String address) {
     bool owned(String key) => key.startsWith('$address\n');
     _managedOptions.removeWhere((key, _) => owned(key));
     _sessionSettings.removeWhere((key, _) => owned(key));
+    _projectAgentStatuses.removeWhere((key, _) => owned(key));
   }
 
   Timer? _pairTimer;
@@ -2435,6 +2454,7 @@ class HostRepository extends ChangeNotifier {
       _managedOptions.clear();
       _sessionSettings.clear();
     }
+    _projectAgentStatuses.clear();
     ++generation;
     _connectFlight = null;
     restoringSelection = false;

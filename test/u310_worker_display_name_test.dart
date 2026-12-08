@@ -1,18 +1,26 @@
 import 'package:agentkib_client/agentkib_client.dart';
+import 'package:agentkib_remote/account/account_repository.dart';
+import 'package:agentkib_remote/conversations/conversation_connection_gate.dart';
 import 'package:agentkib_remote/conversations/conversation_controller.dart';
 import 'package:agentkib_remote/conversations/conversation_header.dart';
+import 'package:agentkib_remote/conversations/conversation_screen.dart';
 import 'package:agentkib_remote/conversations/delegation.dart';
 import 'package:agentkib_remote/conversations/project_agent_review_panel.dart';
 import 'package:agentkib_remote/conversations/project_agent_screen.dart';
 import 'package:agentkib_remote/conversations/worker_display_name.dart';
 import 'package:agentkib_remote/conversations/worker_report_card.dart';
+import 'package:agentkib_remote/core/config.dart';
+import 'package:agentkib_remote/core/preferences.dart';
+import 'package:agentkib_remote/core/providers.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/l10n/app_localizations.dart';
 import 'package:agentkib_remote/ui/app_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -1301,14 +1309,14 @@ void main() {
     );
 
     testWidgets(
-      'ProjectAgentReviews disambiguates same-name participants with different roles because review chips hide role pills',
+      'ProjectAgentReviews uses visible roles to distinguish same-name different-role participants without suffixes, and adds suffixes only when role also matches',
       (tester) async {
         final s = lookupAppLocalizations(const Locale('zh'));
         final catalog = _catalog([
           {'id': 'w-rev-a111', 'title': '代码审查'},
           {'id': 'w-rev-b222', 'title': '代码审查'},
         ]);
-        final lead = ProjectAgent.fromJson({
+        final differentRolesLead = ProjectAgent.fromJson({
           'sessionId': 'lead-1',
           'workers': [
             {
@@ -1336,7 +1344,7 @@ void main() {
           ],
           'reviews': [
             {
-              'exchange': 'ex-same-name',
+              'exchange': 'ex-same-name-diff-role',
               'subject': '审查同名不同职责',
               'author': 'worker-1',
               'reviewer': 'worker-2',
@@ -1352,34 +1360,96 @@ void main() {
         });
 
         final memberDisplay = resolveProjectAgentWorkerDisplayMap(
-          lead,
+          differentRolesLead,
           strings: s,
           catalog: catalog,
         );
-        // Member list shows role pills -> no suffix needed there.
         expect(memberDisplay['w-rev-a111']!.displayName, '代码审查');
         expect(memberDisplay['w-rev-b222']!.displayName, '代码审查');
 
-        // Review panel hides role pills -> participants MUST disambiguate with short IDs.
-        final projection = ProjectAgentReviewProjection(
-          lead,
+        // Different roles -> distinguished by visible roles ('主审' vs '复审'), NO short IDs.
+        final diffProjection = ProjectAgentReviewProjection(
+          differentRolesLead,
           strings: s,
           catalog: catalog,
           workerDisplay: memberDisplay,
         );
-        expect(projection.rows.single.authorDisplayName, '代码审查 · a111');
-        expect(projection.rows.single.reviewerDisplayName, '代码审查 · b222');
+        expect(diffProjection.rows.single.authorDisplayName, '代码审查');
+        expect(diffProjection.rows.single.reviewerDisplayName, '代码审查');
 
         await tester.pumpWidget(
-          _app(ProjectAgentReviews(rows: projection.rows, open: (_) {})),
+          _app(ProjectAgentReviews(rows: diffProjection.rows, open: (_) {})),
+        );
+        expect(find.text('主审'), findsOneWidget);
+        expect(find.text('复审'), findsOneWidget);
+        expect(find.text(' · a111'), findsNothing);
+        expect(find.text(' · b222'), findsNothing);
+        expect(find.bySemanticsLabel('代码审查\n主审'), findsOneWidget);
+        expect(find.bySemanticsLabel('代码审查\n复审'), findsOneWidget);
+
+        // Same name AND same role -> MUST add canonical 4-char suffixes while keeping role visible.
+        final sameRoleLead = ProjectAgent.fromJson({
+          'sessionId': 'lead-1',
+          'workers': [
+            {
+              'name': 'worker-1',
+              'sessionId': 'w-rev-a111',
+              'status': 'idle',
+              'role': {
+                'label': '主审',
+                'description': '主审',
+                'updatedBy': 'user',
+                'updatedAt': '2026-12-08T01:00:00Z',
+              },
+            },
+            {
+              'name': 'worker-2',
+              'sessionId': 'w-rev-b222',
+              'status': 'idle',
+              'role': {
+                'label': '主审',
+                'description': '主审',
+                'updatedBy': 'user',
+                'updatedAt': '2026-12-08T01:00:00Z',
+              },
+            },
+          ],
+          'reviews': [
+            {
+              'exchange': 'ex-same-name-same-role',
+              'subject': '审查同名同职责',
+              'author': 'worker-1',
+              'reviewer': 'worker-2',
+              'authorSessionId': 'w-rev-a111',
+              'reviewerSessionId': 'w-rev-b222',
+              'round': 1,
+              'maxRounds': 3,
+              'waitingFor': 'worker-2',
+              'status': 'reviewing',
+              'createdAt': '2026-12-08T01:00:00Z',
+            },
+          ],
+        });
+        final sameRoleProjection = ProjectAgentReviewProjection(
+          sameRoleLead,
+          strings: s,
+          catalog: catalog,
+        );
+        expect(sameRoleProjection.rows.single.authorDisplayName, '代码审查 · a111');
+        expect(sameRoleProjection.rows.single.reviewerDisplayName, '代码审查 · b222');
+
+        await tester.pumpWidget(
+          _app(ProjectAgentReviews(rows: sameRoleProjection.rows, open: (_) {})),
         );
         expect(find.text(' · a111'), findsOneWidget);
         expect(find.text(' · b222'), findsOneWidget);
-        expect(find.bySemanticsLabel('代码审查 · a111'), findsOneWidget);
-        expect(find.bySemanticsLabel('代码审查 · b222'), findsOneWidget);
+        expect(find.bySemanticsLabel('代码审查 · a111\n主审'), findsOneWidget);
+        expect(find.bySemanticsLabel('代码审查 · b222\n主审'), findsOneWidget);
+        expect(find.text('主审'), findsNWidgets(2));
 
-        // Even on a narrow 320px screen with long identical names, both review
-        // chips keep their 4-char suffixes visible without overflowing.
+        // On a narrow 320px screen with long identical names:
+        // (1) Different roles keep both visible roles without suffixes or overflow;
+        // (2) Same role keeps both 4-char suffixes visible without overflow.
         tester.view.physicalSize = const Size(320, 800);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.resetPhysicalSize);
@@ -1388,13 +1458,27 @@ void main() {
           {'id': 'w-rev-a111', 'title': '非常长的跨端架构代码审查主对话标题'},
           {'id': 'w-rev-b222', 'title': '非常长的跨端架构代码审查主对话标题'},
         ]);
-        final narrowProjection = ProjectAgentReviewProjection(
-          lead,
+        final narrowDiff = ProjectAgentReviewProjection(
+          differentRolesLead,
           strings: s,
           catalog: longCatalog,
         );
         await tester.pumpWidget(
-          _app(ProjectAgentReviews(rows: narrowProjection.rows, open: (_) {})),
+          _app(ProjectAgentReviews(rows: narrowDiff.rows, open: (_) {})),
+        );
+        expect(tester.takeException(), isNull);
+        expect(find.text('主审'), findsOneWidget);
+        expect(find.text('复审'), findsOneWidget);
+        expect(find.text(' · a111'), findsNothing);
+        expect(find.text(' · b222'), findsNothing);
+
+        final narrowSame = ProjectAgentReviewProjection(
+          sameRoleLead,
+          strings: s,
+          catalog: longCatalog,
+        );
+        await tester.pumpWidget(
+          _app(ProjectAgentReviews(rows: narrowSame.rows, open: (_) {})),
         );
         expect(tester.takeException(), isNull);
         expect(
@@ -1715,10 +1799,30 @@ void main() {
         expect(find.text('worker-9'), findsOneWidget);
         expect(find.text('规范 ID 真身'), findsOneWidget);
         expect(find.text('误认领会话'), findsNothing);
-        // Metadata-only visible row still opens via canonical SessionSummary (no readable filter).
-        await tester.tap(find.text('查看会话').first);
-        await tester.pump();
-        expect(opened?.id, 'canon-claude-a1b2');
+        // Metadata-only visible row (canon-claude-a1b2) resolves its title but
+        // disables "查看会话", while readable peer (canon-codex-c3d4) still offers it.
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('worker-report:item-old-legacy')),
+            matching: find.text('查看会话'),
+          ),
+          findsNothing,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('worker-report:item-new-canon')),
+            matching: find.text('查看会话'),
+          ),
+          findsNothing,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('worker-report:item-peer-plural')),
+            matching: find.text('查看会话'),
+          ),
+          findsOneWidget,
+        );
+        expect(opened, isNull);
 
         // Renaming the canonical row updates the legacy-ID card live too.
         currentCatalog = _catalog([
@@ -2051,7 +2155,627 @@ void main() {
         expect(find.text('worker-1'), findsNWidgets(3));
       },
     );
+
+    testWidgets(
+      'metadata-only report card resolves title via alias without open button, while readable alias navigates via real GoRouter ConversationConnectionGate',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        tester.view.physicalSize = const Size(430, 1200);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final leadSession = SessionSummary.fromJson({
+          'id': 'lead-route-1',
+          'agent': 'claude-code',
+          'title': '主控路由测试',
+          'workspace_id': 'w1',
+          'availability': 'readable',
+          'archived': false,
+          'sidechain': false,
+        });
+        final catalog = _catalog([
+          leadSession.json,
+          {
+            'id': 'canon-meta-a1b2',
+            'agent': 'claude-code',
+            'availability': 'metadata-only',
+            'title': '仅元数据成员',
+            'indexedSessionId': 'legacy-meta-1111',
+          },
+          {
+            'id': 'canon-open-c3d4',
+            'agent': 'codex',
+            'availability': 'readable',
+            'title': '可打开成员',
+            'indexedSessionIds': ['legacy-open-2222'],
+          },
+        ]);
+
+        final metaSingle = ConversationItem.fromJson({
+          ..._reportItem([
+            {
+              'kind': 'turn-ended',
+              'outcome': 'completed',
+              'workerSessionId': 'legacy-meta-1111',
+              'workerName': 'worker-1',
+              'agent': 'claude-code',
+              'reply': '元数据单卡汇报',
+            },
+          ]).json,
+          'id': 'item-route-meta-single',
+        });
+        final readableSingle = ConversationItem.fromJson({
+          ..._reportItem([
+            {
+              'kind': 'turn-ended',
+              'outcome': 'completed',
+              'workerSessionId': 'legacy-open-2222',
+              'workerName': 'worker-2',
+              'agent': 'codex',
+              'reply': '可读单卡汇报',
+            },
+          ]).json,
+          'id': 'item-route-open-single',
+        });
+        final metaBatch = ConversationItem.fromJson({
+          ..._reportItem([
+            {
+              'kind': 'waiting-approval',
+              'requiresUser': true,
+              'workerSessionId': 'legacy-meta-1111',
+              'workerName': 'worker-1',
+              'agent': 'claude-code',
+              'reply': '元数据紧急项',
+            },
+            {
+              'kind': 'turn-ended',
+              'outcome': 'completed',
+              'workerSessionId': 'canon-meta-a1b2',
+              'workerName': 'worker-1',
+              'agent': 'claude-code',
+              'reply': '元数据普通项',
+            },
+          ]).json,
+          'id': 'item-route-meta-batch',
+        });
+
+        late _ProductionFlowClient fakeClient;
+        final realHost = HostRepository(
+          MemorySecrets(),
+          clientFactory: (connection, _, _) => fakeClient =
+              _ProductionFlowClient(
+                connection,
+                catalogResponse: catalog,
+                pagesBySession: {
+                  'lead-route-1': ConversationEventPage.fromJson({
+                    'events': [
+                      metaSingle.json,
+                      readableSingle.json,
+                      metaBatch.json,
+                    ],
+                    'next_cursor': null,
+                  }),
+                  'canon-open-c3d4': ConversationEventPage.fromJson({
+                    'events': const [],
+                    'next_cursor': null,
+                  }),
+                },
+                leadResponse: ProjectAgentStatus.fromJson({
+                  'capable': true,
+                  'lead': null,
+                }),
+              ),
+        );
+        await realHost.connect('https://route-test.example.test', name: 'Mac');
+        final account = AccountRepository(
+          config: AppConfig.environment(),
+          store: MemorySecrets(),
+        );
+        final prefs = Preferences()..locale = const Locale('zh');
+
+        final router = GoRouter(
+          initialLocation: '/conversation/lead-route-1',
+          routes: [
+            GoRoute(
+              path: '/conversation/:id',
+              builder: (_, state) {
+                final id = state.pathParameters['id']!;
+                final extra = state.extra;
+                return ConversationConnectionGate(
+                  sessionId: id,
+                  initialSession: extra is SessionSummary ? extra : null,
+                );
+              },
+            ),
+            GoRoute(path: '/sessions', builder: (_, _) => const Scaffold()),
+            GoRoute(
+              path: '/account/computers',
+              builder: (_, _) => const Scaffold(),
+            ),
+          ],
+        );
+        addTearDown(router.dispose);
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              secretStoreProvider.overrideWithValue(MemorySecrets()),
+              hostProvider.overrideWith((_) => realHost),
+              accountProvider.overrideWith((_) => account),
+              preferencesProvider.overrideWith((_) => prefs),
+            ],
+            child: MaterialApp.router(
+              locale: const Locale('zh'),
+              supportedLocales: AppLocalizations.supportedLocales,
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              theme: buildAppTheme(Brightness.light),
+              builder: (_, child) => LiquidGlassTheme(
+                data: const LiquidGlassThemeData(
+                  reduceTransparency: true,
+                  reduceMotion: true,
+                ),
+                child: child!,
+              ),
+              routerConfig: router,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        fakeClient.ready();
+        await tester.pumpAndSettle();
+
+        // Metadata-only worker resolves title, but has NO open/handle action button.
+        expect(find.text('仅元数据成员'), findsWidgets);
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('worker-report:item-route-meta-single')),
+            matching: find.text('查看会话'),
+          ),
+          findsNothing,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('worker-report:item-route-meta-batch')),
+            matching: find.text('立即处理'),
+          ),
+          findsNothing,
+        );
+        // Expand compact normal batch row for the metadata-only session too: still no 查看会话.
+        await tester.tap(find.text('元数据普通项'));
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('worker-report:item-route-meta-batch')),
+            matching: find.text('查看会话'),
+          ),
+          findsNothing,
+        );
+
+        // Readable worker resolved via plural alias DOES show 查看会话 and opens
+        // through real GoRouter -> ConversationConnectionGate -> ConversationScreen.
+        final openBtn = find.descendant(
+          of: find.byKey(const ValueKey('worker-report:item-route-open-single')),
+          matching: find.text('查看会话'),
+        );
+        expect(openBtn, findsOneWidget);
+        await tester.tap(openBtn);
+        await tester.pumpAndSettle();
+        fakeClient.ready();
+        await tester.pumpAndSettle();
+
+        expect(find.byType(ConversationScreen), findsOneWidget);
+        expect(
+          tester.widget<ConversationScreen>(find.byType(ConversationScreen)).session.id,
+          'canon-open-c3d4',
+        );
+        expect(find.text('可打开成员'), findsWidgets);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+
+    testWidgets(
+      'production ConversationScreen wires loaded ProjectAgentScreen team state into single report cards and compares both sides using the same role source',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        tester.view.physicalSize = const Size(430, 1200);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final leadSession = SessionSummary.fromJson({
+          'id': 'lead-prod-1',
+          'agent': 'claude-code',
+          'title': '发布主控',
+          'workspace_id': 'w1',
+          'availability': 'readable',
+          'archived': false,
+          'sidechain': false,
+          'projectAgent': {'lead': true, 'worker': true},
+        });
+        final catalog = _catalog([
+          leadSession.json,
+          {
+            'id': 'w-prod-a111',
+            'agent': 'codex',
+            'title': '代码审查',
+            'orchestration': {
+              'role': 'worker',
+              'leadId': 'lead-prod-1',
+              'name': 'worker-1',
+            },
+          },
+          {
+            'id': 'w-prod-b222',
+            'agent': 'codex',
+            'title': '代码审查',
+            'orchestration': {
+              'role': 'worker',
+              'leadId': 'lead-prod-1',
+              'name': 'worker-2',
+            },
+          },
+        ]);
+
+        // Only A has reported on this page (B's report is not on this page).
+        // A also has an older report with historical role '初审' and a newer
+        // report with '主审'.
+        final reportAOld = ConversationItem.fromJson({
+          ..._reportItem([
+            {
+              'kind': 'turn-ended',
+              'outcome': 'completed',
+              'workerSessionId': 'w-prod-a111',
+              'workerName': 'worker-1',
+              'workerRoleLabel': '初审',
+              'agent': 'codex',
+              'reply': 'A 历史初审汇报',
+            },
+          ]).json,
+          'id': 'item-prod-a-old',
+        });
+        final reportANew = ConversationItem.fromJson({
+          ..._reportItem([
+            {
+              'kind': 'turn-ended',
+              'outcome': 'completed',
+              'workerSessionId': 'w-prod-a111',
+              'workerName': 'worker-1',
+              'workerRoleLabel': '主审',
+              'agent': 'codex',
+              'reply': 'A 当前主审汇报',
+            },
+          ]).json,
+          'id': 'item-prod-a-new',
+        });
+
+        ProjectAgentStatus makeLeadStatus(String roleA, String roleB) =>
+            ProjectAgentStatus.fromJson({
+              'capable': true,
+              'lead': {
+                'sessionId': 'lead-prod-1',
+                'paused': false,
+                'scope': {
+                  'workspaceIds': ['w1'],
+                  'policies': ['workspace-write-on-request'],
+                  'maxLanes': 4,
+                  'maxAutoTurns': 25,
+                  'approvals': <String>[],
+                  'answers': false,
+                },
+                'pendingReports': 0,
+                'workers': [
+                  {
+                    'name': 'worker-1',
+                    'sessionId': 'w-prod-a111',
+                    'status': 'idle',
+                    'role': {
+                      'label': roleA,
+                      'description': roleA,
+                      'updatedBy': 'user',
+                      'updatedAt': '2026-12-08T01:00:00Z',
+                    },
+                  },
+                  {
+                    'name': 'worker-2',
+                    'sessionId': 'w-prod-b222',
+                    'status': 'idle',
+                    'role': {
+                      'label': roleB,
+                      'description': roleB,
+                      'updatedBy': 'user',
+                      'updatedAt': '2026-12-08T01:00:00Z',
+                    },
+                  },
+                ],
+                'reviews': const [],
+                'roleChanges': const [],
+              },
+            });
+
+        late _ProductionFlowClient fakeClient;
+        final realHost = HostRepository(
+          MemorySecrets(),
+          clientFactory: (connection, _, _) => fakeClient =
+              _ProductionFlowClient(
+                connection,
+                catalogResponse: catalog,
+                pagesBySession: {
+                  'lead-prod-1': ConversationEventPage.fromJson({
+                    'events': [reportAOld.json, reportANew.json],
+                    'next_cursor': null,
+                  }),
+                },
+                leadResponse: makeLeadStatus('主审', '主审'),
+              ),
+        );
+        await realHost.connect('https://prod-team.example.test', name: 'Mac');
+        final prefs = Preferences()..locale = const Locale('zh');
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              secretStoreProvider.overrideWithValue(MemorySecrets()),
+              hostProvider.overrideWith((_) => realHost),
+              preferencesProvider.overrideWith((_) => prefs),
+            ],
+            child: MaterialApp(
+              locale: const Locale('zh'),
+              supportedLocales: AppLocalizations.supportedLocales,
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              theme: buildAppTheme(Brightness.light),
+              builder: (_, child) => LiquidGlassTheme(
+                data: const LiquidGlassThemeData(
+                  reduceTransparency: true,
+                  reduceMotion: true,
+                ),
+                child: child!,
+              ),
+              home: ConversationScreen(session: leadSession),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        fakeClient.ready();
+        await tester.pumpAndSettle();
+
+        // 1. Before panel is opened: B has no report on this page -> role unknown -> NO tail on A.
+        expect(find.text(' · a111'), findsNothing);
+
+        // 2. Open ProjectAgentScreen via real conversation controls menu, load A('主审') & B('主审'), then pop back.
+        await tester.tap(find.byKey(const ValueKey('conversation-controls')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('menu-project-agent')));
+        await tester.pumpAndSettle();
+        expect(find.byType(ProjectAgentScreen), findsOneWidget);
+        expect(find.text(' · a111'), findsOneWidget);
+        expect(find.text(' · b222'), findsOneWidget);
+
+        Navigator.of(tester.element(find.byType(ProjectAgentScreen))).pop();
+        await tester.pumpAndSettle();
+        expect(find.byType(ConversationScreen), findsOneWidget);
+
+        // Both A's current-role card ('主审') AND A's older historical-role card ('初审')
+        // compare A's current panel role ('主审') against B's current panel role ('主审')
+        // -> BOTH show ' · a111' (no missed suffix after role change)!
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('worker-report:item-prod-a-new')),
+            matching: find.text(' · a111'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('worker-report:item-prod-a-old')),
+            matching: find.text(' · a111'),
+          ),
+          findsOneWidget,
+        );
+
+        // 3. A's current role changes to '复审' (while B stays '主审'). Reopen panel to load update, then pop back.
+        fakeClient.leadResponse = makeLeadStatus('复审', '主审');
+        await tester.tap(find.byKey(const ValueKey('conversation-controls')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('menu-project-agent')));
+        await tester.pumpAndSettle();
+        Navigator.of(tester.element(find.byType(ProjectAgentScreen))).pop();
+        await tester.pumpAndSettle();
+
+        // Even though reportANew still carries historical workerRoleLabel '主审'
+        // matching B's current '主审', BOTH sides now compare current panel roles
+        // ('复审' vs '主审') -> NO false-positive ' · a111' suffix!
+        expect(find.text(' · a111'), findsNothing);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+
+    testWidgets(
+      'unloaded panel compares single report cards using same-source latest page roles and skips comparison when member has no role evidence on page',
+      (tester) async {
+        when(() => host.catalog).thenReturn(
+          _catalog([
+            {'id': 'lead-1', 'agent': 'claude-code', 'title': '主控发布'},
+            {
+              'id': 'w-same-a111',
+              'title': '代码审查',
+              'orchestration': {
+                'role': 'worker',
+                'leadId': 'lead-1',
+                'name': 'worker-1',
+              },
+            },
+            {
+              'id': 'w-same-b222',
+              'title': '代码审查',
+              'orchestration': {
+                'role': 'worker',
+                'leadId': 'lead-1',
+                'name': 'worker-2',
+              },
+            },
+          ]),
+        );
+
+        // Case 1: A changed role on page from '主审' -> '复审', B's latest on page is '主审'.
+        // A's older '主审' card must compare A's latest page role ('复审') vs B's ('主审') -> NO tail.
+        final aOldLeadRole = ConversationItem.fromJson({
+          ..._reportItem([
+            {
+              'kind': 'turn-ended',
+              'outcome': 'completed',
+              'workerSessionId': 'w-same-a111',
+              'workerName': 'worker-1',
+              'workerRoleLabel': '主审',
+              'agent': 'codex',
+              'reply': '旧主审汇报',
+            },
+          ]).json,
+          'id': 'item-a-old-lead',
+        });
+        final aNewReviewRole = ConversationItem.fromJson({
+          ..._reportItem([
+            {
+              'kind': 'turn-ended',
+              'outcome': 'completed',
+              'workerSessionId': 'w-same-a111',
+              'workerName': 'worker-1',
+              'workerRoleLabel': '复审',
+              'agent': 'codex',
+              'reply': '新复审汇报',
+            },
+          ]).json,
+          'id': 'item-a-new-review',
+        });
+        final bLeadRole = ConversationItem.fromJson({
+          ..._reportItem([
+            {
+              'kind': 'turn-ended',
+              'outcome': 'completed',
+              'workerSessionId': 'w-same-b222',
+              'workerName': 'worker-2',
+              'workerRoleLabel': '主审',
+              'agent': 'codex',
+              'reply': 'B 主审汇报',
+            },
+          ]).json,
+          'id': 'item-b-lead',
+        });
+
+        when(() => controller.items).thenReturn([
+          aOldLeadRole,
+          aNewReviewRole,
+          bLeadRole,
+        ]);
+
+        await tester.pumpWidget(
+          _app(
+            WorkerReportCard(
+              item: aOldLeadRole,
+              report: aOldLeadRole.workerReports!,
+              controller: controller,
+            ),
+          ),
+        );
+        expect(find.text(' · a111'), findsNothing);
+
+        // Case 2: A changed role on page from '初审' -> '主审', B's latest on page is '主审'.
+        // A's older '初审' card must compare A's latest page role ('主审') vs B's ('主审') -> YES tail.
+        final aOldInitRole = ConversationItem.fromJson({
+          ..._reportItem([
+            {
+              'kind': 'turn-ended',
+              'outcome': 'completed',
+              'workerSessionId': 'w-same-a111',
+              'workerName': 'worker-1',
+              'workerRoleLabel': '初审',
+              'agent': 'codex',
+              'reply': '旧初审汇报',
+            },
+          ]).json,
+          'id': 'item-a-old-init',
+        });
+        final aNewLeadRole = ConversationItem.fromJson({
+          ..._reportItem([
+            {
+              'kind': 'turn-ended',
+              'outcome': 'completed',
+              'workerSessionId': 'w-same-a111',
+              'workerName': 'worker-1',
+              'workerRoleLabel': '主审',
+              'agent': 'codex',
+              'reply': '新主审汇报',
+            },
+          ]).json,
+          'id': 'item-a-new-lead',
+        });
+        when(() => controller.items).thenReturn([
+          aOldInitRole,
+          aNewLeadRole,
+          bLeadRole,
+        ]);
+
+        await tester.pumpWidget(
+          _app(
+            WorkerReportCard(
+              item: aOldInitRole,
+              report: aOldInitRole.workerReports!,
+              controller: controller,
+            ),
+          ),
+        );
+        expect(find.text(' · a111'), findsOneWidget);
+
+        // Case 3: Panel not loaded and this page has NO role evidence for A
+        // (controller.items only contains B's report) -> do NOT compare.
+        when(() => controller.items).thenReturn([bLeadRole]);
+        await tester.pumpWidget(
+          _app(
+            WorkerReportCard(
+              item: aOldLeadRole,
+              report: aOldLeadRole.workerReports!,
+              controller: controller,
+            ),
+          ),
+        );
+        expect(find.text(' · a111'), findsNothing);
+      },
+    );
   });
+}
+
+class _ProductionFlowClient extends FakeHostClient {
+  _ProductionFlowClient(
+    super.connection, {
+    required this.catalogResponse,
+    required this.pagesBySession,
+    required this.leadResponse,
+  });
+
+  ConversationCatalog catalogResponse;
+  final Map<String, ConversationEventPage> pagesBySession;
+  ProjectAgentStatus leadResponse;
+
+  @override
+  Future<ConversationCatalog> catalog({
+    int? limit,
+    int? perWorkspaceLimit,
+  }) async => catalogResponse;
+
+  @override
+  Future<ConversationEventPage> events(
+    String sessionId, {
+    String? cursor,
+    int limit = 50,
+  }) async =>
+      pagesBySession[sessionId] ??
+      ConversationEventPage.fromJson({'events': const [], 'next_cursor': null});
+
+  @override
+  Future<ProjectAgentStatus> projectAgent(String sessionId) async =>
+      leadResponse;
 }
 
 class _CatalogFakeClient extends FakeHostClient {

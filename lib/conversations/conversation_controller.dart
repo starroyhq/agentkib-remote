@@ -8,6 +8,7 @@ import '../core/diagnostics.dart';
 import '../core/reason_codes.dart';
 import 'composer_attachments.dart';
 import 'photo_copies.dart';
+import 'worker_display_name.dart';
 
 enum DraftUploadStatus { uploading, failed }
 
@@ -695,6 +696,41 @@ class ConversationController extends ChangeNotifier {
   bool _initialized = false;
   bool _controlsInitialized = false;
   int _liveDelivery = 0;
+
+  ProjectAgentStatus? _projectAgentStatus;
+
+  /// Most recently loaded Project Agent status for this conversation (populated
+  /// when the Project Agent panel reads or mutates lead state), or `null` when
+  /// the panel has not been loaded yet.
+  ProjectAgentStatus? get projectAgentStatus => !valid
+      ? null
+      : (host.cachedProjectAgentStatus(session.id) ?? _projectAgentStatus);
+
+  /// Loaded team members from the Project Agent panel for single-card
+  /// disambiguation, or `null` when panel data has not been loaded yet.
+  List<WorkerDisplayEntry>? get projectAgentTeamMembers {
+    final status = projectAgentStatus;
+    if (status == null) return null;
+    final lead = status.lead;
+    if (lead == null) return const [];
+    return [
+      for (final worker in lead.workers)
+        (
+          sessionId: worker.sessionId,
+          fallbackName: worker.name,
+          roleLabel: worker.role?.label,
+        ),
+    ];
+  }
+
+  /// Stores the latest loaded Project Agent status for this conversation and
+  /// notifies transcript listeners so report cards stay aligned with the panel.
+  void updateProjectAgentStatus(ProjectAgentStatus status) {
+    if (!valid) return;
+    _projectAgentStatus = status;
+    host.rememberProjectAgentStatus(session.id, status);
+    _changed();
+  }
 
   /// How many times the computer said this conversation's queue changed.
   int queueChanges = 0;

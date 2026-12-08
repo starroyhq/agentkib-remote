@@ -89,6 +89,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
       if (!mounted || token != _readToken) return;
       _loadingTimer?.cancel();
       _retryTimer?.cancel();
+      c.updateProjectAgentStatus(status);
       setState(() {
         _status = status;
         _error = null;
@@ -171,6 +172,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
         clearRole: clearRole,
       );
       if (!mounted) return false;
+      c.updateProjectAgentStatus(status);
       setState(() {
         _busy = false;
         _status = status;
@@ -224,6 +226,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
       mayAssign: _mayAssign(status.lead),
       onStatusUpdated: (next) {
         if (!mounted) return;
+        c.updateProjectAgentStatus(next);
         setState(() {
           _status = next;
           _error = null;
@@ -232,6 +235,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
       },
     );
     if (updated != null && mounted) {
+      c.updateProjectAgentStatus(updated);
       setState(() {
         _status = updated;
         _error = null;

@@ -30,7 +30,9 @@ String workerSessionShortId(String sessionId) {
   return clean.length <= 4 ? clean : clean.substring(clean.length - 4);
 }
 
-String? _deduplicatedRoleLabel(String? roleLabel, String baseName) {
+/// Returns [roleLabel] trimmed when non-empty and distinct from [baseName]
+/// (case-insensitively), or `null` when absent or identical to [baseName].
+String? deduplicateWorkerRoleLabel(String? roleLabel, String baseName) {
   final trimmed = roleLabel?.trim();
   if (trimmed == null || trimmed.isEmpty) return null;
   if (trimmed.toLowerCase() == baseName.trim().toLowerCase()) return null;
@@ -178,9 +180,8 @@ String resolveWorkerBaseName({
 ///
 /// Only when at least two distinct canonical catalog rows share both the same
 /// resolved base display name and the same visible disambiguation role
-/// (ignoring leading/trailing whitespace and case; omitted when
-/// [useRoleForDisambiguation] is `false`) is ` · <last 4 chars of canonical id>`
-/// appended.
+/// (ignoring leading/trailing whitespace and case) is
+/// ` · <last 4 chars of canonical id>` appended.
 List<WorkerDisplayInfo> resolveWorkerDisplayGroup(
   List<WorkerDisplayEntry> entries, {
   List<WorkerDisplayEntry> contextEntries = const [],
@@ -189,7 +190,6 @@ List<WorkerDisplayInfo> resolveWorkerDisplayGroup(
   HostRepository? host,
   SessionVisibilityFilter? isVisible,
   VisibleCatalogSessionIndex? sessionIndex,
-  bool useRoleForDisambiguation = true,
 }) {
   if (entries.isEmpty) return const [];
   final index =
@@ -212,7 +212,7 @@ List<WorkerDisplayInfo> resolveWorkerDisplayGroup(
     final session = index.resolve(entry.sessionId);
     if (session == null) {
       final baseName = entry.fallbackName;
-      final visibleRole = _deduplicatedRoleLabel(entry.roleLabel, baseName);
+      final visibleRole = deduplicateWorkerRoleLabel(entry.roleLabel, baseName);
       preliminary.add((
         canonicalId: null,
         baseName: baseName,
@@ -223,8 +223,8 @@ List<WorkerDisplayInfo> resolveWorkerDisplayGroup(
     }
     final canonicalId = session.id;
     final baseName = displaySessionTitle(session.title, strings.untitledSession);
-    final visibleRole = _deduplicatedRoleLabel(entry.roleLabel, baseName);
-    final keyRole = useRoleForDisambiguation ? (visibleRole ?? '') : '';
+    final visibleRole = deduplicateWorkerRoleLabel(entry.roleLabel, baseName);
+    final keyRole = visibleRole ?? '';
     final key = (baseName.trim().toLowerCase(), keyRole.toLowerCase());
     preliminary.add((
       canonicalId: canonicalId,
@@ -242,8 +242,8 @@ List<WorkerDisplayInfo> resolveWorkerDisplayGroup(
     final canonicalId = session.id;
     if (entryCanonicalIds.contains(canonicalId)) continue;
     final baseName = displaySessionTitle(session.title, strings.untitledSession);
-    final visibleRole = _deduplicatedRoleLabel(peer.roleLabel, baseName);
-    final keyRole = useRoleForDisambiguation ? (visibleRole ?? '') : '';
+    final visibleRole = deduplicateWorkerRoleLabel(peer.roleLabel, baseName);
+    final keyRole = visibleRole ?? '';
     final key = (baseName.trim().toLowerCase(), keyRole.toLowerCase());
     canonicalIdsByKey.putIfAbsent(key, () => <String>{}).add(canonicalId);
   }
@@ -278,7 +278,6 @@ Map<String, WorkerDisplayInfo> resolveProjectAgentWorkerDisplayMap(
   HostRepository? host,
   SessionVisibilityFilter? isVisible,
   VisibleCatalogSessionIndex? sessionIndex,
-  bool useRoleForDisambiguation = true,
 }) {
   final workers = lead.workers;
   if (workers.isEmpty) return const {};
@@ -296,7 +295,6 @@ Map<String, WorkerDisplayInfo> resolveProjectAgentWorkerDisplayMap(
     host: host,
     isVisible: isVisible,
     sessionIndex: sessionIndex,
-    useRoleForDisambiguation: useRoleForDisambiguation,
   );
   return {
     for (var i = 0; i < workers.length; i++) workers[i].sessionId: resolved[i],

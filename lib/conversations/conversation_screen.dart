@@ -3285,6 +3285,7 @@ class MessageCard extends StatelessWidget {
         item: item,
         report: workerReports,
         controller: controller,
+        teamMembers: controller?.projectAgentTeamMembers,
       );
     }
     final colors = Theme.of(context).colorScheme;

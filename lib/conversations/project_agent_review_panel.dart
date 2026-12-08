@@ -85,6 +85,8 @@ class ProjectAgentReviewRow {
 
   String get authorDisplayName => _author.display.displayName;
   String get reviewerDisplayName => _reviewer.display.displayName;
+  String? get authorRoleLabel => _author.display.visibleRoleLabel;
+  String? get reviewerRoleLabel => _reviewer.display.visibleRoleLabel;
 }
 
 class ProjectAgentReviewProjection {
@@ -117,15 +119,31 @@ class ProjectAgentReviewProjection {
         return byTime != 0 ? byTime : left.exchange.compareTo(right.exchange);
       });
 
-    // Review chips omit role pills, so disambiguation uses visible names alone
-    // across resolved active team members and review participants. Unresolved
-    // fallbacks never participate in collision detection.
+    // Review chips display each participant's deduplicated visible role label,
+    // so disambiguation compares both resolved name and visible role across
+    // active team members and review participants, appending a 4-char canonical
+    // tail only when both name and role collide.
     final resolvedByKey = <String, WorkerDisplayInfo>{};
     if (strings != null) {
       final entries = <WorkerDisplayEntry>[];
       final entryKeys = <String>[];
       final seenKeys = <String>{};
-      void addEntry(String? sessionId, String fallbackName) {
+      final roleByKey = <String, String?>{};
+      for (final worker in lead.workers) {
+        final workerId = worker.sessionId.trim();
+        if (workerId.isNotEmpty) {
+          roleByKey[workerId] = worker.role?.label;
+        }
+        final canonical = sessionIndex.resolve(workerId)?.id;
+        if (canonical != null) {
+          roleByKey[canonical] = worker.role?.label;
+        }
+      }
+      void addEntry(
+        String? sessionId,
+        String fallbackName, {
+        String? roleLabel,
+      }) {
         final id = sessionId?.trim();
         if (id == null || id.isEmpty) return;
         final canonical = sessionIndex.resolve(id)?.id;
@@ -134,13 +152,13 @@ class ProjectAgentReviewProjection {
         entries.add((
           sessionId: id,
           fallbackName: fallbackName,
-          roleLabel: null,
+          roleLabel: roleLabel ?? roleByKey[key] ?? roleByKey[id],
         ));
         entryKeys.add(key);
       }
 
       for (final worker in lead.workers) {
-        addEntry(worker.sessionId, worker.name);
+        addEntry(worker.sessionId, worker.name, roleLabel: worker.role?.label);
       }
       for (final review in reviews) {
         addEntry(review.authorSessionId ?? ids[review.author], review.author);
@@ -153,7 +171,6 @@ class ProjectAgentReviewProjection {
         entries,
         strings: strings,
         sessionIndex: sessionIndex,
-        useRoleForDisambiguation: false,
       );
       for (var i = 0; i < entries.length; i++) {
         resolvedByKey[entryKeys[i]] = resolved[i];
@@ -257,6 +274,7 @@ class _ProjectAgentReviewsState extends State<ProjectAgentReviews> {
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 9, 14, 5),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           LayoutBuilder(
             builder: (context, limits) => Row(
@@ -311,18 +329,18 @@ class _ProjectAgentReviewsState extends State<ProjectAgentReviews> {
               ],
             ),
           ),
-          Row(
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 6,
+            runSpacing: 4,
             children: [
-              Flexible(child: _participant(context, row._author, badge)),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                child: Icon(
-                  Icons.swap_horiz,
-                  size: 15,
-                  color: colors.textSecondary,
-                ),
+              _participant(context, row._author, badge),
+              Icon(
+                Icons.swap_horiz,
+                size: 15,
+                color: colors.textSecondary,
               ),
-              Flexible(child: _participant(context, row._reviewer, badge)),
+              _participant(context, row._reviewer, badge),
             ],
           ),
         ],
@@ -335,6 +353,7 @@ class _ProjectAgentReviewsState extends State<ProjectAgentReviews> {
     final tone = colors.status(p.active ? badge.tone : StatusTone.neutral);
     final id = p.id;
     final canOpen = id != null && id.isNotEmpty;
+    final roleLabel = p.display.visibleRoleLabel;
     final label = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -349,6 +368,33 @@ class _ProjectAgentReviewsState extends State<ProjectAgentReviews> {
             disambiguatorColor: tone.text.withValues(alpha: 0.72),
           ),
         ),
+        if (roleLabel != null) ...[
+          const SizedBox(width: 5),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 96),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: colors.surface.withValues(alpha: 0.75),
+                borderRadius: BorderRadius.circular(AppRadius.sm),
+                border: Border.all(color: tone.main.withValues(alpha: 0.25)),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                child: Text(
+                  roleLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  softWrap: false,
+                  style: AppText.meta.copyWith(
+                    fontSize: 11,
+                    color: tone.text,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
         if (canOpen) Icon(Icons.chevron_right, size: 14, color: tone.text),
       ],
     );

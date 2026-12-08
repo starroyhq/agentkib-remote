@@ -56,35 +56,75 @@ class WorkerReportCard extends StatelessWidget {
   ConversationCatalog? get _effectiveCatalog =>
       catalog ?? controller?.host.catalog;
 
+  /// Resolves the navigation target for "查看会话" / "立即处理".
+  ///
+  /// Title lookup intentionally includes metadata-only visible rows, whereas
+  /// opening a conversation requires `session.readable`, matching the sidebar
+  /// and [ConversationConnectionGate].
   SessionSummary? _resolveWorkerSession(
     String workerSessionId,
     VisibleCatalogSessionIndex sessionIndex,
-  ) => sessionIndex.resolve(workerSessionId);
+  ) {
+    final session = sessionIndex.resolve(workerSessionId);
+    return session != null && session.readable ? session : null;
+  }
 
-  /// Collects current-team peers for single-part report card disambiguation.
+  /// Collects same-source disambiguation roles and current-team peers for a
+  /// single-part report card.
   ///
   /// - Batch cards compare only within their own parts and never call this.
   /// - Unresolved or non-team reporters (e.g. historical cards from removed
   ///   workers) do not participate in team disambiguation.
-  /// - When panel [teamMembers] are loaded, they are the authoritative roster
-  ///   and roles. Otherwise the roster comes from visible catalog rows whose
-  ///   canonicalized `orchestration.leadId` matches this Lead, and roles come
-  ///   strictly from each member's latest report on this page (members whose
-  ///   role is unknown do not participate).
-  List<WorkerDisplayEntry> _collectSingleCardTeamContext(
+  /// - When panel [teamMembers] (or [ConversationController.projectAgentTeamMembers])
+  ///   are loaded, both this card's member and every peer compare using the
+  ///   panel's authoritative roster and current roles.
+  /// - Otherwise, the roster comes from visible catalog rows whose canonicalized
+  ///   `orchestration.leadId` matches this Lead, and BOTH sides' roles come
+  ///   strictly from each member's latest report on this page. Members without
+  ///   role evidence on this page do not participate.
+  ({
+    bool participate,
+    String? subjectRoleLabel,
+    List<WorkerDisplayEntry> peers,
+  })
+  _singleCardDisambiguationContext(
     WorkerReportPart part,
     VisibleCatalogSessionIndex sessionIndex,
   ) {
     final partSession = sessionIndex.resolve(part.workerSessionId);
-    if (partSession == null) return const [];
+    if (partSession == null) {
+      return (
+        participate: false,
+        subjectRoleLabel: part.workerRoleLabel,
+        peers: const [],
+      );
+    }
 
-    final loadedTeam = teamMembers;
+    final loadedTeam = teamMembers ?? controller?.projectAgentTeamMembers;
     if (loadedTeam != null) {
-      final teamCanonicalIds = <String>{
-        for (final member in loadedTeam)
-          if (sessionIndex.resolve(member.sessionId) case final s?) s.id,
-      };
-      return teamCanonicalIds.contains(partSession.id) ? loadedTeam : const [];
+      WorkerDisplayEntry? subjectMember;
+      final peers = <WorkerDisplayEntry>[];
+      for (final member in loadedTeam) {
+        final memberSession = sessionIndex.resolve(member.sessionId);
+        if (memberSession == null) continue;
+        if (memberSession.id == partSession.id) {
+          subjectMember ??= member;
+        } else {
+          peers.add(member);
+        }
+      }
+      if (subjectMember == null) {
+        return (
+          participate: false,
+          subjectRoleLabel: part.workerRoleLabel,
+          peers: const [],
+        );
+      }
+      return (
+        participate: true,
+        subjectRoleLabel: subjectMember.roleLabel,
+        peers: peers,
+      );
     }
 
     final rawLeadId = controller?.session.id;
@@ -95,7 +135,13 @@ class WorkerReportCard extends StatelessWidget {
         (partSession.orchestration?.isWorker == true
             ? sessionIndex.canonicalId(partSession.orchestration!.leadId)
             : null);
-    if (canonicalLeadId == null || canonicalLeadId.isEmpty) return const [];
+    if (canonicalLeadId == null || canonicalLeadId.isEmpty) {
+      return (
+        participate: false,
+        subjectRoleLabel: part.workerRoleLabel,
+        peers: const [],
+      );
+    }
 
     final teamSessions = <SessionSummary>[
       for (final session in sessionIndex.sessions)
@@ -105,7 +151,13 @@ class WorkerReportCard extends StatelessWidget {
           session,
     ];
     final inCurrentTeam = teamSessions.any((s) => s.id == partSession.id);
-    if (!inCurrentTeam) return const [];
+    if (!inCurrentTeam) {
+      return (
+        participate: false,
+        subjectRoleLabel: part.workerRoleLabel,
+        peers: const [],
+      );
+    }
 
     final latestRoleByCanonicalId = <String, String?>{};
     final transcriptItems = controller?.items;
@@ -124,16 +176,28 @@ class WorkerReportCard extends StatelessWidget {
       }
     }
 
-    return [
-      for (final member in teamSessions)
-        if (member.id != partSession.id &&
-            latestRoleByCanonicalId.containsKey(member.id))
-          (
-            sessionId: member.id,
-            fallbackName: member.orchestration?.name ?? '',
-            roleLabel: latestRoleByCanonicalId[member.id],
-          ),
-    ];
+    if (!latestRoleByCanonicalId.containsKey(partSession.id)) {
+      return (
+        participate: false,
+        subjectRoleLabel: part.workerRoleLabel,
+        peers: const [],
+      );
+    }
+
+    return (
+      participate: true,
+      subjectRoleLabel: latestRoleByCanonicalId[partSession.id],
+      peers: [
+        for (final member in teamSessions)
+          if (member.id != partSession.id &&
+              latestRoleByCanonicalId.containsKey(member.id))
+            (
+              sessionId: member.id,
+              fallbackName: member.orchestration?.name ?? '',
+              roleLabel: latestRoleByCanonicalId[member.id],
+            ),
+      ],
+    );
   }
 
   void _openWorker(BuildContext context, SessionSummary session) {
@@ -184,22 +248,54 @@ class WorkerReportCard extends StatelessWidget {
       catalog: _effectiveCatalog,
       host: controller?.host,
     );
-    final contextEntries = parts.length == 1
-        ? _collectSingleCardTeamContext(parts.single, sessionIndex)
-        : const <WorkerDisplayEntry>[];
-    final displays = resolveWorkerDisplayGroup(
-      [
-        for (final part in parts)
+    final List<WorkerDisplayInfo> displays;
+    if (parts.length == 1) {
+      final part = parts.single;
+      final disambiguation = _singleCardDisambiguationContext(
+        part,
+        sessionIndex,
+      );
+      final rawDisplay = resolveWorkerDisplayGroup(
+        [
           (
             sessionId: part.workerSessionId,
             fallbackName: part.workerName,
-            roleLabel: part.workerRoleLabel,
+            roleLabel: disambiguation.participate
+                ? disambiguation.subjectRoleLabel
+                : part.workerRoleLabel,
           ),
-      ],
-      contextEntries: contextEntries,
-      strings: context.strings,
-      sessionIndex: sessionIndex,
-    );
+        ],
+        contextEntries: disambiguation.participate
+            ? disambiguation.peers
+            : const <WorkerDisplayEntry>[],
+        strings: context.strings,
+        sessionIndex: sessionIndex,
+      ).single;
+      displays = [
+        (
+          displayName: rawDisplay.displayName,
+          baseName: rawDisplay.baseName,
+          disambiguator: rawDisplay.disambiguator,
+          visibleRoleLabel: deduplicateWorkerRoleLabel(
+            part.workerRoleLabel,
+            rawDisplay.baseName,
+          ),
+        ),
+      ];
+    } else {
+      displays = resolveWorkerDisplayGroup(
+        [
+          for (final part in parts)
+            (
+              sessionId: part.workerSessionId,
+              fallbackName: part.workerName,
+              roleLabel: part.workerRoleLabel,
+            ),
+        ],
+        strings: context.strings,
+        sessionIndex: sessionIndex,
+      );
+    }
     final resolved = [
       for (var i = 0; i < parts.length; i++)
         (part: parts[i], display: displays[i]),
