@@ -3,6 +3,7 @@ import 'dart:collection';
 import 'dart:math' as math;
 
 import 'package:agentkib_client/agentkib_client.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
@@ -66,6 +67,7 @@ Future<ProjectAgentStatus?> showWorkerAssignmentSheet(
   required SessionSummary leadSession,
   required ProjectAgent? lead,
   required bool mayAssign,
+  ValueListenable<ProjectAgentStatus?>? leadStatusListenable,
   Future<ProjectAgentStatus> Function()? loadLead,
   ValueChanged<ProjectAgentStatus>? onStatusUpdated,
 }) => showAppSheet<ProjectAgentStatus>(
@@ -78,6 +80,7 @@ Future<ProjectAgentStatus?> showWorkerAssignmentSheet(
     leadSession: leadSession,
     lead: lead,
     mayAssign: mayAssign,
+    leadStatusListenable: leadStatusListenable,
     loadLead: loadLead,
     onStatusUpdated: onStatusUpdated,
   ),
@@ -92,6 +95,7 @@ class WorkerAssignmentSheet extends StatefulWidget {
     required this.leadSession,
     required this.lead,
     required this.mayAssign,
+    this.leadStatusListenable,
     this.loadLead,
     this.onStatusUpdated,
   });
@@ -102,6 +106,7 @@ class WorkerAssignmentSheet extends StatefulWidget {
   final SessionSummary leadSession;
   final ProjectAgent? lead;
   final bool mayAssign;
+  final ValueListenable<ProjectAgentStatus?>? leadStatusListenable;
   final Future<ProjectAgentStatus> Function()? loadLead;
   final ValueChanged<ProjectAgentStatus>? onStatusUpdated;
 
@@ -123,6 +128,7 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
   bool _reconciling = false;
   bool _outcomeUnknown = false;
   int _loadToken = 0;
+  int _leadStatusEpoch = 0;
   Timer? _loadingTimer;
 
   bool get _loading => _optionsLoading;
@@ -134,6 +140,7 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
     final cached = _readCachedOptions(_key);
     _options = cached?.options;
     _lead = widget.lead ?? cached?.lead;
+    widget.leadStatusListenable?.addListener(_onParentLeadStatusChanged);
     if (_options == null) {
       _loadingTimer = Timer(const Duration(milliseconds: 300), () {
         if (mounted && _options == null && _loadFailure == null) {
@@ -147,6 +154,10 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
   @override
   void didUpdateWidget(covariant WorkerAssignmentSheet oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.leadStatusListenable != oldWidget.leadStatusListenable) {
+      oldWidget.leadStatusListenable?.removeListener(_onParentLeadStatusChanged);
+      widget.leadStatusListenable?.addListener(_onParentLeadStatusChanged);
+    }
     if (widget.lead != oldWidget.lead) {
       _lead = widget.lead;
     }
@@ -155,8 +166,22 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
   @override
   void dispose() {
     _loadToken++;
+    widget.leadStatusListenable?.removeListener(_onParentLeadStatusChanged);
     _loadingTimer?.cancel();
     super.dispose();
+  }
+
+  void _onParentLeadStatusChanged() {
+    final status = widget.leadStatusListenable?.value;
+    if (!mounted || status == null) return;
+    _leadStatusEpoch++;
+    if (_options != null) {
+      _writeCachedOptions(_key, (options: _options!, lead: status.lead));
+    }
+    setState(() {
+      _lead = status.lead;
+      _leadReliable = true;
+    });
   }
 
   static bool _isNotDispatched(Object error) =>
@@ -215,9 +240,13 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
   }
 
   Future<void> _loadLeadDetail(int token) async {
+    final startEpoch = _leadStatusEpoch;
     try {
       final status = await _fetchLeadStatus();
       if (!mounted || token != _loadToken) return;
+      // If a strictly newer ordered parent update already arrived while this
+      // request was in flight, keep the parent's newer status.
+      if (_leadStatusEpoch != startEpoch) return;
       if (_options != null) {
         _writeCachedOptions(_key, (options: _options!, lead: status.lead));
       }
@@ -227,6 +256,7 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
       });
     } catch (_) {
       if (!mounted || token != _loadToken) return;
+      if (_leadStatusEpoch != startEpoch) return;
       setState(() {
         _leadReliable = false;
       });

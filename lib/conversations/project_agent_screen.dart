@@ -50,6 +50,8 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
   Timer? _retryTimer;
   int _readToken = 0;
   int _latestCompletedReadToken = 0;
+  final ValueNotifier<ProjectAgentStatus?> _statusNotifier =
+      ValueNotifier<ProjectAgentStatus?>(null);
 
   ConversationController get c => widget.controller;
 
@@ -78,6 +80,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
     _loadingTimer?.cancel();
     _retryTimer?.cancel();
     _timer?.cancel();
+    _statusNotifier.dispose();
     super.dispose();
   }
 
@@ -97,6 +100,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
       _latestCompletedReadToken = token;
       _loadingTimer?.cancel();
       _retryTimer?.cancel();
+      _statusNotifier.value = status;
       setState(() {
         _status = status;
         _error = null;
@@ -161,6 +165,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
     _latestCompletedReadToken = token;
     _loadingTimer?.cancel();
     _retryTimer?.cancel();
+    _statusNotifier.value = next;
     setState(() {
       _busy = false;
       _status = next;
@@ -256,6 +261,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
       leadSession: c.session,
       lead: status.lead,
       mayAssign: _mayAssign(status.lead),
+      leadStatusListenable: _statusNotifier,
       loadLead: () async {
         final fresh = await _read(rethrowErrors: true);
         if (fresh == null) {

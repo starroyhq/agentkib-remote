@@ -1443,6 +1443,91 @@ void main() {
   );
 
   testWidgets(
+    'U290: sheet count follows ordered parent periodic polls both upward (9->10) and downward (10->9)',
+    (tester) async {
+      ProjectAgentStatus statusWithExternalCount(int count) =>
+          ProjectAgentStatus.fromJson({
+            'capable': true,
+            'lead': {
+              ..._leadBase,
+              'workers': [
+                for (var i = 1; i <= count; i++)
+                  {
+                    'name': 'ext-$i',
+                    'sessionId': 'w-ext-$i',
+                    'status': 'idle',
+                    'title': '外部成员 $i',
+                    'lastReportAt': null,
+                  },
+              ],
+            },
+          });
+
+      // 1. Upward (9 -> 10): sheet reads 9 workers while options is pending,
+      // then parent's 5s poll confirms 10 workers before options resolves.
+      // Ticking 1 candidate must show the over-10 notice (10 + 1 = 11 > 10).
+      var upwardCalls = 0;
+      when(() => client.projectAgent('lead-1')).thenAnswer((_) async {
+        upwardCalls++;
+        if (upwardCalls <= 2) return statusWithExternalCount(9);
+        return statusWithExternalCount(10);
+      });
+      final upwardOptions = Completer<ProjectAgentAssignmentOptions>();
+      when(() => client.projectAgentAssignmentOptions('lead-1')).thenAnswer(
+        (_) => upwardOptions.future,
+      );
+
+      await pumpScreen(tester);
+      final assignEntry = find.byKey(
+        const ValueKey('project-agent-assign-workers'),
+      );
+      await tester.scrollUntilVisible(
+        assignEntry,
+        240,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(assignEntry);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      // Parent's 5s poll confirms 10 workers while options is still blocked.
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump();
+
+      upwardOptions.complete(
+        _options(
+          remaining: 10,
+          candidates: [
+            {'sessionId': 'w-ready-1', 'reason': null},
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('assign-worker-row-w-ready-1')));
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('assign-workers-over-ten-notice')),
+        findsOneWidget,
+      );
+
+      // 2. Downward (10 -> 9): while the sheet stays open with 1 candidate
+      // ticked, parent's next 5s poll confirms an external worker was removed
+      // (10 -> 9). Notice must disappear immediately (9 + 1 = 10 <= 10).
+      when(() => client.projectAgent('lead-1')).thenAnswer(
+        (_) async => statusWithExternalCount(9),
+      );
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump();
+
+      expect(
+        find.byKey(const ValueKey('assign-workers-over-ten-notice')),
+        findsNothing,
+      );
+    },
+  );
+
+  testWidgets(
     'localizes Assign Workers copy and U290 notices cleanly across zh, zh_Hant, en, and ja',
     (tester) async {
       final elevenWorkers = [
