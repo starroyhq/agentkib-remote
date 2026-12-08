@@ -647,3 +647,79 @@ class WorkspaceGroupBody extends StatelessWidget {
     );
   }
 }
+
+/// Trailing "Show more" / "Show less" toggle inside [WorkspaceGroupBody] when
+/// a project has more sessions than the default visible window (P17).
+///
+/// While collapsed, surfaces a summary status mark on the trailing edge when
+/// hidden sessions are waiting for the user (amber, prioritised) or actively
+/// running (blue ring). Ordinary unread sessions do not light the mark.
+class ProjectSessionOverflowRow extends StatelessWidget {
+  const ProjectSessionOverflowRow({
+    super.key,
+    required this.expanded,
+    required this.onToggle,
+    this.waiting = 0,
+    this.running = 0,
+  });
+
+  final bool expanded;
+  final VoidCallback onToggle;
+  final int waiting;
+  final int running;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AppColors.of(context), s = context.strings;
+    final label = expanded ? s.showFewerSessions : s.showMoreSessions;
+    final waitingLabel = !expanded && waiting > 0
+        ? s.groupWaiting(waiting)
+        : null;
+    final runningLabel = !expanded && running > 0
+        ? s.groupRunning(running)
+        : null;
+    final semanticLabel = [label, ?waitingLabel, ?runningLabel].join(', ');
+    final StatusTone? indicatorTone = expanded
+        ? null
+        : waiting > 0
+        ? StatusTone.waiting
+        : running > 0
+        ? StatusTone.running
+        : null;
+    return Semantics(
+      container: true,
+      button: true,
+      expanded: expanded,
+      label: semanticLabel,
+      excludeSemantics: true,
+      child: InkWell(
+        onTap: onToggle,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppText.rowSubtitle.copyWith(
+                      fontWeight: FontWeight.w500,
+                      color: colors.textSecondary,
+                    ),
+                  ),
+                ),
+                if (indicatorTone != null) ...[
+                  const SizedBox(width: 8),
+                  StatusMark(indicatorTone, size: 7),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

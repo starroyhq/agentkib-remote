@@ -1157,5 +1157,7 @@
   "offlineRetryShort": "再接続",
   "approvalSheetTitle": "承認方法",
   "advancedEffortTitle": "詳細",
-  "composerSpeed": "速度"
+  "composerSpeed": "速度",
+  "showMoreSessions": "さらに表示",
+  "showFewerSessions": "折りたたむ"
 }

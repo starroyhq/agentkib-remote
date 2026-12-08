@@ -30,6 +30,8 @@
 	<false/>
 	<key>AgentKibPushKeychainGroup</key>
 	<string>$(AppIdentifierPrefix)$(PRODUCT_BUNDLE_IDENTIFIER).push</string>
+	<key>AgentKibWidgetAppGroup</key>
+	<string>group.$(PRODUCT_BUNDLE_IDENTIFIER).widgets</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>NSSupportsLiveActivitiesFrequentUpdates</key>

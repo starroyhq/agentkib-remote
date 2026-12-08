@@ -267,10 +267,15 @@ class PushAccess {
       final int version => version,
       _ => null,
     };
+    final activityVersion = value['activityEnvelopeVersion'];
+    supportsActivityEnvelopeV2 =
+        activityVersion is int &&
+        activityVersion == _featureVersions['activityEnvelopeVersion'];
   }
 
   late final bool subscribed, alerts, liveActivity;
   late final int? approvalActionsVersion;
+  late final bool supportsActivityEnvelopeV2;
 }
 
 /// The computer's challenge for proving a cloud login. It grants no pairing

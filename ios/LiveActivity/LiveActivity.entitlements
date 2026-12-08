@@ -6,5 +6,9 @@
     <array>
         <string>group.$(AGENTKIB_APP_BUNDLE_ID).widgets</string>
     </array>
+    <key>keychain-access-groups</key>
+    <array>
+        <string>$(AppIdentifierPrefix)$(AGENTKIB_APP_BUNDLE_ID).push</string>
+    </array>
 </dict>
 </plist>

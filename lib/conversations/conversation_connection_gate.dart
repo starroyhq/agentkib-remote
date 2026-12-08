@@ -37,6 +37,7 @@ class ConversationConnectionGate extends ConsumerStatefulWidget {
     this.firstMessage,
     this.firstImages = const [],
     this.reviewState,
+    this.focusInteraction = false,
   });
 
   final String sessionId;
@@ -44,6 +45,7 @@ class ConversationConnectionGate extends ConsumerStatefulWidget {
   final String? firstMessage;
   final List<XFile> firstImages;
   final ConversationReadState? reviewState;
+  final bool focusInteraction;
 
   @override
   ConsumerState<ConversationConnectionGate> createState() =>
@@ -277,6 +279,7 @@ class _ConversationConnectionGateState
           firstImages: _firstImages,
           initialDraft: _handoffDraft,
           reviewState: widget.reviewState,
+          focusInteraction: widget.focusInteraction,
         ),
       );
     }

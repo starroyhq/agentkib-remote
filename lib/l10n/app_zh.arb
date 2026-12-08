@@ -1157,5 +1157,7 @@
   "offlineRetryShort": "重试连接",
   "approvalSheetTitle": "批准方式",
   "advancedEffortTitle": "高级",
-  "composerSpeed": "速度"
+  "composerSpeed": "速度",
+  "showMoreSessions": "显示更多",
+  "showFewerSessions": "收起"
 }

@@ -113,6 +113,26 @@ struct PushAlertMessage: Decodable, Equatable {
   }
 }
 
+/// Short-key payload from the Live Activity spec. The transport envelope keeps its version
+/// byte; the encrypted JSON has its own version, independent of notification alerts.
+struct ActivityEnvelopePayload: Decodable, Equatable {
+  struct Item: Decodable, Equatable {
+    let id: String
+    let a: String
+    let t: String?
+    let s: Double?
+    let k: String?
+    let m: String?
+    let w: Int?
+  }
+
+  let v: Int
+  let c: String?
+  let p: Item?
+  let r: [Item]?
+  let rm: Int?
+}
+
 enum PushApprovalChoice: Int, CaseIterable {
   // iOS displays the first two actions on compact banners.
   case allowOnce = 1, deny = 2, allowSession = 4, allowPersistent = 8
@@ -342,6 +362,26 @@ enum PushEnvelope {
   static func open(
     _ envelope: String, with key: Curve25519.KeyAgreement.PrivateKey, deviceId: String
   ) throws -> PushAlertMessage {
+    let plain = try openBytes(envelope, with: key, deviceId: deviceId)
+    let message = try JSONDecoder().decode(PushAlertMessage.self, from: plain)
+    guard message.v == 1 else { throw Failure.malformed }
+    return message
+  }
+
+  static func openActivity(
+    _ envelope: String, with key: Curve25519.KeyAgreement.PrivateKey, deviceId: String
+  ) throws -> ActivityEnvelopePayload {
+    // The entire content-state is limited to 2 KiB. Bound work before Base64 or CryptoKit.
+    guard !deviceId.isEmpty, envelope.utf8.count <= 2_048 else { throw Failure.malformed }
+    let plain = try openBytes(envelope, with: key, deviceId: deviceId)
+    let activity = try JSONDecoder().decode(ActivityEnvelopePayload.self, from: plain)
+    guard activity.v == 2, (activity.r?.count ?? 0) <= 3 else { throw Failure.malformed }
+    return activity
+  }
+
+  private static func openBytes(
+    _ envelope: String, with key: Curve25519.KeyAgreement.PrivateKey, deviceId: String
+  ) throws -> Data {
     guard let data = Data(base64URLEncoded: envelope), data.count > 1 + 32 + 12 + 16 else {
       throw Failure.malformed
     }
@@ -359,9 +399,6 @@ enum PushEnvelope {
       nonce: AES.GCM.Nonce(data: Data(bytes[33..<45])),
       ciphertext: Data(bytes[45..<(bytes.count - 16)]),
       tag: Data(bytes[(bytes.count - 16)...]))
-    let plain = try AES.GCM.open(box, using: symmetric, authenticating: Data(deviceId.utf8))
-    let message = try JSONDecoder().decode(PushAlertMessage.self, from: plain)
-    guard message.v == 1 else { throw Failure.malformed }
-    return message
+    return try AES.GCM.open(box, using: symmetric, authenticating: Data(deviceId.utf8))
   }
 }

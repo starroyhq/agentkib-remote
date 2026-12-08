@@ -58,6 +58,7 @@ class AppColors extends ThemeExtension<AppColors> {
     required this.failed,
     required this.verify,
     required this.neutral,
+    required this.accentPurple,
   });
 
   /// Page background. Light mode is a grouped grey, not white.
@@ -76,12 +77,16 @@ class AppColors extends ThemeExtension<AppColors> {
 
   final StatusColors waiting, running, completed, failed, verify, neutral;
 
+  /// Decorative purple for non-status accents such as media attachment icons
+  /// and distinguishing concurrent subagents. Never used for status semantics.
+  final Color accentPurple;
+
   static const light = AppColors(
     background: Color(0xfff2f2f5),
     surface: Color(0xffffffff),
     surface2: Color(0xfff2f2f5),
     textPrimary: Color(0xff0b0b0c),
-    textSecondary: Color(0xff6b6b72),
+    textSecondary: Color(0xff58585f),
     textTertiary: Color(0xff696970),
     separator: Color(0xffe5e5ea),
     prominent: Color(0xff0b0b0c),
@@ -107,15 +112,16 @@ class AppColors extends ThemeExtension<AppColors> {
       text: Color(0xffb91c1c),
     ),
     verify: StatusColors(
-      main: Color(0xff7c3aed),
-      soft: Color(0xffede9fe),
-      text: Color(0xff6d28d9),
+      main: Color(0xffd97706),
+      soft: Color(0xfffef3c7),
+      text: Color(0xff92400e),
     ),
     neutral: StatusColors(
       main: Color(0xff8e8e93),
       soft: Color(0xffe9e9ec),
       text: Color(0xff636366),
     ),
+    accentPurple: Color(0xff7c3aed),
   );
 
   // Dark soft fills are the main colour at 16% (neutral 20%) over the card.
@@ -124,7 +130,7 @@ class AppColors extends ThemeExtension<AppColors> {
     surface: Color(0xff1c1c1e),
     surface2: Color(0xff2c2c2e),
     textPrimary: Color(0xfff5f5f7),
-    textSecondary: Color(0xffa1a1a8),
+    textSecondary: Color(0xffaeaeb6),
     textTertiary: Color(0xff9898a0),
     separator: Color(0xff38383a),
     prominent: Color(0xfff5f5f7),
@@ -150,15 +156,16 @@ class AppColors extends ThemeExtension<AppColors> {
       text: Color(0xfffca5a5),
     ),
     verify: StatusColors(
-      main: Color(0xffa78bfa),
-      soft: Color(0x29a78bfa),
-      text: Color(0xffc4b5fd),
+      main: Color(0xfffbbf24),
+      soft: Color(0x29fbbf24),
+      text: Color(0xfffcd34d),
     ),
     neutral: StatusColors(
       main: Color(0xff8e8e93),
       soft: Color(0x338e8e93),
       text: Color(0xffaeaeb2),
     ),
+    accentPurple: Color(0xffa78bfa),
   );
 
   /// The tokens of the current theme. Falls back to the built-in values by
@@ -197,6 +204,7 @@ class AppColors extends ThemeExtension<AppColors> {
     StatusColors? failed,
     StatusColors? verify,
     StatusColors? neutral,
+    Color? accentPurple,
   }) => AppColors(
     background: background ?? this.background,
     surface: surface ?? this.surface,
@@ -213,6 +221,7 @@ class AppColors extends ThemeExtension<AppColors> {
     failed: failed ?? this.failed,
     verify: verify ?? this.verify,
     neutral: neutral ?? this.neutral,
+    accentPurple: accentPurple ?? this.accentPurple,
   );
 
   @override
@@ -235,6 +244,7 @@ class AppColors extends ThemeExtension<AppColors> {
       failed: StatusColors.lerp(failed, other.failed, t),
       verify: StatusColors.lerp(verify, other.verify, t),
       neutral: StatusColors.lerp(neutral, other.neutral, t),
+      accentPurple: c(accentPurple, other.accentPurple),
     );
   }
 }

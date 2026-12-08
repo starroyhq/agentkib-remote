@@ -1157,5 +1157,7 @@
   "offlineRetryShort": "重試連線",
   "approvalSheetTitle": "核准方式",
   "advancedEffortTitle": "進階",
-  "composerSpeed": "速度"
+  "composerSpeed": "速度",
+  "showMoreSessions": "顯示更多",
+  "showFewerSessions": "收合"
 }

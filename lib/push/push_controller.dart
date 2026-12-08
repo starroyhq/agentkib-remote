@@ -38,6 +38,7 @@ class PushComputer {
     required bool alerts,
     required bool liveActivity,
     bool? approvalActions,
+    bool activityDetailsV2,
   })
   subscribe;
   final Future<void> Function() unsubscribe;
@@ -467,9 +468,13 @@ class PushController extends ChangeNotifier {
         approve != null &&
         computer.access.device?.approve == true &&
         computer.access.push?.approvalActionsVersion == 1;
+    final details =
+        live &&
+        state.activityDetailsV2 &&
+        computer.access.push?.supportsActivityEnvelopeV2 == true;
     final pairing = computer.access.device?.id;
     final fingerprint = wanted
-        ? '$pairing|$publicKey|$alerts|$live|$actions'
+        ? '$pairing|$publicKey|$alerts|$live|$actions|$details'
         : '$pairing|off';
     if (_subscribed[computer.address] == fingerprint) return;
     final subscription = (computer.address, pairing);
@@ -482,6 +487,7 @@ class PushController extends ChangeNotifier {
             alerts: alerts,
             liveActivity: live,
             approvalActions: actions ? true : null,
+            activityDetailsV2: details,
           );
         } else {
           await computer.unsubscribe();
