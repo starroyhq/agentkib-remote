@@ -112,6 +112,7 @@ const _plannedRetryOverrides = <String, ProjectAgentRetryPolicy>{
 const _phrases = <ProjectAgentLocale, Map<String, String>>{
   ProjectAgentLocale.zhCn: {
     'unknown': '操作未完成',
+    'operation_busy': '暂时繁忙',
     'antigravity-acp-disabled': '仅可查看',
     'lead-not-controllable': '不可控制',
     'worker-not-controllable': '不可控制',
@@ -180,6 +181,7 @@ const _phrases = <ProjectAgentLocale, Map<String, String>>{
   },
   ProjectAgentLocale.zhHant: {
     'unknown': '操作未完成',
+    'operation_busy': '暫時忙碌',
     'antigravity-acp-disabled': '僅可查看',
     'lead-not-controllable': '不可控制',
     'worker-not-controllable': '不可控制',
@@ -248,6 +250,7 @@ const _phrases = <ProjectAgentLocale, Map<String, String>>{
   },
   ProjectAgentLocale.enUs: {
     'unknown': 'Action did not complete',
+    'operation_busy': 'Temporarily busy',
     'antigravity-acp-disabled': 'View only',
     'lead-not-controllable': 'Not controllable',
     'worker-not-controllable': 'Not controllable',
@@ -316,6 +319,7 @@ const _phrases = <ProjectAgentLocale, Map<String, String>>{
   },
   ProjectAgentLocale.jaJp: {
     'unknown': '操作を完了できませんでした',
+    'operation_busy': '一時的に混雑しています',
     'antigravity-acp-disabled': '閲覧のみ',
     'lead-not-controllable': '制御不可',
     'worker-not-controllable': '制御不可',

@@ -703,6 +703,8 @@ class ConversationController extends ChangeNotifier {
   // never become part of a receipt record.
   final _finishedInteractions = <(String, Object, String)>{};
   final _expiredInteractions = <(String, Object, String), (int, Object?)>{};
+  final _handledElsewhereInteractions =
+      <(String, Object, String), (int, Object?)>{};
   final _notDeliveredInteractions = <(String, Object, String)>{};
   final _interactionReceipts =
       <(String, Object, String), ({String id, bool unconfirmed})>{};
@@ -1486,6 +1488,8 @@ class ConversationController extends ChangeNotifier {
     _displaySource = _displayCache = _lastRetirementSource = null;
     _displayRevision++;
     _lastNotDispatchedOperation = null;
+    _expiredInteractions.clear();
+    _handledElsewhereInteractions.clear();
     _notDeliveredInteractions.clear();
     _interactionReceipts.clear();
     _draftText = '';
@@ -3688,6 +3692,14 @@ class ConversationController extends ChangeNotifier {
       _expiredInteractions[key] ==
       (live?.revision, live?.json['runtimeBootId']);
 
+  bool approvalHandledElsewhere(Approval value) =>
+      _isHandledElsewhere(('approve', value.requestId, value.turnId));
+  bool questionHandledElsewhere(UserQuestionRequest value) =>
+      _isHandledElsewhere(('answer', value.requestId, value.turnId));
+  bool _isHandledElsewhere((String, Object, String) key) =>
+      _handledElsewhereInteractions[key] ==
+      (live?.revision, live?.json['runtimeBootId']);
+
   bool approvalNotDelivered(Approval value) => _notDeliveredInteractions
       .contains(('approve', value.requestId, value.turnId));
   bool questionNotDelivered(UserQuestionRequest value) =>
@@ -3760,6 +3772,7 @@ class ConversationController extends ChangeNotifier {
       approvalPending(value) &&
       !approvalChecking(value) &&
       !approvalResolved(value) &&
+      !approvalHandledElsewhere(value) &&
       !approvalExpired(value);
 
   bool questionCurrent(UserQuestionRequest value) =>
@@ -3768,6 +3781,7 @@ class ConversationController extends ChangeNotifier {
       questionPending(value) &&
       !questionChecking(value) &&
       !questionResolved(value) &&
+      !questionHandledElsewhere(value) &&
       !questionExpired(value);
 
   Future<ControlResult> _runInteraction(
@@ -3781,6 +3795,8 @@ class ConversationController extends ChangeNotifier {
     );
     final interactionExpired =
         AgentKibRemoteContract.remoteErrorCodes['interactionExpired']!;
+    final interactionHandledElsewhere =
+        AgentKibRemoteContract.remoteErrorCodes['interactionHandledElsewhere']!;
     final notDispatched =
         AgentKibRemoteContract.remoteControlOutcomes['notDispatched']!;
     // Local guard thrown by AgentKibClient._control when this device already
@@ -3799,7 +3815,13 @@ class ConversationController extends ChangeNotifier {
       // refusals and the local SDK duplicate-submission guard both carry
       // controlOutcome: not-dispatched.
       if (valid && error.code == interactionExpired) {
-        _expiredInteractions[key] = binding;
+        if (error.reason == interactionHandledElsewhere) {
+          _handledElsewhereInteractions[key] = binding;
+          _expiredInteractions.remove(key);
+        } else {
+          _expiredInteractions[key] = binding;
+          _handledElsewhereInteractions.remove(key);
+        }
       } else if (valid && error.code == localAlreadySubmitted) {
         _finishedInteractions.add(key);
         _notDeliveredInteractions.remove(key);

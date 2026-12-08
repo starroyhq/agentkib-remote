@@ -24,6 +24,9 @@ RequestCardState approvalCardState(
   ApprovalChoices choices,
 ) {
   if (c.approvalChecking(request)) return RequestCardState.checking;
+  if (c.approvalHandledElsewhere(request)) {
+    return RequestCardState.handledElsewhere;
+  }
   if (c.approvalExpired(request) ||
       c.approvalResolved(request) ||
       c.valid && c.live != null && !c.approvalPending(request)) {
@@ -42,6 +45,9 @@ RequestCardState questionCardState(
   UserQuestionRequest request,
 ) {
   if (c.questionChecking(request)) return RequestCardState.checking;
+  if (c.questionHandledElsewhere(request)) {
+    return RequestCardState.handledElsewhere;
+  }
   if (c.questionExpired(request) ||
       c.questionResolved(request) ||
       c.valid && c.live != null && !c.questionPending(request)) {

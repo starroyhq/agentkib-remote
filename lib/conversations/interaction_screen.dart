@@ -197,6 +197,7 @@ class _QuestionSheetState extends State<_QuestionSheet> {
         controller.live != null &&
         (decisionChanged ||
             !controller.questionPending(widget.request) ||
+            controller.questionHandledElsewhere(widget.request) ||
             controller.questionExpired(widget.request) ||
             controller.questionResolved(widget.request));
   }

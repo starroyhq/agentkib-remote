@@ -468,7 +468,18 @@ void main() {
                 as Map<String, Object?>;
         final scenarios = (fixture['scenarios']! as List)
             .cast<Map<String, Object?>>();
-        expect(scenarios, isNotEmpty);
+        expect(scenarios, hasLength(8));
+        expect(
+          scenarios.any((s) => s['id'] == 'expired-handled-elsewhere'),
+          isTrue,
+        );
+        final unknownScenario = scenarios.singleWhere(
+          (s) => s['id'] == 'outcome-unknown',
+        );
+        expect(
+          (unknownScenario['response']! as Map<String, Object?>)['reason'],
+          isNull,
+        );
 
         final req = UserQuestionRequest.fromJson({
           'requestId': 'q-ctrl',
@@ -601,6 +612,12 @@ void main() {
                 find.byKey(const ValueKey('request-handled-elsewhere')),
                 findsOneWidget,
               );
+              expect(find.text('已在别处处理'), findsOneWidget);
+              expect(
+                find.byKey(const ValueKey('question-not-delivered')),
+                findsNothing,
+              );
+              expect(find.byKey(const ValueKey('request-expired')), findsNothing);
             case RequestCardState.pending || RequestCardState.readOnly:
               fail('Unexpected refusal state $expectedState');
           }
@@ -731,6 +748,44 @@ void main() {
           questionCardState(controller, req),
           isNot(RequestCardState.handledElsewhere),
         );
+
+        // 4. Error-text localization: operation_busy uses desktop-aligned
+        // 4-locale short copy, and registered interaction-handled-elsewhere
+        // maps to handled-elsewhere wording while generic interaction_expired
+        // stays expired.
+        final zh = lookupAppLocalizations(const Locale('zh'));
+        final zhHant = lookupAppLocalizations(
+          const Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
+        );
+        final ja = lookupAppLocalizations(const Locale('ja'));
+        final en = lookupAppLocalizations(const Locale('en'));
+        const busyErr = ApiException('operation_busy', statusCode: 409);
+        expect(zh.errorText(busyErr), '暂时繁忙');
+        expect(zhHant.errorText(busyErr), '暫時忙碌');
+        expect(ja.errorText(busyErr), '一時的に混雑しています');
+        expect(en.errorText(busyErr), 'Temporarily busy');
+
+        final elsewhereErr = ApiException(
+          AgentKibRemoteContract.remoteErrorCodes['interactionExpired']!,
+          statusCode: 409,
+          reason: AgentKibRemoteContract
+              .remoteErrorCodes['interactionHandledElsewhere']!,
+          controlOutcome:
+              AgentKibRemoteContract.remoteControlOutcomes['notDispatched']!,
+        );
+        expect(zh.errorText(elsewhereErr), '已在别处处理');
+        expect(en.errorText(elsewhereErr), 'Handled elsewhere');
+
+        final expiredErr = ApiException(
+          AgentKibRemoteContract.remoteErrorCodes['interactionExpired']!,
+          statusCode: 409,
+          reason: AgentKibRemoteContract
+              .remoteErrorCodes['interactionStateChanged']!,
+          controlOutcome:
+              AgentKibRemoteContract.remoteControlOutcomes['notDispatched']!,
+        );
+        expect(zh.errorText(expiredErr), '已失效');
+        expect(en.errorText(expiredErr), 'Expired');
       },
     );
 
