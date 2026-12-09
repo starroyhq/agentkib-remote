@@ -63,6 +63,16 @@ _ReasonLocale _normalizeLocale(Locale locale) {
   return _ReasonLocale.enUs;
 }
 
+Locale _localizedLocale(_ReasonLocale locale) => switch (locale) {
+  _ReasonLocale.zhCn => const Locale('zh'),
+  _ReasonLocale.zhHant => const Locale.fromSubtags(
+    languageCode: 'zh',
+    scriptCode: 'Hant',
+  ),
+  _ReasonLocale.jaJp => const Locale('ja'),
+  _ReasonLocale.enUs => const Locale('en'),
+};
+
 final Map<String, ReasonRetryClass> _contractRetry = () {
   final map = <String, ReasonRetryClass>{};
   for (final entry in AgentKibRemoteContract.remoteErrorContract.values) {
@@ -202,7 +212,6 @@ const _phrases = <_ReasonLocale, Map<String, String>>{
     'history-search-input-invalid': '搜索条件无效',
     'invalid_query': '搜索条件无效',
     // D09 catalog
-    'operation_busy': '会话目录正忙',
     'rate_limited': '会话目录正忙',
     'catalog_stale': '会话目录已更新',
     'stale_boot': '会话目录已更新',
@@ -254,7 +263,6 @@ const _phrases = <_ReasonLocale, Map<String, String>>{
     'invalid_history_reference': '引用範圍無效或過大',
     'history-search-input-invalid': '搜尋條件無效',
     'invalid_query': '搜尋條件無效',
-    'operation_busy': '對話目錄忙碌中',
     'rate_limited': '對話目錄忙碌中',
     'catalog_stale': '對話目錄已更新',
     'stale_boot': '對話目錄已更新',
@@ -306,7 +314,6 @@ const _phrases = <_ReasonLocale, Map<String, String>>{
     'invalid_history_reference': 'Reference selection is invalid or too large',
     'history-search-input-invalid': 'Invalid search criteria',
     'invalid_query': 'Invalid search criteria',
-    'operation_busy': 'Conversation list busy',
     'rate_limited': 'Conversation list busy',
     'catalog_stale': 'Conversation list changed',
     'stale_boot': 'Conversation list changed',
@@ -358,7 +365,6 @@ const _phrases = <_ReasonLocale, Map<String, String>>{
     'invalid_history_reference': '引用範囲が無効または大きすぎます',
     'history-search-input-invalid': '検索条件が無効です',
     'invalid_query': '検索条件が無効です',
-    'operation_busy': 'セッション一覧がビジー状態です',
     'rate_limited': 'セッション一覧がビジー状態です',
     'catalog_stale': 'セッション一覧が更新されました',
     'stale_boot': 'セッション一覧が更新されました',
@@ -412,7 +418,8 @@ ResolvedReason resolveReasonCode(
   Locale locale, {
   ReasonScope scope = ReasonScope.general,
 }) {
-  final dict = _phrases[_normalizeLocale(locale)]!;
+  final norm = _normalizeLocale(locale);
+  final dict = _phrases[norm]!;
 
   String? code;
   var outcomeUnknown = false;
@@ -468,7 +475,13 @@ ResolvedReason resolveReasonCode(
       ReasonRetryClass.unclassified;
 
   // Catalog-specific fallback for unrecognized failures (D09).
-  final explicitPhrase = code == null ? null : dict[code];
+  final operationBusy =
+      AgentKibRemoteContract.remoteErrorCodes['operationBusy']!;
+  final explicitPhrase = code == null
+      ? null
+      : code == operationBusy
+      ? lookupAppLocalizations(_localizedLocale(norm)).requestBusy
+      : dict[code];
   if (explicitPhrase == null) {
     if (scope == ReasonScope.catalog) {
       return ResolvedReason(

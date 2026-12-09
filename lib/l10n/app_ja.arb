@@ -1159,5 +1159,6 @@
   "advancedEffortTitle": "詳細",
   "composerSpeed": "速度",
   "showMoreSessions": "さらに表示",
-  "showFewerSessions": "折りたたむ"
+  "showFewerSessions": "折りたたむ",
+  "requestBusy": "一時的に混雑しています"
 }

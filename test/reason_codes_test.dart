@@ -207,12 +207,12 @@ void main() {
           '搜索条件无效',
           'Invalid search criteria',
         ),
-        // D09 catalog
+        // D09 catalog / general busy
         (
           'operation_busy',
           ReasonActionKind.retry,
-          '会话目录正忙',
-          'Conversation list busy',
+          '暂时繁忙',
+          'Temporarily busy',
         ),
         (
           'rate_limited',
@@ -255,6 +255,22 @@ void main() {
           expect(localized.phrase, isNotEmpty, reason: '$code ($locale)');
           expect(localized.recognized, isTrue, reason: '$code ($locale)');
         }
+      }
+
+      // operation_busy uses desktop-aligned 4-locale short copy.
+      const busyByLocale = [
+        (Locale('zh'), '暂时繁忙'),
+        (Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'), '暫時忙碌'),
+        (Locale('ja'), '一時的に混雑しています'),
+        (Locale('en'), 'Temporarily busy'),
+      ];
+      for (final (locale, expected) in busyByLocale) {
+        final resolved = resolveReasonCode(
+          const ApiException('operation_busy', statusCode: 409),
+          locale,
+        );
+        expect(resolved.phrase, expected, reason: 'operation_busy ($locale)');
+        expect(resolved.action, ReasonActionKind.retry);
       }
 
       // Result phase precedence: unknown outcome yields reconcileOnly with no manual verify button (U118).

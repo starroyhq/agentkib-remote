@@ -11,7 +11,7 @@ import '../ui/status_tag.dart';
 import '../ui/tokens.dart';
 import 'composer_strings.dart';
 import 'conversation_controller.dart';
-import 'request_prompts.dart' show activeLiveQuestions;
+import 'request_prompts.dart' show activeLiveApprovals, activeLiveQuestions;
 import 'turn_plan.dart';
 
 /// The context usage a conversation reports. It keeps the newest report, and
@@ -290,11 +290,12 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
       ComposerAvailability.readOnlyHost,
       ComposerAvailability.readOnlyPermission,
     }.contains(availability);
+    final activeApprovals = activeLiveApprovals(controller);
     final activeQuestions = activeLiveQuestions(controller);
     // The header owns connection status. Old live state must not replace it.
     return switch (availability) {
       _ when _lost => null,
-      _ when live?.approvals.isNotEmpty == true => (
+      _ when activeApprovals.isNotEmpty => (
         StatusTone.waiting,
         s.composerAwaitingApproval,
         null,
@@ -340,12 +341,15 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
           false,
           null,
         ),
-      // Idle, running here, or sending: the composer's button shows it.
+      // Idle, running here, sending, or only terminal gray cards left: no
+      // waiting status in the strip (active requests already matched above).
       ComposerAvailability.ready ||
       ComposerAvailability.running ||
       ComposerAvailability.submitting ||
       ComposerAvailability.resolving ||
-      ComposerAvailability.uploading => null,
+      ComposerAvailability.uploading ||
+      ComposerAvailability.awaitingApproval ||
+      ComposerAvailability.awaitingAnswer => null,
       // A read-only conversation has no composer button, so the band says
       // when it runs.
       _ when readOnly =>

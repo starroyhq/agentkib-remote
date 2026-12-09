@@ -1019,10 +1019,23 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     return message == s.requestFailed ? s.conversationRequestFailed : message;
   }
 
+  bool _isInlineInteractionTerminal(Object error, {bool includeNotDelivered = false}) {
+    if (error is! ApiException) return false;
+    final interactionExpired =
+        AgentKibRemoteContract.remoteErrorCodes['interactionExpired']!;
+    final notDispatched =
+        AgentKibRemoteContract.remoteControlOutcomes['notDispatched']!;
+    return error.code == interactionExpired ||
+        error.code == 'interaction_already_submitted' ||
+        error.outcomeUnknown ||
+        (includeNotDelivered && error.controlOutcome == notDispatched);
+  }
+
   Future<T?> _performControl<T>(
     BuildContext context,
     Future<T> Function() action, {
     bool showError = true,
+    bool Function(Object error)? suppressError,
   }) => perform(
     context,
     action,
@@ -1031,6 +1044,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         controller.recordDraftFailure(error);
         return null;
       }
+      if (suppressError?.call(error) == true) return null;
       return controller.relaySendFailure != null || _recoveryCovers(error)
           ? null
           : _conversationErrorText(context.strings, error);
@@ -2226,11 +2240,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   }) {
     if (controller.connectionRestoring) return null;
     final s = context.strings;
-    final approvals =
-        live?.approvals.where(
-          (request) => !controller.approvalResolved(request),
-        ) ??
-        const <Approval>[];
+    final approvals = activeLiveApprovals(controller);
     final questions = activeLiveQuestions(controller);
     final checkingApproval = approvals
         .where(controller.approvalChecking)
@@ -2238,11 +2248,25 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     final checkingQuestion = questions
         .where(controller.questionChecking)
         .firstOrNull;
+    final retainedApproval = controller.retainedTerminalApprovals.firstOrNull;
+    final retainedQuestion = controller.retainedTerminalQuestions.firstOrNull;
     final approval =
         checkingApproval ??
-        (checkingQuestion == null ? approvals.firstOrNull : null);
-    final question = checkingQuestion ?? questions.firstOrNull;
-    final count = approvals.length + questions.length;
+        (checkingQuestion == null
+            ? (retainedApproval ??
+                (retainedQuestion == null ? approvals.firstOrNull : null))
+            : null);
+    final question =
+        checkingQuestion ??
+        (approval == null ? (retainedQuestion ?? questions.firstOrNull) : null);
+    final count = {
+      for (final item in approvals) ('approve', item.requestId, item.turnId),
+      for (final item in controller.retainedTerminalApprovals)
+        ('approve', item.requestId, item.turnId),
+      for (final item in questions) ('answer', item.requestId, item.turnId),
+      for (final item in controller.retainedTerminalQuestions)
+        ('answer', item.requestId, item.turnId),
+    }.length;
     final Widget? card = approval != null
         ? ApprovalPrompt(
             key: ValueKey(('approval', approval.requestId)),
@@ -2258,6 +2282,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                 interactionDecision: choice.interactionDecision,
                 confirmExtendedScope: choice.broad,
               ),
+              suppressError: _isInlineInteractionTerminal,
             ),
           )
         : question != null
@@ -2275,6 +2300,10 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                 answers,
                 answerNotes: answerNotes,
                 interactionDecision: decision,
+              ),
+              suppressError: (error) => _isInlineInteractionTerminal(
+                error,
+                includeNotDelivered: true,
               ),
             ),
           )

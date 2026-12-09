@@ -113,6 +113,7 @@ extension AppValueText on AppLocalizations {
       'recovery-required' => reasonRecoveryRequired,
       'session-already-managed' => reasonSessionAlreadyManaged,
       'session-archived' => reasonSessionArchived,
+      final code when code == _hostErrors['operationBusy'] => requestBusy,
       final code when code == _hostErrors['sessionBusy'] => reasonSessionBusy,
       // Devin CLI's own refusals; AgentKib does not work around them.
       final code when code == _hostErrors['devinLoginRequired'] =>
@@ -183,7 +184,10 @@ extension AppValueText on AppLocalizations {
         permissionDeniedError,
       'stale_revision' => staleRevision,
       final code when code == _hostErrors['interactionExpired'] =>
-        requestExpired,
+        error is ApiException &&
+                error.reason == _hostErrors['interactionHandledElsewhere']
+            ? questionHandledElsewhere
+            : requestExpired,
       'interaction_already_submitted' => staleRevision,
       final code
           when code == 'interaction_verification_required' ||

@@ -26,12 +26,24 @@ class InteractionScreen extends StatelessWidget {
     listenable: controller,
     builder: (context, _) {
       final s = context.strings, live = controller.live;
-      final approvals =
-          live?.approvals.where(
-            (request) => !controller.approvalResolved(request),
-          ) ??
-          const <Approval>[];
-      final questions = activeLiveQuestions(controller);
+      final activeApprovals = activeLiveApprovals(controller);
+      final activeApprovalKeys = {
+        for (final item in activeApprovals) (item.requestId, item.turnId),
+      };
+      final approvals = [
+        ...activeApprovals,
+        for (final item in controller.retainedTerminalApprovals)
+          if (!activeApprovalKeys.contains((item.requestId, item.turnId))) item,
+      ];
+      final activeQuestions = activeLiveQuestions(controller);
+      final activeQuestionKeys = {
+        for (final item in activeQuestions) (item.requestId, item.turnId),
+      };
+      final questions = [
+        ...activeQuestions,
+        for (final item in controller.retainedTerminalQuestions)
+          if (!activeQuestionKeys.contains((item.requestId, item.turnId))) item,
+      ];
       return Scaffold(
         appBar: appNavigationBar(context, title: s.approvals),
         body: !controller.valid
@@ -63,7 +75,9 @@ class InteractionScreen extends StatelessWidget {
                       ),
                     ),
                   for (final question in questions)
-                    if (isObservedTerminalQuestion(live, question))
+                    if (isObservedTerminalQuestion(live, question) ||
+                        controller.questionExpired(question) ||
+                        controller.questionHandledElsewhere(question))
                       QuestionPrompt(
                         key: ValueKey((
                           'question',
@@ -173,6 +187,7 @@ class _QuestionSheetState extends State<_QuestionSheet> {
   /// Questions whose custom answer is chosen.
   final customChosen = <String>{};
   bool ended = false;
+  bool _handledElsewhere = false;
   late final custom = {
     for (final q in widget.request.questions) q.id: TextEditingController(),
   };
@@ -183,6 +198,10 @@ class _QuestionSheetState extends State<_QuestionSheet> {
   @override
   void initState() {
     super.initState();
+    _handledElsewhere = widget.controller.questionHandledElsewhere(
+      widget.request,
+    );
+    if (_handledElsewhere) ended = true;
     widget.controller.addListener(_changed);
   }
 
@@ -197,12 +216,16 @@ class _QuestionSheetState extends State<_QuestionSheet> {
         controller.live != null &&
         (decisionChanged ||
             !controller.questionPending(widget.request) ||
+            controller.questionHandledElsewhere(widget.request) ||
             controller.questionExpired(widget.request) ||
             controller.questionResolved(widget.request));
   }
 
   void _changed() {
     if (!mounted) return;
+    if (widget.controller.questionHandledElsewhere(widget.request)) {
+      _handledElsewhere = true;
+    }
     if (_bindingChanged) ended = true;
     if (ended || !widget.controller.questionCurrent(widget.request)) {
       // A stale or locked form must not retain a previous secret, selection, or note.
@@ -307,11 +330,17 @@ class _QuestionSheetState extends State<_QuestionSheet> {
     }
     final session = widget.controller.session;
     final questions = widget.request.questions;
-    final expired = ended || _bindingChanged;
-    final state = expired
+    final liveState = questionCardState(widget.controller, widget.request);
+    final handledElsewhere =
+        _handledElsewhere || liveState == RequestCardState.handledElsewhere;
+    final locked = ended || _bindingChanged;
+    final state = handledElsewhere
+        ? RequestCardState.handledElsewhere
+        : locked
         ? RequestCardState.expired
-        : questionCardState(widget.controller, widget.request);
+        : liveState;
     final open =
+        !locked &&
         (state == RequestCardState.pending ||
             state == RequestCardState.notDelivered) &&
         widget.controller.questionCurrent(widget.request);
@@ -404,8 +433,16 @@ class _QuestionSheetState extends State<_QuestionSheet> {
           Align(alignment: AlignmentDirectional.centerStart, child: risk),
           const SizedBox(height: 10),
         ],
-        if (expired || state == RequestCardState.checking) ...[
-          if (expired)
+        if (state == RequestCardState.handledElsewhere ||
+            state == RequestCardState.expired ||
+            state == RequestCardState.checking) ...[
+          if (state == RequestCardState.handledElsewhere)
+            InlineNotice(
+              key: const ValueKey('question-handled-elsewhere'),
+              icon: Icons.check_circle_outline,
+              text: s.questionHandledElsewhere,
+            )
+          else if (state == RequestCardState.expired)
             InlineNotice(
               key: const ValueKey('question-expired'),
               icon: Icons.schedule,

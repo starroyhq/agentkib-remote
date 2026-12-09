@@ -172,6 +172,75 @@
       }
     }
   },
+  "sendQueue": {
+    "oldHostAccess": {
+      "status": "approved"
+    },
+    "newHostAccess": {
+      "status": "approved",
+      "sendQueueVersion": 1
+    },
+    "oldClientSend": {
+      "bootId": "host-boot",
+      "requestId": "c854b1ae-4072-4a4b-9dc8-809c25276558",
+      "sessionId": "example-session",
+      "expectedRevision": 18,
+      "text": "Finish the remaining checks."
+    },
+    "optedInSend": {
+      "bootId": "host-boot",
+      "requestId": "c854b1ae-4072-4a4b-9dc8-809c25276558",
+      "sessionId": "example-session",
+      "expectedRevision": 18,
+      "text": "Finish the remaining checks.",
+      "allowQueue": true
+    },
+    "oldClientAck": {
+      "accepted": true,
+      "requestId": "c854b1ae-4072-4a4b-9dc8-809c25276558"
+    },
+    "queuedAck": {
+      "accepted": true,
+      "completed": false,
+      "status": "queued",
+      "requestId": "c854b1ae-4072-4a4b-9dc8-809c25276558",
+      "queuedSubmission": {
+        "id": "host-queue-item",
+        "clientUserMessageId": "c854b1ae-4072-4a4b-9dc8-809c25276558",
+        "status": "pending"
+      }
+    },
+    "replayedAck": {
+      "accepted": true,
+      "completed": false,
+      "status": "queued",
+      "requestId": "c854b1ae-4072-4a4b-9dc8-809c25276558",
+      "queuedSubmission": {
+        "id": "host-queue-item",
+        "clientUserMessageId": "c854b1ae-4072-4a4b-9dc8-809c25276558",
+        "status": "pending"
+      }
+    },
+    "receipt": {
+      "found": true,
+      "requestId": "c854b1ae-4072-4a4b-9dc8-809c25276558",
+      "sessionId": "example-session",
+      "operation": "send",
+      "status": "accepted",
+      "ack": {
+        "accepted": true,
+        "completed": false,
+        "status": "queued",
+        "requestId": "c854b1ae-4072-4a4b-9dc8-809c25276558",
+        "queuedSubmission": {
+          "id": "host-queue-item",
+          "clientUserMessageId": "c854b1ae-4072-4a4b-9dc8-809c25276558",
+          "status": "pending"
+        }
+      },
+      "completionObserved": false
+    }
+  },
   "projectAgentAssignment": {
     "optionsQuery": {
       "operation": "lead-assignment-options",
@@ -234,6 +303,22 @@
         }
       ]
     },
+    "optionsWithBatchRoom": {
+      "capable": true,
+      "remaining": 10,
+      "eligibility": {
+        "executionSide": "agentkib",
+        "availability": { "available": true },
+        "toolsReady": null
+      },
+      "candidates": [
+        {
+          "sessionId": "example-new-worker",
+          "agent": "codex",
+          "reason": null
+        }
+      ]
+    },
     "assignQuery": {
       "operation": "lead-assign-workers"
     },
@@ -257,7 +342,7 @@
         "scope": {
           "workspaceIds": ["example-workspace"],
           "policies": [],
-          "maxLanes": 10,
+          "maxLanes": 32,
           "maxAutoTurns": 3
         },
         "pendingReports": 0,
@@ -335,6 +420,7 @@
     "claudeOwnerBusy": "after-user-action",
     "codexOwnerBusy": "after-user-action",
     "sessionCompacting": "after-backoff",
+    "sessionRetiring": "after-refresh",
     "catalogReadTimeout": "after-backoff",
     "historyReadTimeout": "after-backoff",
     "historyRequestCancelled": "never",
@@ -3025,6 +3111,25 @@
         }
       }
     },
+    "historyProjectionUnavailable": {
+      "http": {
+        "status": 404,
+        "body": {
+          "error": "history-projection-unavailable"
+        }
+      },
+      "ipc": {
+        "jsonrpc": "2.0",
+        "id": "example",
+        "error": {
+          "code": -32000,
+          "message": "AgentKib command failed",
+          "data": {
+            "detail": "history-projection-unavailable"
+          }
+        }
+      }
+    },
     "imageChanged": {
       "http": {
         "status": 409,
@@ -3140,6 +3245,15 @@
         "status": 409,
         "body": {
           "error": "interaction_expired"
+        }
+      }
+    },
+    "interactionHandledElsewhere": {
+      "http": {
+        "status": 409,
+        "body": {
+          "error": "interaction_expired",
+          "reason": "interaction-handled-elsewhere"
         }
       }
     },
@@ -3896,6 +4010,25 @@
           "message": "AgentKib command failed",
           "data": {
             "detail": "lead-tools-unavailable"
+          }
+        }
+      }
+    },
+    "leadTransferred": {
+      "http": {
+        "status": 409,
+        "body": {
+          "error": "lead-transferred"
+        }
+      },
+      "ipc": {
+        "jsonrpc": "2.0",
+        "id": "example",
+        "error": {
+          "code": -32000,
+          "message": "AgentKib command failed",
+          "data": {
+            "detail": "lead-transferred"
           }
         }
       }
@@ -5149,6 +5282,21 @@
         "id": "example",
         "result": {
           "reason": "session-released"
+        }
+      }
+    },
+    "sessionRetiring": {
+      "http": {
+        "status": 409,
+        "body": {
+          "error": "session-retiring"
+        }
+      },
+      "ipc": {
+        "jsonrpc": "2.0",
+        "id": "example",
+        "result": {
+          "reason": "session-retiring"
         }
       }
     },

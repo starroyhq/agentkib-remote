@@ -14,6 +14,25 @@ enum DraftUploadStatus { uploading, failed }
 
 typedef _AdmissionTurn = ({String requestId, String runtimeBootId});
 
+typedef _InteractionReceiptEntry = ({
+  (String, Object, String) key,
+  String id,
+  (int, Object?) binding,
+  JsonMap? json,
+  bool unconfirmed,
+});
+
+typedef _InteractionReceiptFailure = ({
+  Object error,
+  _InteractionReceiptEntry receipt,
+});
+
+class _DeferredInteractionReceiptError {
+  const _DeferredInteractionReceiptError(this.error, this.receipt);
+  final Object error;
+  final _InteractionReceiptEntry receipt;
+}
+
 /// One attachment currently uploading or failed on the composer strip, holding
 /// its local preview and an optional re-openable stream factory so failed cards
 /// can retry inline. One-shot streams (`openStream == null`) cannot retry and
@@ -969,23 +988,51 @@ class ConversationController extends ChangeNotifier {
   /// How many times the computer said this conversation's queue changed.
   int queueChanges = 0;
   List<PendingControl> pending = [];
+  static const terminalInteractionRetention = Duration(seconds: 5);
+
   // Only native request identities are kept. Answers and approval parameters
   // never become part of a receipt record.
-  final _finishedInteractions = <(String, Object, String)>{};
-  final _expiredInteractions = <(String, Object, String), (int, Object?)>{};
-  final _notDeliveredInteractions = <(String, Object, String)>{};
-  final _interactionReceipts =
-      <(String, Object, String), ({String id, bool unconfirmed})>{};
+  final _finishedInteractions =
+      <(String, Object, String), List<({Object? bootId, JsonMap? json})>>{};
+  final _expiredInteractions =
+      <(String, Object, String), ({(int, Object?) binding, JsonMap json})>{};
+  final _handledElsewhereInteractions =
+      <(String, Object, String), ({(int, Object?) binding, JsonMap json})>{};
+  final _retainedApprovals =
+      <(String, Object, String), ({
+        Approval request,
+        bool handledElsewhere,
+        (int, Object?) binding,
+        Timer timer,
+      })>{};
+  final _retainedQuestions =
+      <(String, Object, String), ({
+        UserQuestionRequest request,
+        bool handledElsewhere,
+        (int, Object?) binding,
+        Timer timer,
+      })>{};
+  final _dismissedTerminalInteractions =
+      <(String, Object, String), ({Object? bootId, JsonMap json})>{};
+  final _notDeliveredInteractions =
+      <(String, Object, String), ({Object? bootId, JsonMap? json})>{};
+  final _interactionReceipts = <String, _InteractionReceiptEntry>{};
   bool get hasUncertainInteraction => _interactionReceipts.isNotEmpty;
   String? get interactionReceiptId =>
       _interactionReceipts.values.lastOrNull?.id;
   Set<String> get visibleInteractionReceiptIds => {
     for (final approval in live?.approvals ?? const <Approval>[])
-      if (_interactionReceipts[('approve', approval.requestId, approval.turnId)]
+      if (_matchingInteractionReceipt(
+            ('approve', approval.requestId, approval.turnId),
+            approval: approval,
+          )
           case final receipt?)
         receipt.id,
     for (final question in live?.questions ?? const <UserQuestionRequest>[])
-      if (_interactionReceipts[('answer', question.requestId, question.turnId)]
+      if (_matchingInteractionReceipt(
+            ('answer', question.requestId, question.turnId),
+            question: question,
+          )
           case final receipt?)
         receipt.id,
   };
@@ -1665,8 +1712,210 @@ class ConversationController extends ChangeNotifier {
   void _changed() {
     if (_disposed || _disposeAfterModel) return;
     _retireConfirmedSubmissions();
+    _pruneRetainedInteractions();
     notifyListeners();
     _scheduleConnectedRefresh();
+  }
+
+  Object? _liveBootId(
+    LiveState snapshot, {
+    Approval? approval,
+    UserQuestionRequest? question,
+  }) {
+    if (approval != null) {
+      final boot = snapshot
+          .interactionFor(
+            InteractionKind.approval,
+            approval.requestId,
+            approval.turnId,
+          )
+          ?.binding
+          .runtimeBootId;
+      if (boot != null) return boot;
+    }
+    if (question != null) {
+      final boot = snapshot
+          .interactionFor(
+            InteractionKind.question,
+            question.requestId,
+            question.turnId,
+          )
+          ?.binding
+          .runtimeBootId;
+      if (boot != null) return boot;
+    }
+    return snapshot.json['runtimeBootId'];
+  }
+
+  bool _bindingMatchesCurrentLive(
+    (int, Object?) binding, {
+    Approval? approval,
+    UserQuestionRequest? question,
+  }) {
+    final current = live;
+    if (current == null ||
+        _liveBootId(current, approval: approval, question: question) !=
+            binding.$2) {
+      return false;
+    }
+    if (approval != null &&
+        current.approvals.any(
+          (item) =>
+              item.requestId == approval.requestId &&
+              item.turnId == approval.turnId &&
+              !sameJson(item.json, approval.json),
+        )) {
+      return false;
+    }
+    if (question != null &&
+        current.questions.any(
+          (item) =>
+              item.requestId == question.requestId &&
+              item.turnId == question.turnId &&
+              !sameJson(item.json, question.json),
+        )) {
+      return false;
+    }
+    return true;
+  }
+
+  static bool _isQuestionRecordedInHistory(
+    List<ConversationItem> history,
+    UserQuestionRequest question,
+  ) {
+    final requestId = question.requestId.toString();
+    final turnId = question.turnId;
+    if (requestId.isEmpty || turnId.isEmpty) return false;
+    for (final event in history) {
+      final questionnaire = event.questionnaire;
+      if (questionnaire == null) continue;
+      if (questionnaire.status != 'answered' &&
+          questionnaire.status != 'closed') {
+        continue;
+      }
+      if (event.id == requestId && event.turnId == turnId) return true;
+    }
+    return false;
+  }
+
+  void _pruneRetainedInteractions() {
+    for (final entry in _retainedApprovals.entries.toList()) {
+      if (!_bindingMatchesCurrentLive(
+        entry.value.binding,
+        approval: entry.value.request,
+      )) {
+        entry.value.timer.cancel();
+        _retainedApprovals.remove(entry.key);
+      }
+    }
+    for (final entry in _retainedQuestions.entries.toList()) {
+      if (!_bindingMatchesCurrentLive(
+        entry.value.binding,
+        question: entry.value.request,
+      )) {
+        entry.value.timer.cancel();
+        _retainedQuestions.remove(entry.key);
+        continue;
+      }
+      if (items.isNotEmpty &&
+          _isQuestionRecordedInHistory(items, entry.value.request)) {
+        entry.value.timer.cancel();
+        _retainedQuestions.remove(entry.key);
+        _dismissedTerminalInteractions[entry.key] = (
+          bootId: entry.value.binding.$2,
+          json: entry.value.request.json,
+        );
+      }
+    }
+  }
+
+  void _clearRetainedInteractions() {
+    for (final entry in _retainedApprovals.values) {
+      entry.timer.cancel();
+    }
+    _retainedApprovals.clear();
+    for (final entry in _retainedQuestions.values) {
+      entry.timer.cancel();
+    }
+    _retainedQuestions.clear();
+    _dismissedTerminalInteractions.clear();
+    _expiredInteractions.clear();
+    _handledElsewhereInteractions.clear();
+  }
+
+  void _retainTerminalInteraction(
+    (String, Object, String) key, {
+    required bool handledElsewhere,
+    required (int, Object?) binding,
+    Approval? approval,
+    UserQuestionRequest? question,
+  }) {
+    // Reject stale 409 refusals whose boot or request identity no longer
+    // matches the current live state.
+    if (!_bindingMatchesCurrentLive(
+      binding,
+      approval: approval,
+      question: question,
+    )) {
+      return;
+    }
+    final requestJson = approval?.json ?? question?.json;
+    if (requestJson != null) {
+      if (handledElsewhere) {
+        _handledElsewhereInteractions[key] = (
+          binding: binding,
+          json: requestJson,
+        );
+        _expiredInteractions.remove(key);
+      } else {
+        _expiredInteractions[key] = (binding: binding, json: requestJson);
+        _handledElsewhereInteractions.remove(key);
+      }
+    }
+    _dismissedTerminalInteractions.remove(key);
+    if (approval != null) {
+      _retainedApprovals.remove(key)?.timer.cancel();
+      final timer = Timer(terminalInteractionRetention, () {
+        final removed = _retainedApprovals.remove(key);
+        if (removed == null || _disposed || _disposeAfterModel) return;
+        _dismissedTerminalInteractions[key] = (
+          bootId: removed.binding.$2,
+          json: removed.request.json,
+        );
+        _changed();
+      });
+      _retainedApprovals[key] = (
+        request: approval,
+        handledElsewhere: handledElsewhere,
+        binding: binding,
+        timer: timer,
+      );
+    }
+    if (question != null) {
+      _retainedQuestions.remove(key)?.timer.cancel();
+      if (_isQuestionRecordedInHistory(items, question)) {
+        _dismissedTerminalInteractions[key] = (
+          bootId: binding.$2,
+          json: question.json,
+        );
+        return;
+      }
+      final timer = Timer(terminalInteractionRetention, () {
+        final removed = _retainedQuestions.remove(key);
+        if (removed == null || _disposed || _disposeAfterModel) return;
+        _dismissedTerminalInteractions[key] = (
+          bootId: removed.binding.$2,
+          json: removed.request.json,
+        );
+        _changed();
+      });
+      _retainedQuestions[key] = (
+        request: question,
+        handledElsewhere: handledElsewhere,
+        binding: binding,
+        timer: timer,
+      );
+    }
   }
 
   List<ConversationItem>? _lastRetirementSource;
@@ -1756,6 +2005,7 @@ class ConversationController extends ChangeNotifier {
     _displaySource = _displayCache = _lastRetirementSource = null;
     _displayRevision++;
     _lastNotDispatchedOperation = null;
+    _clearRetainedInteractions();
     _notDeliveredInteractions.clear();
     _interactionReceipts.clear();
     _draftText = '';
@@ -1876,6 +2126,7 @@ class ConversationController extends ChangeNotifier {
       final liveDelivery = _liveDelivery;
       final pageEpoch = history.generation;
       final capabilityEpoch = _capabilityEpoch;
+      var interactionReceiptFailures = const <_InteractionReceiptFailure>[];
       await Future.wait<void>([
         if (loadHistory)
           () async {
@@ -1938,7 +2189,7 @@ class ConversationController extends ChangeNotifier {
             await _checkUncertainDraft();
             await _checkModelReceipt();
             if (!_current(epoch)) return;
-            await _checkInteractionReceipt();
+            interactionReceiptFailures = await _checkInteractionReceipt();
             if (!_current(epoch)) return;
             final nextPending = await _diagnoseRequest(
               DiagnosticRequest.pendingControls,
@@ -1951,6 +2202,13 @@ class ConversationController extends ChangeNotifier {
           }(),
       ]);
       if (!_current(epoch)) return;
+      final visibleReceiptFailure = _firstVisibleInteractionReceiptFailure(
+        interactionReceiptFailures,
+        epoch,
+      );
+      if (visibleReceiptFailure != null) {
+        throw visibleReceiptFailure.error;
+      }
       _controlsInitialized = client.supportsControl;
       if (loadHistory) unawaited(refreshSettings());
       if (!watch && client.supportsControl) {
@@ -2227,15 +2485,23 @@ class ConversationController extends ChangeNotifier {
     try {
       if (recovering || controlChanged) {
         await Future.wait<void>([
-          reconcile(),
+          _reconcile(refreshState: true, deferReceiptError: true),
           refreshCapabilities(),
           if (recovering && loadHistory) _refreshHistory(),
         ]);
       } else {
-        await _reconcile(refreshState: false);
+        await _reconcile(refreshState: false, deferReceiptError: true);
       }
     } catch (e) {
-      if (_current(epoch) && !connectionRestoring) {
+      if (e is _DeferredInteractionReceiptError) {
+        if (_current(epoch) &&
+            !connectionRestoring &&
+            _interactionReceipts.containsKey(e.receipt.id) &&
+            _receiptMatchesCurrentLive(e.receipt)) {
+          error = e.error;
+          _changed();
+        }
+      } else if (_current(epoch) && !connectionRestoring) {
         error = e;
         _changed();
       }
@@ -2565,15 +2831,17 @@ class ConversationController extends ChangeNotifier {
   }
 
   Future<ControlResult> run(
-    Future<ControlResult> Function(ControlContext context) action,
-  ) async {
+    Future<ControlResult> Function(ControlContext context) action, {
+    bool Function(Object error)? recordError,
+  }) async {
     final context = controlContext;
-    return _runOperation(() => action(context));
+    return _runOperation(() => action(context), recordError: recordError);
   }
 
   Future<ControlResult> _runOperation(
     Future<ControlResult> Function() action, {
     bool refreshSendRefusal = false,
+    bool Function(Object error)? recordError,
   }) async {
     final epoch = _loadEpoch;
     acting = true;
@@ -2598,7 +2866,7 @@ class ConversationController extends ChangeNotifier {
       if (refreshSendRefusal && e is ApiException) {
         await _refreshAfterSendRefusal(e, epoch);
       }
-      if (valid) error = e;
+      if (valid && (recordError?.call(e) ?? true)) error = e;
       rethrow;
     } finally {
       if (valid) {
@@ -3518,7 +3786,10 @@ class ConversationController extends ChangeNotifier {
 
   Future<void> reconcile() => _reconcile(refreshState: true);
 
-  Future<void> _reconcile({required bool refreshState}) async {
+  Future<void> _reconcile({
+    required bool refreshState,
+    bool deferReceiptError = false,
+  }) async {
     if (!valid || _suspended || _reconciling || resolvingReferences) return;
     final epoch = _loadEpoch;
     final previousError = error;
@@ -3527,7 +3798,7 @@ class ConversationController extends ChangeNotifier {
     try {
       await _checkUncertainDraft();
       await _checkModelReceipt();
-      await _checkInteractionReceipt();
+      final receiptFailures = await _checkInteractionReceipt();
       if (!_current(epoch)) return;
       final value = await _diagnoseRequest(
         DiagnosticRequest.pendingControls,
@@ -3537,12 +3808,25 @@ class ConversationController extends ChangeNotifier {
       if (!_current(epoch)) return;
       _setPending(value);
       if (!refreshState) {
-        if (_controlsInitialized &&
+        await _revalidateAttachments(epoch);
+        final visibleFailure = _firstVisibleInteractionReceiptFailure(
+          receiptFailures,
+          epoch,
+        );
+        if (visibleFailure != null) {
+          throw deferReceiptError
+              ? _DeferredInteractionReceiptError(
+                  visibleFailure.error,
+                  visibleFailure.receipt,
+                )
+              : visibleFailure.error;
+        }
+        if (_current(epoch) &&
+            _controlsInitialized &&
             !_hasUnsettledControls &&
             identical(error, previousError)) {
           error = null;
         }
-        await _revalidateAttachments(epoch);
         return;
       }
       final delivered = _liveDelivery;
@@ -3557,9 +3841,25 @@ class ConversationController extends ChangeNotifier {
           streamText = state.streamText;
         }
         _controlsInitialized = client.supportsControl;
-        if (identical(error, previousError)) error = null;
       }
       if (_current(epoch)) await _revalidateAttachments(epoch);
+      final visibleFailure = _firstVisibleInteractionReceiptFailure(
+        receiptFailures,
+        epoch,
+      );
+      if (visibleFailure != null) {
+        throw deferReceiptError
+            ? _DeferredInteractionReceiptError(
+                visibleFailure.error,
+                visibleFailure.receipt,
+              )
+            : visibleFailure.error;
+      }
+      if (_current(epoch) &&
+          state.sessionId == session.id &&
+          identical(error, previousError)) {
+        error = null;
+      }
     } finally {
       if (!_disposed) {
         _reconciling = false;
@@ -3943,56 +4243,268 @@ class ConversationController extends ChangeNotifier {
   bool questionPending(UserQuestionRequest value) =>
       live?.questions.any((item) => sameJson(item.json, value.json)) == true;
 
-  bool approvalResolved(Approval value) => _finishedInteractions.contains((
-    'approve',
-    value.requestId,
-    value.turnId,
-  ));
-  bool questionResolved(UserQuestionRequest value) =>
-      _finishedInteractions.contains(('answer', value.requestId, value.turnId));
-  bool approvalExpired(Approval value) =>
-      _isExpired(('approve', value.requestId, value.turnId));
-  bool questionExpired(UserQuestionRequest value) =>
-      _isExpired(('answer', value.requestId, value.turnId));
-  bool _isExpired((String, Object, String) key) =>
-      _expiredInteractions[key] ==
-      (live?.revision, live?.json['runtimeBootId']);
+  void _markInteractionFinished(
+    (String, Object, String) key,
+    Object? bootId,
+    JsonMap? json,
+  ) {
+    final list = _finishedInteractions.putIfAbsent(key, () => []);
+    final alreadyRecorded = list.any(
+      (entry) =>
+          entry.bootId == bootId &&
+          ((entry.json == null && json == null) ||
+              (entry.json != null && json != null && sameJson(entry.json!, json))),
+    );
+    if (!alreadyRecorded) {
+      list.add((bootId: bootId, json: json));
+    }
+  }
 
-  bool approvalNotDelivered(Approval value) => _notDeliveredInteractions
-      .contains(('approve', value.requestId, value.turnId));
-  bool questionNotDelivered(UserQuestionRequest value) =>
-      _notDeliveredInteractions.contains((
-        'answer',
-        value.requestId,
-        value.turnId,
-      ));
+  bool _isInteractionFinished(
+    (String, Object, String) key, {
+    Approval? approval,
+    UserQuestionRequest? question,
+  }) {
+    final entries = _finishedInteractions[key];
+    final current = live;
+    if (entries == null || current == null) return false;
+    final currentBoot = _liveBootId(
+      current,
+      approval: approval,
+      question: question,
+    );
+    final requestJson = approval?.json ?? question?.json;
+    return entries.any(
+      (entry) =>
+          entry.bootId == currentBoot &&
+          (entry.json == null ||
+              (requestJson != null && sameJson(entry.json!, requestJson))),
+    );
+  }
+
+  ({
+    (String, Object, String) key,
+    String id,
+    (int, Object?) binding,
+    JsonMap? json,
+    bool unconfirmed,
+  })?
+  _matchingInteractionReceipt(
+    (String, Object, String) key, {
+    Approval? approval,
+    UserQuestionRequest? question,
+  }) {
+    final current = live;
+    if (current == null || _interactionReceipts.isEmpty) return null;
+    final currentBoot = _liveBootId(
+      current,
+      approval: approval,
+      question: question,
+    );
+    final requestJson = approval?.json ?? question?.json;
+    for (final receipt in _interactionReceipts.values) {
+      if (receipt.key != key || receipt.binding.$2 != currentBoot) continue;
+      if (receipt.json == null ||
+          (requestJson != null && sameJson(receipt.json!, requestJson))) {
+        return receipt;
+      }
+    }
+    return null;
+  }
+
+  bool _receiptMatchesCurrentLive(_InteractionReceiptEntry receipt) {
+    final current = live;
+    if (current == null) return false;
+    final kind = receipt.key.$1;
+    if (kind == 'approve') {
+      for (final approval in current.approvals) {
+        if (approval.requestId != receipt.key.$2 ||
+            approval.turnId != receipt.key.$3) {
+          continue;
+        }
+        if (receipt.binding.$2 == _liveBootId(current, approval: approval) &&
+            (receipt.json == null || sameJson(receipt.json!, approval.json))) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (kind == 'answer') {
+      for (final question in current.questions) {
+        if (question.requestId != receipt.key.$2 ||
+            question.turnId != receipt.key.$3) {
+          continue;
+        }
+        if (receipt.binding.$2 == _liveBootId(current, question: question) &&
+            (receipt.json == null || sameJson(receipt.json!, question.json))) {
+          return true;
+        }
+      }
+      return false;
+    }
+    return false;
+  }
+
+  bool approvalResolved(Approval value) => _isInteractionFinished(
+    ('approve', value.requestId, value.turnId),
+    approval: value,
+  );
+  bool questionResolved(UserQuestionRequest value) => _isInteractionFinished(
+    ('answer', value.requestId, value.turnId),
+    question: value,
+  );
+  List<Approval> get retainedTerminalApprovals => [
+    for (final entry in _retainedApprovals.values)
+      if (_bindingMatchesCurrentLive(entry.binding, approval: entry.request))
+        entry.request,
+  ];
+
+  List<UserQuestionRequest> get retainedTerminalQuestions => [
+    for (final entry in _retainedQuestions.values)
+      if (_bindingMatchesCurrentLive(entry.binding, question: entry.request))
+        entry.request,
+  ];
+
+  bool approvalDismissed(Approval value) {
+    final recorded =
+        _dismissedTerminalInteractions[('approve', value.requestId, value.turnId)];
+    return recorded != null &&
+        live != null &&
+        recorded.bootId == _liveBootId(live!, approval: value) &&
+        sameJson(recorded.json, value.json);
+  }
+
+  bool questionDismissed(UserQuestionRequest value) {
+    final recorded =
+        _dismissedTerminalInteractions[('answer', value.requestId, value.turnId)];
+    return recorded != null &&
+        live != null &&
+        recorded.bootId == _liveBootId(live!, question: value) &&
+        sameJson(recorded.json, value.json);
+  }
+
+  bool approvalExpired(Approval value) {
+    final key = ('approve', value.requestId, value.turnId);
+    final retained = _retainedApprovals[key];
+    if (retained != null &&
+        _bindingMatchesCurrentLive(retained.binding, approval: retained.request) &&
+        sameJson(retained.request.json, value.json)) {
+      return !retained.handledElsewhere;
+    }
+    final recorded = _expiredInteractions[key];
+    return recorded != null &&
+        live != null &&
+        recorded.binding ==
+            (live!.revision, _liveBootId(live!, approval: value)) &&
+        sameJson(recorded.json, value.json);
+  }
+
+  bool questionExpired(UserQuestionRequest value) {
+    final key = ('answer', value.requestId, value.turnId);
+    final retained = _retainedQuestions[key];
+    if (retained != null &&
+        _bindingMatchesCurrentLive(retained.binding, question: retained.request) &&
+        sameJson(retained.request.json, value.json)) {
+      return !retained.handledElsewhere;
+    }
+    final recorded = _expiredInteractions[key];
+    return recorded != null &&
+        live != null &&
+        recorded.binding ==
+            (live!.revision, _liveBootId(live!, question: value)) &&
+        sameJson(recorded.json, value.json);
+  }
+
+  bool approvalHandledElsewhere(Approval value) {
+    final key = ('approve', value.requestId, value.turnId);
+    final retained = _retainedApprovals[key];
+    if (retained != null &&
+        _bindingMatchesCurrentLive(retained.binding, approval: retained.request) &&
+        sameJson(retained.request.json, value.json)) {
+      return retained.handledElsewhere;
+    }
+    final recorded = _handledElsewhereInteractions[key];
+    return recorded != null &&
+        live != null &&
+        recorded.binding ==
+            (live!.revision, _liveBootId(live!, approval: value)) &&
+        sameJson(recorded.json, value.json);
+  }
+
+  bool questionHandledElsewhere(UserQuestionRequest value) {
+    final key = ('answer', value.requestId, value.turnId);
+    final retained = _retainedQuestions[key];
+    if (retained != null &&
+        _bindingMatchesCurrentLive(retained.binding, question: retained.request) &&
+        sameJson(retained.request.json, value.json)) {
+      return retained.handledElsewhere;
+    }
+    final recorded = _handledElsewhereInteractions[key];
+    return recorded != null &&
+        live != null &&
+        recorded.binding ==
+            (live!.revision, _liveBootId(live!, question: value)) &&
+        sameJson(recorded.json, value.json);
+  }
+
+  bool approvalNotDelivered(Approval value) {
+    final recorded =
+        _notDeliveredInteractions[('approve', value.requestId, value.turnId)];
+    final current = live;
+    return recorded != null &&
+        current != null &&
+        recorded.bootId == _liveBootId(current, approval: value) &&
+        (recorded.json == null || sameJson(recorded.json!, value.json));
+  }
+
+  bool questionNotDelivered(UserQuestionRequest value) {
+    final recorded =
+        _notDeliveredInteractions[('answer', value.requestId, value.turnId)];
+    final current = live;
+    return recorded != null &&
+        current != null &&
+        recorded.bootId == _liveBootId(current, question: value) &&
+        (recorded.json == null || sameJson(recorded.json!, value.json));
+  }
 
   void clearQuestionNotDelivered(UserQuestionRequest value) {
-    if (_notDeliveredInteractions.remove((
-      'answer',
-      value.requestId,
-      value.turnId,
-    ))) {
+    final key = ('answer', value.requestId, value.turnId);
+    final recorded = _notDeliveredInteractions[key];
+    final current = live;
+    if (recorded != null &&
+        current != null &&
+        recorded.bootId == _liveBootId(current, question: value) &&
+        (recorded.json == null || sameJson(recorded.json!, value.json))) {
+      _notDeliveredInteractions.remove(key);
       _changed();
     }
   }
 
-  bool approvalChecking(Approval value) => _interactionReceipts.containsKey((
-    'approve',
-    value.requestId,
-    value.turnId,
-  ));
-  bool questionChecking(UserQuestionRequest value) => _interactionReceipts
-      .containsKey(('answer', value.requestId, value.turnId));
+  bool approvalChecking(Approval value) =>
+      _matchingInteractionReceipt(
+        ('approve', value.requestId, value.turnId),
+        approval: value,
+      ) !=
+      null;
+  bool questionChecking(UserQuestionRequest value) =>
+      _matchingInteractionReceipt(
+        ('answer', value.requestId, value.turnId),
+        question: value,
+      ) !=
+      null;
   bool approvalUnconfirmed(Approval value) {
-    final entry =
-        _interactionReceipts[('approve', value.requestId, value.turnId)];
+    final entry = _matchingInteractionReceipt(
+      ('approve', value.requestId, value.turnId),
+      approval: value,
+    );
     return entry != null && entry.unconfirmed && !_reconciling;
   }
 
   bool questionUnconfirmed(UserQuestionRequest value) {
-    final entry =
-        _interactionReceipts[('answer', value.requestId, value.turnId)];
+    final entry = _matchingInteractionReceipt(
+      ('answer', value.requestId, value.turnId),
+      question: value,
+    );
     return entry != null && entry.unconfirmed && !_reconciling;
   }
 
@@ -4030,6 +4542,7 @@ class ConversationController extends ChangeNotifier {
       approvalPending(value) &&
       !approvalChecking(value) &&
       !approvalResolved(value) &&
+      !approvalHandledElsewhere(value) &&
       !approvalExpired(value);
 
   bool questionCurrent(UserQuestionRequest value) =>
@@ -4038,69 +4551,146 @@ class ConversationController extends ChangeNotifier {
       questionPending(value) &&
       !questionChecking(value) &&
       !questionResolved(value) &&
+      !questionHandledElsewhere(value) &&
       !questionExpired(value);
 
   Future<ControlResult> _runInteraction(
     (String, Object, String) key,
     InteractionDecision? choice,
-    Future<ControlResult> Function(ControlContext) action,
-  ) => run((context) async {
-    final binding = (
-      choice?.binding.revision ?? context.expectedRevision,
-      choice?.binding.runtimeBootId ?? live?.json['runtimeBootId'],
+    Future<ControlResult> Function(ControlContext) action, {
+    Approval? approval,
+    UserQuestionRequest? question,
+  }) {
+    var suppressErrorRecord = false;
+    return run(
+      (context) async {
+        final binding = (
+          choice?.binding.revision ?? context.expectedRevision,
+          choice?.binding.runtimeBootId ?? live?.json['runtimeBootId'],
+        );
+        final interactionExpired =
+            AgentKibRemoteContract.remoteErrorCodes['interactionExpired']!;
+        final interactionHandledElsewhere = AgentKibRemoteContract
+            .remoteErrorCodes['interactionHandledElsewhere']!;
+        final notDispatched =
+            AgentKibRemoteContract.remoteControlOutcomes['notDispatched']!;
+        // Local guard thrown by AgentKibClient._control when this device already
+        // got the same interaction accepted via another entry (not a remote error).
+        const localAlreadySubmitted = 'interaction_already_submitted';
+        final requestJson = approval?.json ?? question?.json;
+        _notDeliveredInteractions.remove(key);
+        try {
+          final result = await action(context);
+          if (valid && result.accepted) {
+            _markInteractionFinished(key, binding.$2, requestJson);
+            _notDeliveredInteractions.remove(key);
+          }
+          return result;
+        } on ApiException catch (error) {
+          // Check error code before controlOutcome: host interaction_expired
+          // refusals and the local SDK duplicate-submission guard both carry
+          // controlOutcome: not-dispatched.
+          final matchesLive = _bindingMatchesCurrentLive(
+            binding,
+            approval: approval,
+            question: question,
+          );
+          if (valid && error.outcomeUnknown) {
+            if (error.requestId != null) {
+              _interactionReceipts[error.requestId!] = (
+                key: key,
+                id: error.requestId!,
+                binding: binding,
+                json: requestJson,
+                unconfirmed: false,
+              );
+            }
+            if (!matchesLive) {
+              // Keep background receipt reconciliation running for the original
+              // action/binding without surfacing an error banner or applying
+              // old receipt state to a newer request reusing the same IDs.
+              if (watch && !connectionRestoring) _receiptRecoveryRefresh = true;
+              suppressErrorRecord = true;
+              return ControlResult.fromJson(const {'accepted': false});
+            }
+            if (watch && !connectionRestoring) _controlRefresh = true;
+            rethrow;
+          }
+          final isExplicitTerminal =
+              error.code == interactionExpired ||
+              error.code == localAlreadySubmitted ||
+              error.controlOutcome == notDispatched;
+          if (valid && !matchesLive && isExplicitTerminal) {
+            // Suppress display of explicit stale terminal refusals whose boot
+            // or request body no longer matches the current live interaction,
+            // while letting _runOperation complete its normal cleanup.
+            suppressErrorRecord = true;
+            return ControlResult.fromJson(const {'accepted': false});
+          }
+          if (valid && error.code == interactionExpired) {
+            suppressErrorRecord = true;
+            _retainTerminalInteraction(
+              key,
+              handledElsewhere: error.reason == interactionHandledElsewhere,
+              binding: binding,
+              approval: approval,
+              question: question,
+            );
+          } else if (valid && error.code == localAlreadySubmitted) {
+            suppressErrorRecord = true;
+            _markInteractionFinished(key, binding.$2, requestJson);
+            _notDeliveredInteractions.remove(key);
+          } else if (valid && error.controlOutcome == notDispatched) {
+            _notDeliveredInteractions[key] = (
+              bootId: binding.$2,
+              json: requestJson,
+            );
+          }
+          rethrow;
+        }
+      },
+      recordError: (_) => !suppressErrorRecord,
     );
-    final interactionExpired =
-        AgentKibRemoteContract.remoteErrorCodes['interactionExpired']!;
-    final notDispatched =
-        AgentKibRemoteContract.remoteControlOutcomes['notDispatched']!;
-    // Local guard thrown by AgentKibClient._control when this device already
-    // got the same interaction accepted via another entry (not a remote error).
-    const localAlreadySubmitted = 'interaction_already_submitted';
-    _notDeliveredInteractions.remove(key);
-    try {
-      final result = await action(context);
-      if (valid && result.accepted) {
-        _finishedInteractions.add(key);
-        _notDeliveredInteractions.remove(key);
-      }
-      return result;
-    } on ApiException catch (error) {
-      // Check error code before controlOutcome: host interaction_expired
-      // refusals and the local SDK duplicate-submission guard both carry
-      // controlOutcome: not-dispatched.
-      if (valid && error.code == interactionExpired) {
-        _expiredInteractions[key] = binding;
-      } else if (valid && error.code == localAlreadySubmitted) {
-        _finishedInteractions.add(key);
-        _notDeliveredInteractions.remove(key);
-      } else if (valid && error.outcomeUnknown && error.requestId != null) {
-        _interactionReceipts[key] = (id: error.requestId!, unconfirmed: false);
-        if (watch && !connectionRestoring) _controlRefresh = true;
-      } else if (valid && error.controlOutcome == notDispatched) {
-        _notDeliveredInteractions.add(key);
-      }
-      rethrow;
-    }
-  });
+  }
 
   Future<void> verifyInteraction() async {
     await reconcile();
     if (valid) await host.refreshPending();
   }
 
-  Future<void> _checkInteractionReceipt() async {
-    if (_interactionReceipts.isEmpty) return;
+  _InteractionReceiptFailure? _firstVisibleInteractionReceiptFailure(
+    List<_InteractionReceiptFailure> failures,
+    int epoch,
+  ) {
+    if (!_current(epoch) || failures.isEmpty) return null;
+    for (final failure in failures) {
+      if (_interactionReceipts.containsKey(failure.receipt.id) &&
+          _receiptMatchesCurrentLive(failure.receipt)) {
+        return failure;
+      }
+    }
+    return null;
+  }
+
+  Future<List<_InteractionReceiptFailure>> _checkInteractionReceipt() async {
+    if (_interactionReceipts.isEmpty) return const [];
     final epoch = _loadEpoch;
-    Object? firstError;
+    final failures = <_InteractionReceiptFailure>[];
     for (final entry in _interactionReceipts.entries.toList()) {
-      if (!_current(epoch)) return;
-      final key = entry.key;
+      if (!_current(epoch)) return const [];
+      final receiptId = entry.key;
       final checking = entry.value;
       void markUnconfirmed() {
         if (_current(epoch) &&
-            _interactionReceipts[key] == checking &&
+            _interactionReceipts[receiptId] == checking &&
             !checking.unconfirmed) {
-          _interactionReceipts[key] = (id: checking.id, unconfirmed: true);
+          _interactionReceipts[receiptId] = (
+            key: checking.key,
+            id: checking.id,
+            binding: checking.binding,
+            json: checking.json,
+            unconfirmed: true,
+          );
           _changed();
         }
       }
@@ -4110,10 +4700,12 @@ class ConversationController extends ChangeNotifier {
         receipt = await _readDiagnosticReceipt(checking.id, epoch);
       } catch (e) {
         markUnconfirmed();
-        firstError ??= e;
+        if (_current(epoch)) {
+          failures.add((error: e, receipt: checking));
+        }
         continue;
       }
-      if (!_current(epoch) || _interactionReceipts[key] != checking) {
+      if (!_current(epoch) || _interactionReceipts[receiptId] != checking) {
         continue;
       }
       if (!receipt.found || receipt.requestId != checking.id) {
@@ -4121,28 +4713,32 @@ class ConversationController extends ChangeNotifier {
         continue;
       }
       if (receipt.isLegacyPrepared) {
-        _interactionReceipts.remove(key);
+        _interactionReceipts.remove(receiptId);
         _changed();
         continue;
       }
       if (receipt.sessionId != session.id ||
-          receipt.operation != key.$1 ||
+          receipt.operation != checking.key.$1 ||
           receipt.json['recovery'] != null) {
         markUnconfirmed();
         continue;
       }
       if (receipt.status == 'accepted') {
-        _finishedInteractions.add(key);
-        _interactionReceipts.remove(key);
+        _markInteractionFinished(
+          checking.key,
+          checking.binding.$2,
+          checking.json,
+        );
+        _interactionReceipts.remove(receiptId);
         _changed();
       } else if (receipt.status == 'not-dispatched') {
-        _interactionReceipts.remove(key);
+        _interactionReceipts.remove(receiptId);
         _changed();
       } else {
         markUnconfirmed();
       }
     }
-    if (firstError != null) throw firstError;
+    return failures;
   }
 
   Future<ControlResult> approve(
@@ -4180,6 +4776,7 @@ class ConversationController extends ChangeNotifier {
           confirmExtendedScope: confirmExtendedScope,
         );
       },
+      approval: value,
     );
   }
 
@@ -4229,12 +4826,14 @@ class ConversationController extends ChangeNotifier {
               )
             : client.answer(context, question: value, answers: answers);
       },
+      question: value,
     );
   }
 
   @override
   void dispose() {
     if (_disposed || _disposeAfterModel) return;
+    _clearRetainedInteractions();
     _cancelNativeHandoffs();
     final flush = _flushModelOnDeparture();
     if (flush != null) {

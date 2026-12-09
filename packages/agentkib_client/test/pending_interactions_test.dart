@@ -582,4 +582,379 @@ void main() {
       );
     },
   );
+
+  test(
+    'same-boot replacement question is not blocked by pending or accepted original question',
+    () async {
+      JsonMap makeQuestion(String prompt) => {
+        'requestId': 'q1',
+        'turnId': 'turn-1',
+        'method': 'item/tool/requestUserInput',
+        'supported': true,
+        'questions': [
+          {
+            'id': 'choice',
+            'question': prompt,
+            'options': [
+              {'label': 'Yes'},
+              {'label': 'No'},
+            ],
+            'multiSelect': false,
+            'allowCustom': false,
+          },
+        ],
+      };
+
+      JsonMap liveForQuestion(JsonMap question, int revision) {
+        final d = descriptor(
+          kind: 'question',
+          requestId: 'q1',
+          revision: revision,
+          risk: 'low',
+          questions: question['questions']! as List<Object?>,
+          decisions: [decision(id: 'answer', kind: 'answer')],
+        );
+        return {
+          ...liveWith([d]),
+          'revision': revision,
+          'questions': [question],
+        };
+      }
+
+      final qOld = makeQuestion('Original question?');
+      final qNew = makeQuestion('Replacement question?');
+      final qThird = makeQuestion('Third replacement question?');
+
+      var answerCalls = 0;
+      final h = hostWith(
+        const [],
+        live: liveForQuestion(qOld, 7),
+        handler: (request) async {
+          if (endpoint(request) == 'answer') {
+            answerCalls++;
+            if (answerCalls == 1) {
+              return response({
+                'code': 'outcome_unknown',
+                'controlOutcome': 'unknown',
+              }, status: 502);
+            }
+            return response({'accepted': true});
+          }
+          return response({
+            'found': true,
+            'requestId': endpoint(request).split('/').last,
+            'operation': 'answer',
+            'sessionId': 's1',
+            'status': 'accepted',
+          });
+        },
+      );
+      addTearDown(h.client.close);
+
+      // 1. Original question returns outcome_unknown -> pending in client store.
+      await h.ready();
+      final liveOld = await h.client.live('s1');
+      final entryOld = liveOld.interactionFor(
+        InteractionKind.question,
+        'q1',
+        'turn-1',
+      )!;
+      await expectLater(
+        h.client.answerInteraction(
+          ControlContext.from(h.client.accessState!, liveOld),
+          question: liveOld.questions.single,
+          answers: const {
+            'choice': ['Yes'],
+          },
+          interactionDecision: entryOld.decisions.single,
+        ),
+        throwsA(apiError('outcome_unknown', outcome: 'unknown')),
+      );
+      expect(answerCalls, 1);
+
+      // Duplicate submission of the SAME original question stays blocked.
+      await expectLater(
+        h.client.answerInteraction(
+          ControlContext.from(h.client.accessState!, liveOld),
+          question: liveOld.questions.single,
+          answers: const {
+            'choice': ['Yes'],
+          },
+          interactionDecision: entryOld.decisions.single,
+        ),
+        throwsA(
+          apiError('control_outcome_unconfirmed', outcome: 'not-dispatched'),
+        ),
+      );
+      expect(answerCalls, 1);
+
+      // 2. Same-boot replacement question reuses (runtimeBootId, turnId,
+      // requestId, method) with a different body. While qOld is STILL pending,
+      // qNew MUST be allowed to submit a real POST /answer.
+      h.liveValue = liveForQuestion(qNew, 8);
+      final liveNew = await h.client.live('s1');
+      final entryNew = liveNew.interactionFor(
+        InteractionKind.question,
+        'q1',
+        'turn-1',
+      )!;
+      final newResult = await h.client.answerInteraction(
+        ControlContext.from(h.client.accessState!, liveNew),
+        question: liveNew.questions.single,
+        answers: const {
+          'choice': ['No'],
+        },
+        interactionDecision: entryNew.decisions.single,
+      );
+      expect(newResult.accepted, isTrue);
+      expect(answerCalls, 2);
+
+      // 3. Reconcile qOld as accepted. Re-submitting qOld must stay blocked as
+      // interaction_already_submitted, while a third distinct replacement body
+      // on the same IDs MUST still submit a real POST /answer.
+      expect(await h.client.reconcilePending(), isEmpty);
+
+      h.liveValue = liveForQuestion(qOld, 9);
+      final liveOldAgain = await h.client.live('s1');
+      final entryOldAgain = liveOldAgain.interactionFor(
+        InteractionKind.question,
+        'q1',
+        'turn-1',
+      )!;
+      await expectLater(
+        h.client.answerInteraction(
+          ControlContext.from(h.client.accessState!, liveOldAgain),
+          question: liveOldAgain.questions.single,
+          answers: const {
+            'choice': ['Yes'],
+          },
+          interactionDecision: entryOldAgain.decisions.single,
+        ),
+        throwsA(
+          apiError('interaction_already_submitted', outcome: 'not-dispatched'),
+        ),
+      );
+      expect(answerCalls, 2);
+
+      h.liveValue = liveForQuestion(qThird, 10);
+      final liveThird = await h.client.live('s1');
+      final entryThird = liveThird.interactionFor(
+        InteractionKind.question,
+        'q1',
+        'turn-1',
+      )!;
+      final thirdResult = await h.client.answerInteraction(
+        ControlContext.from(h.client.accessState!, liveThird),
+        question: liveThird.questions.single,
+        answers: const {
+          'choice': ['Yes'],
+        },
+        interactionDecision: entryThird.decisions.single,
+      );
+      expect(thirdResult.accepted, isTrue);
+      expect(answerCalls, 3);
+    },
+  );
+
+  test(
+    'same-boot replacement approval is not blocked by pending or accepted original approval',
+    () async {
+      JsonMap liveForApproval(String command, int revision) {
+        final baseLive = fixture('live');
+        final baseApproval = jsonObject(
+          (baseLive['approvals']! as List<Object?>).single,
+        );
+        final approval = {...baseApproval, 'command': command};
+        final d = descriptor(
+          kind: 'approval',
+          requestId: 12,
+          revision: revision,
+          decisions: [decision()],
+        );
+        return {
+          ...liveWith([d]),
+          'revision': revision,
+          'approvals': [approval],
+        };
+      }
+
+      var approveCalls = 0;
+      final h = hostWith(
+        const [],
+        live: liveForApproval('echo old', 7),
+        handler: (request) async {
+          if (endpoint(request) == 'approve') {
+            approveCalls++;
+            if (approveCalls == 1) {
+              return response({
+                'code': 'outcome_unknown',
+                'controlOutcome': 'unknown',
+              }, status: 502);
+            }
+            return response({'accepted': true});
+          }
+          return response({
+            'found': true,
+            'requestId': endpoint(request).split('/').last,
+            'operation': 'approve',
+            'sessionId': 's1',
+            'status': 'accepted',
+          });
+        },
+      );
+      addTearDown(h.client.close);
+
+      await h.ready();
+      final liveOld = await h.client.live('s1');
+      await expectLater(
+        h.client.approveInteraction(
+          ControlContext.from(h.client.accessState!, liveOld),
+          approval: liveOld.approvals.single,
+          interactionDecision:
+              liveOld.pendingInteractions.single.decisions.single,
+        ),
+        throwsA(apiError('outcome_unknown', outcome: 'unknown')),
+      );
+      expect(approveCalls, 1);
+
+      // Same-boot replacement approval with different payload succeeds while
+      // original approval receipt is pending.
+      h.liveValue = liveForApproval('echo replacement', 8);
+      final liveNew = await h.client.live('s1');
+      final result = await h.client.approveInteraction(
+        ControlContext.from(h.client.accessState!, liveNew),
+        approval: liveNew.approvals.single,
+        interactionDecision:
+            liveNew.pendingInteractions.single.decisions.single,
+      );
+      expect(result.accepted, isTrue);
+      expect(approveCalls, 2);
+
+      // Reconcile original approval as accepted; original stays blocked while a
+      // third distinct approval succeeds.
+      expect(await h.client.reconcilePending(), isEmpty);
+      h.liveValue = liveForApproval('echo third', 9);
+      final liveThird = await h.client.live('s1');
+      final thirdResult = await h.client.approveInteraction(
+        ControlContext.from(h.client.accessState!, liveThird),
+        approval: liveThird.approvals.single,
+        interactionDecision:
+            liveThird.pendingInteractions.single.decisions.single,
+      );
+      expect(thirdResult.accepted, isTrue);
+      expect(approveCalls, 3);
+    },
+  );
+
+  test(
+    'reconcilePending retains failed receipt for retry and continues reconciling other pending controls',
+    () async {
+      final questions = [
+        {
+          'requestId': 'q-a',
+          'turnId': 'turn-1',
+          'method': 'item/tool/requestUserInput',
+          'supported': true,
+          'questions': [
+            {
+              'id': 'a',
+              'question': 'First?',
+              'options': [
+                {'label': 'Yes'},
+              ],
+              'multiSelect': false,
+              'allowCustom': false,
+            },
+          ],
+        },
+        {
+          'requestId': 'q-b',
+          'turnId': 'turn-1',
+          'method': 'item/tool/requestUserInput',
+          'supported': true,
+          'questions': [
+            {
+              'id': 'b',
+              'question': 'Second?',
+              'options': [
+                {'label': 'No'},
+              ],
+              'multiSelect': false,
+              'allowCustom': false,
+            },
+          ],
+        },
+      ];
+
+      var failFirstReceipt = true;
+      final receiptRequests = <String>[];
+      late String firstRequestId;
+      late String secondRequestId;
+      final h = Harness(
+        live: {...fixture('live'), 'runtimeBootId': 'runtime-1', 'questions': questions},
+        handler: (request) async {
+          if (endpoint(request) == 'answer') {
+            return response({
+              'code': 'outcome_unknown',
+              'controlOutcome': 'unknown',
+            }, status: 502);
+          }
+          if (endpoint(request).startsWith('requests/')) {
+            final id = endpoint(request).split('/').last;
+            receiptRequests.add(id);
+            if (id == firstRequestId && failFirstReceipt) {
+              return response({'code': 'server_busy'}, status: 503);
+            }
+            return response({
+              'found': true,
+              'requestId': id,
+              'operation': 'answer',
+              'sessionId': 's1',
+              'status': 'accepted',
+            });
+          }
+          return response({'accepted': true});
+        },
+      );
+      addTearDown(h.client.close);
+
+      final context = await h.ready();
+      final live = await h.client.live('s1');
+      await expectLater(
+        h.client.answer(
+          context,
+          question: live.questions[0],
+          answers: const {
+            'a': ['Yes'],
+          },
+        ),
+        throwsA(apiError('outcome_unknown', outcome: 'unknown')),
+      );
+      await expectLater(
+        h.client.answer(
+          context,
+          question: live.questions[1],
+          answers: const {
+            'b': ['No'],
+          },
+        ),
+        throwsA(apiError('outcome_unknown', outcome: 'unknown')),
+      );
+      final pendingBefore = await h.client.pendingControls();
+      expect(pendingBefore, hasLength(2));
+      firstRequestId = pendingBefore[0].requestId;
+      secondRequestId = pendingBefore[1].requestId;
+
+      // First receipt fails with 503; second receipt MUST still be reconciled,
+      // and first MUST remain in pendingControls for later retry.
+      final remaining = await h.client.reconcilePending();
+      expect(receiptRequests, [firstRequestId, secondRequestId]);
+      expect(remaining.map((entry) => entry.requestId), [firstRequestId]);
+
+      // Once the host recovers, retrying reconcilePending settles the retained
+      // receipt cleanly.
+      failFirstReceipt = false;
+      expect(await h.client.reconcilePending(), isEmpty);
+    },
+  );
 }

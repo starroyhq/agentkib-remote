@@ -154,7 +154,24 @@ bool isObservedQuestionRecordedInHistory(
   );
 }
 
-/// Live questions that should still appear in the interaction dock.
+/// Pending live approvals that still await a decision (excludes resolved,
+/// dismissed, expired, and handled-elsewhere terminal requests).
+List<Approval> activeLiveApprovals(ConversationController controller) {
+  final live = controller.live;
+  if (live == null) return const [];
+  return [
+    for (final approval in live.approvals)
+      if (!controller.approvalResolved(approval) &&
+          !controller.approvalDismissed(approval) &&
+          !controller.approvalExpired(approval) &&
+          !controller.approvalHandledElsewhere(approval))
+        approval,
+  ];
+}
+
+/// Pending live questions that still await an answer (excludes resolved,
+/// dismissed, expired, handled-elsewhere terminal requests, and observed
+/// terminal questions already recorded in history).
 List<UserQuestionRequest> activeLiveQuestions(
   ConversationController controller,
 ) {
@@ -163,6 +180,9 @@ List<UserQuestionRequest> activeLiveQuestions(
   return [
     for (final question in live.questions)
       if (!controller.questionResolved(question) &&
+          !controller.questionDismissed(question) &&
+          !controller.questionExpired(question) &&
+          !controller.questionHandledElsewhere(question) &&
           !(isObservedTerminalQuestion(live, question) &&
               isObservedQuestionRecordedInHistory(controller.items, question)))
         question,
@@ -170,11 +190,15 @@ List<UserQuestionRequest> activeLiveQuestions(
 }
 
 /// Historical `pending` questionnaire event IDs currently owned by the live
-/// interaction dock, so the same question is not shown twice.
+/// interaction dock (including 5s retained terminal cards), so the same
+/// question is not shown twice.
 Set<String> dockedPendingQuestionIds(ConversationController controller) {
   final live = controller.live;
   final items = controller.items;
-  final questions = activeLiveQuestions(controller);
+  final questions = [
+    ...activeLiveQuestions(controller),
+    ...controller.retainedTerminalQuestions,
+  ];
   if (live == null || questions.isEmpty || items.isEmpty) return const {};
   final docked = <String>{};
   for (final request in questions) {

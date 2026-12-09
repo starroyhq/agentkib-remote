@@ -2,6 +2,8 @@ import 'dart:ui';
 
 import 'package:agentkib_client/agentkib_client.dart';
 
+import '../core/strings.dart';
+
 /// Normalized locale bucket shared with desktop `project-agent-reasons.ts`.
 enum ProjectAgentLocale { zhCn, zhHant, jaJp, enUs }
 
@@ -449,9 +451,22 @@ String? _extractReasonFromMessage(String message) {
 /// Short localized phrase for a Project Agent / Worker reason code.
 /// Unknown reasons always fall back to "操作未完成" / localized equivalent.
 String projectAgentReasonPhrase(Locale locale, String? reason) {
-  final dict = _phrases[normalizeProjectAgentLocale(locale)]!;
+  final norm = normalizeProjectAgentLocale(locale);
+  final dict = _phrases[norm]!;
   final key = _normalizeReasonKey(reason);
   if (key == null) return dict['unknown']!;
+  if (key == AgentKibRemoteContract.remoteErrorCodes['operationBusy']!) {
+    final arbLocale = switch (norm) {
+      ProjectAgentLocale.zhCn => const Locale('zh'),
+      ProjectAgentLocale.zhHant => const Locale.fromSubtags(
+        languageCode: 'zh',
+        scriptCode: 'Hant',
+      ),
+      ProjectAgentLocale.jaJp => const Locale('ja'),
+      ProjectAgentLocale.enUs => const Locale('en'),
+    };
+    return lookupAppLocalizations(arbLocale).requestBusy;
+  }
   return dict[key] ?? dict['unknown']!;
 }
 

@@ -1,0 +1,8 @@
+# Upstream-generated protocol constants are copied byte-for-byte from desktop
+# `packages/runtime-protocol/generated/remote_protocol.g.dart`, where empty JSON
+# schema arrays serialize as `[]`. Keep strict-inference on all hand-written
+# package code while ignoring collection-literal inference warnings here.
+include: ../../../analysis_options.yaml
+analyzer:
+  errors:
+    inference_failure_on_collection_literal: ignore

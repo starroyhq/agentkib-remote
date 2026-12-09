@@ -94,9 +94,14 @@ class _ApprovalSheetState extends State<_ApprovalSheet> {
   bool _requestOpen = false;
   PendingInteraction? _initialInteraction;
   bool _ended = false;
+  bool _handledElsewhere = false;
   @override
   void initState() {
     super.initState();
+    _handledElsewhere = widget.controller.approvalHandledElsewhere(
+      widget.approval,
+    );
+    if (_handledElsewhere) _ended = true;
     // Capture the version when the sheet opens, before a live update.
     _initialInteraction = widget.controller.approvalInteraction(
       widget.approval,
@@ -124,7 +129,10 @@ class _ApprovalSheetState extends State<_ApprovalSheet> {
       final interaction = controller.approvalInteraction(approval);
       final choices = choicesForApproval(controller, approval);
       final fresh = approvalCardState(controller, approval, choices);
-      if (fresh == RequestCardState.expired ||
+      if (fresh == RequestCardState.handledElsewhere) {
+        _handledElsewhere = true;
+        _ended = true;
+      } else if (fresh == RequestCardState.expired ||
           controller.approvalResolved(approval) ||
           !sameJson(
             _initialInteraction?.binding.json,
@@ -132,8 +140,14 @@ class _ApprovalSheetState extends State<_ApprovalSheet> {
           )) {
         _ended = true;
       }
-      final state = _ended ? RequestCardState.expired : fresh;
+      final state =
+          _handledElsewhere || fresh == RequestCardState.handledElsewhere
+          ? RequestCardState.handledElsewhere
+          : _ended
+          ? RequestCardState.expired
+          : fresh;
       final current =
+          !_ended &&
           (state == RequestCardState.pending ||
               state == RequestCardState.notDelivered) &&
           controller.approvalCurrent(approval);

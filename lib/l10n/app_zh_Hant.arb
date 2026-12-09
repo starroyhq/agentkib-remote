@@ -1159,5 +1159,6 @@
   "advancedEffortTitle": "進階",
   "composerSpeed": "速度",
   "showMoreSessions": "顯示更多",
-  "showFewerSessions": "收合"
+  "showFewerSessions": "收合",
+  "requestBusy": "暫時忙碌"
 }

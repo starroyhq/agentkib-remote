@@ -35,6 +35,7 @@ abstract final class AgentKibRemoteContract {
       "projectAgentTeamTemplateVersion": 1,
       "taskSummaryVersion": 1,
       "sendAdmissionVersion": 1,
+      "sendQueueVersion": 1,
       "approvalRulesVersion": 1,
       "approvalAuditVersion": 1,
       "pushPolicyVersion": 2,
@@ -57,6 +58,7 @@ abstract final class AgentKibRemoteContract {
     "projectAgentTeamTemplateVersion": 1,
     "taskSummaryVersion": 1,
     "sendAdmissionVersion": 1,
+    "sendQueueVersion": 1,
     "approvalRulesVersion": 1,
     "approvalAuditVersion": 1,
     "pushPolicyVersion": 2,
@@ -86,6 +88,7 @@ abstract final class AgentKibRemoteContract {
       "projectAgentTeamTemplateVersion": "projectAgentTeamTemplateVersion",
       "taskSummaryVersion": "taskSummaryVersion",
       "sendAdmissionVersion": "sendAdmissionVersion",
+      "sendQueueVersion": "sendQueueVersion",
       "approvalRulesVersion": "approvalRulesVersion",
       "approvalAuditVersion": "approvalAuditVersion",
       "pushPolicyVersion": "pushPolicyVersion",
@@ -94,6 +97,8 @@ abstract final class AgentKibRemoteContract {
       "answerNotesVersion": "answerNotesVersion",
       "push": "push",
       "historySearch": "historySearch",
+      "sessionHistoryOutline": "sessionHistoryOutline",
+      "sessionSummary": "sessionSummary",
       "accountLogin": "accountLogin",
       "disabledSessionProviders": "disabledSessionProviders",
       "directConnection": "directConnection",
@@ -260,6 +265,74 @@ abstract final class AgentKibRemoteContract {
   static const remoteControlOutcomes = {
     "notDispatched": "not-dispatched",
     "unknown": "unknown",
+  };
+
+  static const remoteSendQueueContract = {
+    "operations": [
+      "send",
+      "queue-add",
+    ],
+    "requestFields": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "allowQueue": {
+          "const": true,
+          "description": "Opt in only when access advertises sendQueueVersion 1. Omission keeps the existing send behavior.",
+        },
+      },
+    },
+    "queuedAck": {
+      "type": "object",
+      "required": [
+        "requestId",
+        "accepted",
+        "completed",
+        "status",
+        "queuedSubmission",
+      ],
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "description": "Original client request ID, also used to reconcile or replay this acknowledgement.",
+        },
+        "accepted": {
+          "const": true,
+        },
+        "completed": {
+          "const": false,
+        },
+        "status": {
+          "const": "queued",
+          "description": "The host durably owns the input. No native dispatch has been confirmed.",
+        },
+        "queuedSubmission": {
+          "type": "object",
+          "required": [
+            "id",
+            "clientUserMessageId",
+            "status",
+          ],
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1,
+            },
+            "clientUserMessageId": {
+              "type": "string",
+              "description": "Matches the original client request ID, not the future dispatch attempt.",
+            },
+            "requestId": {
+              "type": "string",
+            },
+            "status": {
+              "const": "pending",
+            },
+          },
+        },
+      },
+    },
   };
 
   static const remoteNotificationPolicyContract = {
@@ -1305,6 +1378,120 @@ abstract final class AgentKibRemoteContract {
     },
   };
 
+  static const remoteProjectAgentTransferContract = {
+    "operation": "lead-transfer",
+    "feature": "lead-transfer",
+    "revisionField": "transferRevision",
+    "route": "managedProjectAgent",
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "operation",
+        "sessionId",
+        "targetSessionId",
+        "requestId",
+        "expectedRevision",
+        "expectedLeadCreatedAt",
+      ],
+      "properties": {
+        "operation": {
+          "const": "lead-transfer",
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+        },
+        "targetSessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+        },
+        "requestId": {
+          "type": "string",
+          "format": "uuid",
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 1,
+        },
+        "expectedLeadCreatedAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+        },
+      },
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "accepted",
+        "completed",
+        "controlOutcome",
+        "requestId",
+        "sessionId",
+        "targetSessionId",
+        "revision",
+        "createdAt",
+      ],
+      "properties": {
+        "accepted": {
+          "const": true,
+        },
+        "completed": {
+          "const": true,
+        },
+        "controlOutcome": {
+          "const": "accepted",
+        },
+        "requestId": {
+          "type": "string",
+          "format": "uuid",
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+        },
+        "targetSessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1,
+        },
+        "createdAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+        },
+      },
+    },
+    "revision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "revision",
+        "createdAt",
+      ],
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "minimum": 1,
+        },
+        "createdAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+        },
+      },
+    },
+  };
+
   static const remoteProjectAgentReviewsContract = {
     "container": "lead",
     "field": "reviews",
@@ -2084,6 +2271,31 @@ abstract final class AgentKibRemoteContract {
         "description": "Explicit mark when the host advertises readStateMarkVersion 1. Omit for automatic acknowledgement.",
       },
     },
+  };
+
+  static const remoteSessionActivitiesContract = {
+    "container": "live",
+    "field": "activities",
+    "legacyField": "subagents",
+    "optional": true,
+    "kinds": [
+      "background-task",
+      "subagent",
+      "terminal",
+    ],
+    "activeStatuses": [
+      "starting",
+      "running",
+      "waiting-input",
+      "waiting-approval",
+    ],
+    "finishedStatuses": [
+      "completed",
+      "failed",
+      "stopped",
+    ],
+    "unprovenStatus": "unknown",
+    "unnamedTitle": "",
   };
 
   static const remoteSessionStateContract = {
@@ -3277,6 +3489,57 @@ abstract final class AgentKibRemoteContract {
     "cacheBytes": 33554432,
   };
 
+  static const remoteSessionHistoryProjectionContract = {
+    "outline": {
+      "path": "/history/outline",
+      "method": "GET",
+      "lan": true,
+      "capability": "sessionHistoryOutline",
+      "feature": "historyOutline",
+      "userPreview": {
+        "lines": 2,
+        "characters": 200,
+      },
+      "assistantPreview": {
+        "lines": 3,
+        "characters": 300,
+      },
+    },
+    "summary": {
+      "path": "/history/summary",
+      "method": "GET",
+      "lan": true,
+      "capability": "sessionSummary",
+      "features": {
+        "changes": "historyChanges",
+        "sources": "historySources",
+      },
+      "sourceKinds": [
+        "image",
+        "link",
+        "search",
+      ],
+      "rootStatuses": [
+        "outside-git",
+        "missing",
+      ],
+    },
+    "pageRows": 200,
+    "cursorBytes": 1024,
+    "jumpCursorPrefix": "ho1-",
+    "unavailableError": "history-projection-unavailable",
+    "staleError": "history-source-stale",
+    "warnings": [
+      "scan-budget-exceeded",
+      "history-partial",
+      "edit-result-unverified",
+      "shell-edits-untracked",
+      "branched-edits-untracked",
+      "subagent-history-partial",
+      "source-records-partial",
+    ],
+  };
+
   static const remoteRouteBase = "/api/web/v1";
 
   static const remoteRoute = {
@@ -3962,6 +4225,7 @@ abstract final class AgentKibRemoteContract {
     "historyReadFailed": "history-read-failed",
     "historyReadMissing": "history-read-missing",
     "historySourceUnavailable": "history-source-unavailable",
+    "historyProjectionUnavailable": "history-projection-unavailable",
     "imageChanged": "image_changed",
     "imageTooLarge": "image_too_large",
     "imageUnavailable": "image_unavailable",
@@ -3969,6 +4233,7 @@ abstract final class AgentKibRemoteContract {
     "incompatibleProtocol": "incompatible_protocol",
     "interactionDecisionUnavailable": "interaction_decision_unavailable",
     "interactionExpired": "interaction_expired",
+    "interactionHandledElsewhere": "interaction-handled-elsewhere",
     "interactionNoLongerPending": "interaction-no-longer-pending",
     "interactionNotActionable": "interaction-not-actionable",
     "interactionStateChanged": "interaction-state-changed",
@@ -4040,6 +4305,7 @@ abstract final class AgentKibRemoteContract {
     "leadNotControllable": "lead-not-controllable",
     "leadRequiresManagedClaude": "lead-requires-managed-claude",
     "leadToolsUnavailable": "lead-tools-unavailable",
+    "leadTransferred": "lead-transferred",
     "leadUnavailable": "lead-unavailable",
     "livePreviewCrossSite": "live_preview_cross_site",
     "livePreviewDenied": "live_preview_denied",
@@ -4157,6 +4423,7 @@ abstract final class AgentKibRemoteContract {
     "sessionPinBusy": "session_pin_busy",
     "sessionPinUnavailable": "session_pin_unavailable",
     "sessionReleased": "session-released",
+    "sessionRetiring": "session-retiring",
     "sessionUnknown": "session_unknown",
     "sessionUnavailable": "session-unavailable",
     "sessionWorkspaceMismatch": "session_workspace_mismatch",
@@ -6776,6 +7043,18 @@ abstract final class AgentKibRemoteContract {
         "detail": "history-source-unavailable",
       },
     },
+    "historyProjectionUnavailable": {
+      "code": "history-projection-unavailable",
+      "retry": "after-user-action",
+      "http": {
+        "status": 404,
+      },
+      "ipc": {
+        "kind": "rpc",
+        "rpcCode": -32000,
+        "detail": "history-projection-unavailable",
+      },
+    },
     "imageChanged": {
       "code": "image_changed",
       "retry": "after-refresh",
@@ -6856,6 +7135,17 @@ abstract final class AgentKibRemoteContract {
       "retry": "after-refresh",
       "http": {
         "status": 409,
+      },
+      "ipc": {
+        "kind": "none",
+      },
+    },
+    "interactionHandledElsewhere": {
+      "code": "interaction-handled-elsewhere",
+      "retry": "after-refresh",
+      "http": {
+        "status": 409,
+        "reasonFor": "interaction_expired",
       },
       "ipc": {
         "kind": "none",
@@ -7615,6 +7905,18 @@ abstract final class AgentKibRemoteContract {
         "kind": "rpc",
         "rpcCode": -32000,
         "detail": "lead-tools-unavailable",
+      },
+    },
+    "leadTransferred": {
+      "code": "lead-transferred",
+      "retry": "after-user-action",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "rpc",
+        "rpcCode": -32000,
+        "detail": "lead-transferred",
       },
     },
     "leadUnavailable": {
@@ -8838,6 +9140,18 @@ abstract final class AgentKibRemoteContract {
         "kind": "result",
         "field": "reason",
         "reason": "session-released",
+      },
+    },
+    "sessionRetiring": {
+      "code": "session-retiring",
+      "retry": "after-refresh",
+      "http": {
+        "status": 409,
+      },
+      "ipc": {
+        "kind": "result",
+        "field": "reason",
+        "reason": "session-retiring",
       },
     },
     "sessionUnknown": {

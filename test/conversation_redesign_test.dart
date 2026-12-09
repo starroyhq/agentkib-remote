@@ -356,14 +356,17 @@ void main() {
       expect(find.text('Run a command'), findsOneWidget);
       expect(find.text('item/commandExecution/requestApproval'), findsNothing);
       expect(find.text('flutter build ios'), findsOneWidget);
-      await tester.ensureVisible(find.text('Allow once'));
-      await tester.tap(find.text('Allow once'));
-      await tester.pumpAndSettle();
-      // The card sends only the one-time grant.
-      expect(client.approvals, [('accept', false)]);
       await tester.tap(find.byKey(const ValueKey('conversation-status')));
       await tester.pumpAndSettle();
       expect(find.byType(InteractionScreen), findsOneWidget);
+      Navigator.of(tester.element(find.byType(InteractionScreen))).pop();
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Allow once'));
+      await tester.tap(find.text('Allow once'));
+      await tester.pumpAndSettle();
+      // The card sends only the one-time grant and clears the waiting strip.
+      expect(client.approvals, [('accept', false)]);
+      expect(find.byKey(const ValueKey('conversation-status')), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );

@@ -555,6 +555,32 @@ void main() {
       );
     },
   );
+
+  test(
+    'generated contract and fixture stay synced with upstream sendQueueVersion, outline/summary, and interactionHandledElsewhere',
+    () {
+      expect(features['sendQueueVersion'], 1);
+      final accessCapabilities = jsonObject(capabilities['access']);
+      expect(accessCapabilities['sessionHistoryOutline'], 'sessionHistoryOutline');
+      expect(accessCapabilities['sessionSummary'], 'sessionSummary');
+      expect(
+        AgentKibRemoteContract.remoteErrorCodes['interactionHandledElsewhere'],
+        'interaction-handled-elsewhere',
+      );
+      final errors = jsonObject(fixture['errors']);
+      expect(
+        jsonObject(jsonObject(errors['interactionHandledElsewhere'])['http']),
+        {
+          'status': 409,
+          'body': {
+            'error': 'interaction_expired',
+            'reason': 'interaction-handled-elsewhere',
+          },
+        },
+      );
+      expect(jsonObject(fixture['sendQueue']), isNotEmpty);
+    },
+  );
 }
 
 void _expectIpc(JsonMap spec, Object? sample, String code, String name) {

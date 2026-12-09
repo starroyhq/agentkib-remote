@@ -2371,6 +2371,10 @@
   "composerSpeed": "Speed",
   "showMoreSessions": "Show more",
   "showFewerSessions": "Show less",
+  "requestBusy": "Temporarily busy",
+  "@requestBusy": {
+    "description": "Short message when the computer refuses a request with operation_busy."
+  },
   "@capsuleSubagentsCount": {
     "placeholders": {
       "count": {
