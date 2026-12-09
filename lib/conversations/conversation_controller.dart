@@ -703,7 +703,8 @@ class ConversationController extends ChangeNotifier {
 
   // Only native request identities are kept. Answers and approval parameters
   // never become part of a receipt record.
-  final _finishedInteractions = <(String, Object, String)>{};
+  final _finishedInteractions =
+      <(String, Object, String), List<({Object? bootId, JsonMap? json})>>{};
   final _expiredInteractions =
       <(String, Object, String), ({(int, Object?) binding, JsonMap json})>{};
   final _handledElsewhereInteractions =
@@ -724,19 +725,35 @@ class ConversationController extends ChangeNotifier {
       })>{};
   final _dismissedTerminalInteractions =
       <(String, Object, String), ({Object? bootId, JsonMap json})>{};
-  final _notDeliveredInteractions = <(String, Object, String)>{};
+  final _notDeliveredInteractions =
+      <(String, Object, String), ({Object? bootId, JsonMap? json})>{};
   final _interactionReceipts =
-      <(String, Object, String), ({String id, bool unconfirmed})>{};
+      <
+        String,
+        ({
+          (String, Object, String) key,
+          String id,
+          (int, Object?) binding,
+          JsonMap? json,
+          bool unconfirmed,
+        })
+      >{};
   bool get hasUncertainInteraction => _interactionReceipts.isNotEmpty;
   String? get interactionReceiptId =>
       _interactionReceipts.values.lastOrNull?.id;
   Set<String> get visibleInteractionReceiptIds => {
     for (final approval in live?.approvals ?? const <Approval>[])
-      if (_interactionReceipts[('approve', approval.requestId, approval.turnId)]
+      if (_matchingInteractionReceipt(
+            ('approve', approval.requestId, approval.turnId),
+            approval: approval,
+          )
           case final receipt?)
         receipt.id,
     for (final question in live?.questions ?? const <UserQuestionRequest>[])
-      if (_interactionReceipts[('answer', question.requestId, question.turnId)]
+      if (_matchingInteractionReceipt(
+            ('answer', question.requestId, question.turnId),
+            question: question,
+          )
           case final receipt?)
         receipt.id,
   };
@@ -3899,13 +3916,83 @@ class ConversationController extends ChangeNotifier {
   bool questionPending(UserQuestionRequest value) =>
       live?.questions.any((item) => sameJson(item.json, value.json)) == true;
 
-  bool approvalResolved(Approval value) => _finishedInteractions.contains((
-    'approve',
-    value.requestId,
-    value.turnId,
-  ));
-  bool questionResolved(UserQuestionRequest value) =>
-      _finishedInteractions.contains(('answer', value.requestId, value.turnId));
+  void _markInteractionFinished(
+    (String, Object, String) key,
+    Object? bootId,
+    JsonMap? json,
+  ) {
+    final list = _finishedInteractions.putIfAbsent(key, () => []);
+    final alreadyRecorded = list.any(
+      (entry) =>
+          entry.bootId == bootId &&
+          ((entry.json == null && json == null) ||
+              (entry.json != null && json != null && sameJson(entry.json!, json))),
+    );
+    if (!alreadyRecorded) {
+      list.add((bootId: bootId, json: json));
+    }
+  }
+
+  bool _isInteractionFinished(
+    (String, Object, String) key, {
+    Approval? approval,
+    UserQuestionRequest? question,
+  }) {
+    final entries = _finishedInteractions[key];
+    final current = live;
+    if (entries == null || current == null) return false;
+    final currentBoot = _liveBootId(
+      current,
+      approval: approval,
+      question: question,
+    );
+    final requestJson = approval?.json ?? question?.json;
+    return entries.any(
+      (entry) =>
+          entry.bootId == currentBoot &&
+          (entry.json == null ||
+              (requestJson != null && sameJson(entry.json!, requestJson))),
+    );
+  }
+
+  ({
+    (String, Object, String) key,
+    String id,
+    (int, Object?) binding,
+    JsonMap? json,
+    bool unconfirmed,
+  })?
+  _matchingInteractionReceipt(
+    (String, Object, String) key, {
+    Approval? approval,
+    UserQuestionRequest? question,
+  }) {
+    final current = live;
+    if (current == null || _interactionReceipts.isEmpty) return null;
+    final currentBoot = _liveBootId(
+      current,
+      approval: approval,
+      question: question,
+    );
+    final requestJson = approval?.json ?? question?.json;
+    for (final receipt in _interactionReceipts.values) {
+      if (receipt.key != key || receipt.binding.$2 != currentBoot) continue;
+      if (receipt.json == null ||
+          (requestJson != null && sameJson(receipt.json!, requestJson))) {
+        return receipt;
+      }
+    }
+    return null;
+  }
+
+  bool approvalResolved(Approval value) => _isInteractionFinished(
+    ('approve', value.requestId, value.turnId),
+    approval: value,
+  );
+  bool questionResolved(UserQuestionRequest value) => _isInteractionFinished(
+    ('answer', value.requestId, value.turnId),
+    question: value,
+  );
   List<Approval> get retainedTerminalApprovals => [
     for (final entry in _retainedApprovals.values)
       if (_bindingMatchesCurrentLive(entry.binding, approval: entry.request))
@@ -4000,41 +4087,64 @@ class ConversationController extends ChangeNotifier {
         sameJson(recorded.json, value.json);
   }
 
-  bool approvalNotDelivered(Approval value) => _notDeliveredInteractions
-      .contains(('approve', value.requestId, value.turnId));
-  bool questionNotDelivered(UserQuestionRequest value) =>
-      _notDeliveredInteractions.contains((
-        'answer',
-        value.requestId,
-        value.turnId,
-      ));
+  bool approvalNotDelivered(Approval value) {
+    final recorded =
+        _notDeliveredInteractions[('approve', value.requestId, value.turnId)];
+    final current = live;
+    return recorded != null &&
+        current != null &&
+        recorded.bootId == _liveBootId(current, approval: value) &&
+        (recorded.json == null || sameJson(recorded.json!, value.json));
+  }
+
+  bool questionNotDelivered(UserQuestionRequest value) {
+    final recorded =
+        _notDeliveredInteractions[('answer', value.requestId, value.turnId)];
+    final current = live;
+    return recorded != null &&
+        current != null &&
+        recorded.bootId == _liveBootId(current, question: value) &&
+        (recorded.json == null || sameJson(recorded.json!, value.json));
+  }
 
   void clearQuestionNotDelivered(UserQuestionRequest value) {
-    if (_notDeliveredInteractions.remove((
-      'answer',
-      value.requestId,
-      value.turnId,
-    ))) {
+    final key = ('answer', value.requestId, value.turnId);
+    final recorded = _notDeliveredInteractions[key];
+    final current = live;
+    if (recorded != null &&
+        current != null &&
+        recorded.bootId == _liveBootId(current, question: value) &&
+        (recorded.json == null || sameJson(recorded.json!, value.json))) {
+      _notDeliveredInteractions.remove(key);
       _changed();
     }
   }
 
-  bool approvalChecking(Approval value) => _interactionReceipts.containsKey((
-    'approve',
-    value.requestId,
-    value.turnId,
-  ));
-  bool questionChecking(UserQuestionRequest value) => _interactionReceipts
-      .containsKey(('answer', value.requestId, value.turnId));
+  bool approvalChecking(Approval value) =>
+      _matchingInteractionReceipt(
+        ('approve', value.requestId, value.turnId),
+        approval: value,
+      ) !=
+      null;
+  bool questionChecking(UserQuestionRequest value) =>
+      _matchingInteractionReceipt(
+        ('answer', value.requestId, value.turnId),
+        question: value,
+      ) !=
+      null;
   bool approvalUnconfirmed(Approval value) {
-    final entry =
-        _interactionReceipts[('approve', value.requestId, value.turnId)];
+    final entry = _matchingInteractionReceipt(
+      ('approve', value.requestId, value.turnId),
+      approval: value,
+    );
     return entry != null && entry.unconfirmed && !_reconciling;
   }
 
   bool questionUnconfirmed(UserQuestionRequest value) {
-    final entry =
-        _interactionReceipts[('answer', value.requestId, value.turnId)];
+    final entry = _matchingInteractionReceipt(
+      ('answer', value.requestId, value.turnId),
+      question: value,
+    );
     return entry != null && entry.unconfirmed && !_reconciling;
   }
 
@@ -4107,11 +4217,12 @@ class ConversationController extends ChangeNotifier {
         // Local guard thrown by AgentKibClient._control when this device already
         // got the same interaction accepted via another entry (not a remote error).
         const localAlreadySubmitted = 'interaction_already_submitted';
+        final requestJson = approval?.json ?? question?.json;
         _notDeliveredInteractions.remove(key);
         try {
           final result = await action(context);
           if (valid && result.accepted) {
-            _finishedInteractions.add(key);
+            _markInteractionFinished(key, binding.$2, requestJson);
             _notDeliveredInteractions.remove(key);
           }
           return result;
@@ -4124,11 +4235,34 @@ class ConversationController extends ChangeNotifier {
             approval: approval,
             question: question,
           );
-          if (valid && !matchesLive) {
-            // Discard stale refusals whose boot or request body no longer
-            // matches the current live interaction so neither a ghost card nor
-            // a session-level error banner appears next to a new request, while
-            // still letting _runOperation complete its normal cleanup.
+          if (valid && error.outcomeUnknown) {
+            if (error.requestId != null) {
+              _interactionReceipts[error.requestId!] = (
+                key: key,
+                id: error.requestId!,
+                binding: binding,
+                json: requestJson,
+                unconfirmed: false,
+              );
+            }
+            if (watch && !connectionRestoring) _controlRefresh = true;
+            if (!matchesLive) {
+              // Keep background receipt reconciliation running for the original
+              // action/binding without surfacing an error banner or applying
+              // old receipt state to a newer request reusing the same IDs.
+              suppressErrorRecord = true;
+              return ControlResult.fromJson(const {'accepted': false});
+            }
+            rethrow;
+          }
+          final isExplicitTerminal =
+              error.code == interactionExpired ||
+              error.code == localAlreadySubmitted ||
+              error.controlOutcome == notDispatched;
+          if (valid && !matchesLive && isExplicitTerminal) {
+            // Suppress display of explicit stale terminal refusals whose boot
+            // or request body no longer matches the current live interaction,
+            // while letting _runOperation complete its normal cleanup.
             suppressErrorRecord = true;
             return ControlResult.fromJson(const {'accepted': false});
           }
@@ -4143,16 +4277,13 @@ class ConversationController extends ChangeNotifier {
             );
           } else if (valid && error.code == localAlreadySubmitted) {
             suppressErrorRecord = true;
-            _finishedInteractions.add(key);
+            _markInteractionFinished(key, binding.$2, requestJson);
             _notDeliveredInteractions.remove(key);
-          } else if (valid && error.outcomeUnknown && error.requestId != null) {
-            _interactionReceipts[key] = (
-              id: error.requestId!,
-              unconfirmed: false,
-            );
-            if (watch && !connectionRestoring) _controlRefresh = true;
           } else if (valid && error.controlOutcome == notDispatched) {
-            _notDeliveredInteractions.add(key);
+            _notDeliveredInteractions[key] = (
+              bootId: binding.$2,
+              json: requestJson,
+            );
           }
           rethrow;
         }
@@ -4172,13 +4303,19 @@ class ConversationController extends ChangeNotifier {
     Object? firstError;
     for (final entry in _interactionReceipts.entries.toList()) {
       if (!_current(epoch)) return;
-      final key = entry.key;
+      final receiptId = entry.key;
       final checking = entry.value;
       void markUnconfirmed() {
         if (_current(epoch) &&
-            _interactionReceipts[key] == checking &&
+            _interactionReceipts[receiptId] == checking &&
             !checking.unconfirmed) {
-          _interactionReceipts[key] = (id: checking.id, unconfirmed: true);
+          _interactionReceipts[receiptId] = (
+            key: checking.key,
+            id: checking.id,
+            binding: checking.binding,
+            json: checking.json,
+            unconfirmed: true,
+          );
           _changed();
         }
       }
@@ -4191,7 +4328,7 @@ class ConversationController extends ChangeNotifier {
         firstError ??= e;
         continue;
       }
-      if (!_current(epoch) || _interactionReceipts[key] != checking) {
+      if (!_current(epoch) || _interactionReceipts[receiptId] != checking) {
         continue;
       }
       if (!receipt.found || receipt.requestId != checking.id) {
@@ -4199,22 +4336,26 @@ class ConversationController extends ChangeNotifier {
         continue;
       }
       if (receipt.isLegacyPrepared) {
-        _interactionReceipts.remove(key);
+        _interactionReceipts.remove(receiptId);
         _changed();
         continue;
       }
       if (receipt.sessionId != session.id ||
-          receipt.operation != key.$1 ||
+          receipt.operation != checking.key.$1 ||
           receipt.json['recovery'] != null) {
         markUnconfirmed();
         continue;
       }
       if (receipt.status == 'accepted') {
-        _finishedInteractions.add(key);
-        _interactionReceipts.remove(key);
+        _markInteractionFinished(
+          checking.key,
+          checking.binding.$2,
+          checking.json,
+        );
+        _interactionReceipts.remove(receiptId);
         _changed();
       } else if (receipt.status == 'not-dispatched') {
-        _interactionReceipts.remove(key);
+        _interactionReceipts.remove(receiptId);
         _changed();
       } else {
         markUnconfirmed();

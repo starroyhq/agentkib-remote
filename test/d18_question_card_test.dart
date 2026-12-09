@@ -89,8 +89,11 @@ class _QuestionStateClient extends FakeHostClient {
 
   Future<ControlResult> Function()? onAnswer;
   Future<ControlResult> Function()? onApprove;
+  Future<ControlReceipt> Function(String requestId)? onReceipt;
   int answerCalls = 0;
   int approveCalls = 0;
+  int reconcilePendingCalls = 0;
+  final receiptReads = <String>[];
 
   @override
   Future<ControlResult> answer(
@@ -120,6 +123,19 @@ class _QuestionStateClient extends FakeHostClient {
     approveCalls++;
     if (onApprove != null) return onApprove!();
     return ControlResult.fromJson({'accepted': true});
+  }
+
+  @override
+  Future<ControlReceipt> receipt(String requestId) async {
+    receiptReads.add(requestId);
+    if (onReceipt != null) return onReceipt!(requestId);
+    return ControlReceipt.fromJson({'found': false, 'requestId': requestId});
+  }
+
+  @override
+  Future<List<PendingControl>> reconcilePending() async {
+    reconcilePendingCalls++;
+    return super.reconcilePending();
   }
 }
 
@@ -2075,6 +2091,243 @@ void main() {
           ),
           findsNothing,
         );
+
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+
+    testWidgets(
+      'late outcome_unknown with requestId after same-boot question replacement still reconciles original receipt automatically without applying old state to new question',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        Map<String, Object?> makeQuestion(String prompt, String optionLabel) =>
+            {
+              'requestId': 'req-rcpt-reused',
+              'turnId': 'turn-rcpt-reused',
+              'method': 'claude/AskUserQuestion',
+              'supported': true,
+              'questions': [
+                {
+                  'id': 'item-rcpt',
+                  'header': '确认',
+                  'question': prompt,
+                  'multiSelect': false,
+                  'allowCustom': false,
+                  'options': [
+                    {'label': optionLabel},
+                    {'label': '取消'},
+                  ],
+                },
+              ],
+            };
+
+        final qOld = makeQuestion('同启动旧题一？', '旧选项一');
+        final qNew = makeQuestion('同启动新题二？', '新选项二');
+        final qThird = makeQuestion('同启动新题三？', '新选项三');
+
+        late _QuestionStateClient client;
+        final host = HostRepository(
+          MemorySecrets(),
+          clientFactory: (conn, _, _) {
+            client = _QuestionStateClient(conn)
+              ..state = LiveState.fromJson({
+                ...idleLive(10).json,
+                'runtimeBootId': 'boot-rcpt',
+                'status': 'waiting-input',
+                'turnId': 'turn-rcpt-reused',
+                'questions': [qOld],
+              });
+            return client;
+          },
+        );
+        await host.connect('https://d18-rcpt.example.test', name: 'Mac');
+        final session = testSession(agent: 'claude-code');
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              secretStoreProvider.overrideWithValue(MemorySecrets()),
+              hostProvider.overrideWith((_) => host),
+              preferencesProvider.overrideWith(
+                (_) => Preferences()..locale = const Locale('zh'),
+              ),
+            ],
+            child: MaterialApp(
+              locale: const Locale('zh'),
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              theme: buildAppTheme(Brightness.light),
+              builder: (_, child) => LiquidGlassTheme(
+                data: const LiquidGlassThemeData(
+                  reduceTransparency: true,
+                  reduceMotion: true,
+                ),
+                child: child!,
+              ),
+              home: ConversationScreen(session: session),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        client.ready();
+        await tester.pumpAndSettle();
+
+        var seq = 0;
+        void pushLive(LiveState nextLive) {
+          seq++;
+          client.state = nextLive;
+          client.updates.add(
+            ConversationUpdate(
+              state: ConversationState(
+                sessionId: session.id,
+                live: nextLive,
+                items: client.page.events,
+                seq: seq,
+                cursor: 'cur-$seq',
+                ready: true,
+              ),
+              event: HostEvent(
+                type: 'session-event',
+                data: {
+                  'sessionId': session.id,
+                  'epoch': 'epoch-$seq',
+                  'seq': seq,
+                  'cursor': 'cur-$seq',
+                  'type': 'state',
+                  'payload': {'live': nextLive.json},
+                },
+              ),
+            ),
+          );
+        }
+
+        // 1. Submit qOld (in-flight), then replace with qNew on the SAME boot
+        // reusing requestId/turnId.
+        final inflightOld = Completer<ControlResult>();
+        client.onAnswer = () => inflightOld.future;
+        final receiptCheck = Completer<ControlReceipt>();
+        client.onReceipt = (requestId) => receiptCheck.future;
+
+        await tester.tap(find.byKey(const ValueKey('question-option-item-rcpt-0')));
+        await tester.pump();
+        await tester.tap(find.byKey(const ValueKey('question-submit')));
+        await tester.pump();
+        expect(client.answerCalls, 1);
+
+        pushLive(
+          LiveState.fromJson({
+            ...idleLive(11).json,
+            'runtimeBootId': 'boot-rcpt',
+            'status': 'waiting-input',
+            'turnId': 'turn-rcpt-reused',
+            'questions': [qNew],
+          }),
+        );
+        await tester.pump();
+        await tester.pump();
+        expect(find.text('同启动新题二？'), findsOneWidget);
+
+        // Late outcome_unknown with requestId arrives for qOld.
+        inflightOld.completeError(
+          ApiException(
+            'network_timeout',
+            controlOutcome:
+                AgentKibRemoteContract.remoteControlOutcomes['unknown']!,
+            requestId: 'rcpt-old-1',
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 10));
+        await tester.pump();
+
+        // Automatic background reconciliation MUST start for 'rcpt-old-1' with
+        // ZERO automatic answer replays, while qNew stays clean & interactive
+        // (no checking spinner, no unconfirmed tag, no body ErrorNotice).
+        expect(client.receiptReads, contains('rcpt-old-1'));
+        expect(client.answerCalls, 1);
+        expect(find.text('同启动新题二？'), findsOneWidget);
+        expect(find.text('正在核对结果…'), findsNothing);
+        expect(find.text('结果未确认'), findsNothing);
+        expect(find.byType(ErrorNotice), findsNothing);
+
+        // Even when the original receipt resolves as 'accepted', that finished
+        // status belongs ONLY to qOld and must NOT hide or disable qNew!
+        receiptCheck.complete(
+          ControlReceipt.fromJson({
+            'found': true,
+            'requestId': 'rcpt-old-1',
+            'sessionId': session.id,
+            'operation': 'answer',
+            'status': 'accepted',
+          }),
+        );
+        await tester.pump();
+        await tester.pump();
+        expect(client.reconcilePendingCalls, greaterThanOrEqualTo(1));
+        expect(find.text('同启动新题二？'), findsOneWidget);
+        expect(find.text('结果未确认'), findsNothing);
+        expect(find.byType(ErrorNotice), findsNothing);
+
+        // 2. Also verify unconfirmed old receipt ('found: false') never marks
+        // the replacement question as unconfirmed, and the replacement stays submittable.
+        final inflightSecond = Completer<ControlResult>();
+        client.onAnswer = () => inflightSecond.future;
+        client.onReceipt = (requestId) async => ControlReceipt.fromJson({
+          'found': false,
+          'requestId': requestId,
+        });
+        await tester.tap(find.byKey(const ValueKey('question-option-item-rcpt-0')));
+        await tester.pump();
+        await tester.tap(find.byKey(const ValueKey('question-submit')));
+        await tester.pump();
+        expect(client.answerCalls, 2);
+
+        pushLive(
+          LiveState.fromJson({
+            ...idleLive(12).json,
+            'runtimeBootId': 'boot-rcpt',
+            'status': 'waiting-input',
+            'turnId': 'turn-rcpt-reused',
+            'questions': [qThird],
+          }),
+        );
+        await tester.pump();
+        await tester.pump();
+        expect(find.text('同启动新题三？'), findsOneWidget);
+
+        inflightSecond.completeError(
+          ApiException(
+            'network_timeout',
+            controlOutcome:
+                AgentKibRemoteContract.remoteControlOutcomes['unknown']!,
+            requestId: 'rcpt-old-2',
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 10));
+        await tester.pump();
+        expect(client.receiptReads, contains('rcpt-old-2'));
+        expect(client.answerCalls, 2);
+        expect(find.text('同启动新题三？'), findsOneWidget);
+        expect(find.text('结果未确认'), findsNothing);
+        expect(find.byType(ErrorNotice), findsNothing);
+
+        // Verify qThird can still be submitted normally!
+        client.onAnswer = () async => ControlResult.fromJson({'accepted': true});
+        await tester.tap(find.byKey(const ValueKey('question-option-item-rcpt-0')));
+        await tester.pump();
+        final thirdSubmit = tester.widget<FilledButton>(
+          find.byKey(const ValueKey('question-submit')),
+        );
+        expect(thirdSubmit.onPressed, isNotNull);
+        await tester.tap(find.byKey(const ValueKey('question-submit')));
+        await tester.pump();
+        await tester.pump();
+        expect(client.answerCalls, 3);
 
         await tester.pumpWidget(const SizedBox.shrink());
       },
