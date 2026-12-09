@@ -13,6 +13,25 @@ enum DraftUploadStatus { uploading, failed }
 
 typedef _AdmissionTurn = ({String requestId, String runtimeBootId});
 
+typedef _InteractionReceiptEntry = ({
+  (String, Object, String) key,
+  String id,
+  (int, Object?) binding,
+  JsonMap? json,
+  bool unconfirmed,
+});
+
+typedef _InteractionReceiptFailure = ({
+  Object error,
+  _InteractionReceiptEntry receipt,
+});
+
+class _DeferredInteractionReceiptError {
+  const _DeferredInteractionReceiptError(this.error, this.receipt);
+  final Object error;
+  final _InteractionReceiptEntry receipt;
+}
+
 /// One attachment currently uploading or failed on the composer strip, holding
 /// its local preview and an optional re-openable stream factory so failed cards
 /// can retry inline. One-shot streams (`openStream == null`) cannot retry and
@@ -727,17 +746,7 @@ class ConversationController extends ChangeNotifier {
       <(String, Object, String), ({Object? bootId, JsonMap json})>{};
   final _notDeliveredInteractions =
       <(String, Object, String), ({Object? bootId, JsonMap? json})>{};
-  final _interactionReceipts =
-      <
-        String,
-        ({
-          (String, Object, String) key,
-          String id,
-          (int, Object?) binding,
-          JsonMap? json,
-          bool unconfirmed,
-        })
-      >{};
+  final _interactionReceipts = <String, _InteractionReceiptEntry>{};
   bool get hasUncertainInteraction => _interactionReceipts.isNotEmpty;
   String? get interactionReceiptId =>
       _interactionReceipts.values.lastOrNull?.id;
@@ -1847,6 +1856,7 @@ class ConversationController extends ChangeNotifier {
       final liveDelivery = _liveDelivery;
       final pageEpoch = history.generation;
       final capabilityEpoch = _capabilityEpoch;
+      var interactionReceiptFailures = const <_InteractionReceiptFailure>[];
       await Future.wait<void>([
         if (loadHistory)
           () async {
@@ -1909,12 +1919,7 @@ class ConversationController extends ChangeNotifier {
             await _checkUncertainDraft();
             await _checkModelReceipt();
             if (!_current(epoch)) return;
-            Object? interactionReceiptError;
-            try {
-              await _checkInteractionReceipt();
-            } catch (e) {
-              interactionReceiptError = e;
-            }
+            interactionReceiptFailures = await _checkInteractionReceipt();
             if (!_current(epoch)) return;
             final nextPending = await _diagnoseRequest(
               DiagnosticRequest.pendingControls,
@@ -1923,11 +1928,17 @@ class ConversationController extends ChangeNotifier {
             );
             if (!_current(epoch)) return;
             _setPending(nextPending);
-            if (interactionReceiptError != null) throw interactionReceiptError;
             if (resuming) await _revalidateAttachments(epoch);
           }(),
       ]);
       if (!_current(epoch)) return;
+      final visibleReceiptFailure = _firstVisibleInteractionReceiptFailure(
+        interactionReceiptFailures,
+        epoch,
+      );
+      if (visibleReceiptFailure != null) {
+        throw visibleReceiptFailure.error;
+      }
       _controlsInitialized = client.supportsControl;
       if (loadHistory) unawaited(refreshSettings());
       if (!watch && client.supportsControl) {
@@ -2204,15 +2215,23 @@ class ConversationController extends ChangeNotifier {
     try {
       if (recovering || controlChanged) {
         await Future.wait<void>([
-          reconcile(),
+          _reconcile(refreshState: true, deferReceiptError: true),
           refreshCapabilities(),
           if (recovering && loadHistory) _refreshHistory(),
         ]);
       } else {
-        await _reconcile(refreshState: false);
+        await _reconcile(refreshState: false, deferReceiptError: true);
       }
     } catch (e) {
-      if (_current(epoch) && !connectionRestoring) {
+      if (e is _DeferredInteractionReceiptError) {
+        if (_current(epoch) &&
+            !connectionRestoring &&
+            _interactionReceipts.containsKey(e.receipt.id) &&
+            _receiptMatchesCurrentLive(e.receipt)) {
+          error = e.error;
+          _changed();
+        }
+      } else if (_current(epoch) && !connectionRestoring) {
         error = e;
         _changed();
       }
@@ -3497,7 +3516,10 @@ class ConversationController extends ChangeNotifier {
 
   Future<void> reconcile() => _reconcile(refreshState: true);
 
-  Future<void> _reconcile({required bool refreshState}) async {
+  Future<void> _reconcile({
+    required bool refreshState,
+    bool deferReceiptError = false,
+  }) async {
     if (!valid || _suspended || _reconciling || resolvingReferences) return;
     final epoch = _loadEpoch;
     final previousError = error;
@@ -3506,12 +3528,7 @@ class ConversationController extends ChangeNotifier {
     try {
       await _checkUncertainDraft();
       await _checkModelReceipt();
-      Object? interactionReceiptError;
-      try {
-        await _checkInteractionReceipt();
-      } catch (e) {
-        interactionReceiptError = e;
-      }
+      final receiptFailures = await _checkInteractionReceipt();
       if (!_current(epoch)) return;
       final value = await _diagnoseRequest(
         DiagnosticRequest.pendingControls,
@@ -3520,14 +3537,26 @@ class ConversationController extends ChangeNotifier {
       );
       if (!_current(epoch)) return;
       _setPending(value);
-      if (interactionReceiptError != null) throw interactionReceiptError;
       if (!refreshState) {
-        if (_controlsInitialized &&
+        await _revalidateAttachments(epoch);
+        final visibleFailure = _firstVisibleInteractionReceiptFailure(
+          receiptFailures,
+          epoch,
+        );
+        if (visibleFailure != null) {
+          throw deferReceiptError
+              ? _DeferredInteractionReceiptError(
+                  visibleFailure.error,
+                  visibleFailure.receipt,
+                )
+              : visibleFailure.error;
+        }
+        if (_current(epoch) &&
+            _controlsInitialized &&
             !_hasUnsettledControls &&
             identical(error, previousError)) {
           error = null;
         }
-        await _revalidateAttachments(epoch);
         return;
       }
       final delivered = _liveDelivery;
@@ -3542,9 +3571,25 @@ class ConversationController extends ChangeNotifier {
           streamText = state.streamText;
         }
         _controlsInitialized = client.supportsControl;
-        if (identical(error, previousError)) error = null;
       }
       if (_current(epoch)) await _revalidateAttachments(epoch);
+      final visibleFailure = _firstVisibleInteractionReceiptFailure(
+        receiptFailures,
+        epoch,
+      );
+      if (visibleFailure != null) {
+        throw deferReceiptError
+            ? _DeferredInteractionReceiptError(
+                visibleFailure.error,
+                visibleFailure.receipt,
+              )
+            : visibleFailure.error;
+      }
+      if (_current(epoch) &&
+          state.sessionId == session.id &&
+          identical(error, previousError)) {
+        error = null;
+      }
     } finally {
       if (!_disposed) {
         _reconciling = false;
@@ -3997,16 +4042,7 @@ class ConversationController extends ChangeNotifier {
     return null;
   }
 
-  bool _receiptMatchesCurrentLive(
-    ({
-      (String, Object, String) key,
-      String id,
-      (int, Object?) binding,
-      JsonMap? json,
-      bool unconfirmed,
-    })
-    receipt,
-  ) {
+  bool _receiptMatchesCurrentLive(_InteractionReceiptEntry receipt) {
     final current = live;
     if (current == null) return false;
     final kind = receipt.key.$1;
@@ -4352,12 +4388,26 @@ class ConversationController extends ChangeNotifier {
     if (valid) await host.refreshPending();
   }
 
-  Future<void> _checkInteractionReceipt() async {
-    if (_interactionReceipts.isEmpty) return;
+  _InteractionReceiptFailure? _firstVisibleInteractionReceiptFailure(
+    List<_InteractionReceiptFailure> failures,
+    int epoch,
+  ) {
+    if (!_current(epoch) || failures.isEmpty) return null;
+    for (final failure in failures) {
+      if (_interactionReceipts.containsKey(failure.receipt.id) &&
+          _receiptMatchesCurrentLive(failure.receipt)) {
+        return failure;
+      }
+    }
+    return null;
+  }
+
+  Future<List<_InteractionReceiptFailure>> _checkInteractionReceipt() async {
+    if (_interactionReceipts.isEmpty) return const [];
     final epoch = _loadEpoch;
-    Object? firstVisibleError;
+    final failures = <_InteractionReceiptFailure>[];
     for (final entry in _interactionReceipts.entries.toList()) {
-      if (!_current(epoch)) return;
+      if (!_current(epoch)) return const [];
       final receiptId = entry.key;
       final checking = entry.value;
       void markUnconfirmed() {
@@ -4380,8 +4430,8 @@ class ConversationController extends ChangeNotifier {
         receipt = await _readDiagnosticReceipt(checking.id, epoch);
       } catch (e) {
         markUnconfirmed();
-        if (_current(epoch) && _receiptMatchesCurrentLive(checking)) {
-          firstVisibleError ??= e;
+        if (_current(epoch)) {
+          failures.add((error: e, receipt: checking));
         }
         continue;
       }
@@ -4418,7 +4468,7 @@ class ConversationController extends ChangeNotifier {
         markUnconfirmed();
       }
     }
-    if (firstVisibleError != null) throw firstVisibleError;
+    return failures;
   }
 
   Future<ControlResult> approve(

@@ -90,6 +90,7 @@ class _QuestionStateClient extends FakeHostClient {
   Future<ControlResult> Function()? onAnswer;
   Future<ControlResult> Function()? onApprove;
   Future<ControlReceipt> Function(String requestId)? onReceipt;
+  Future<List<PendingControl>> Function()? onReconcilePending;
   int answerCalls = 0;
   int approveCalls = 0;
   int reconcilePendingCalls = 0;
@@ -135,6 +136,7 @@ class _QuestionStateClient extends FakeHostClient {
   @override
   Future<List<PendingControl>> reconcilePending() async {
     reconcilePendingCalls++;
+    if (onReconcilePending != null) return onReconcilePending!();
     return super.reconcilePending();
   }
 }
@@ -2856,6 +2858,218 @@ void main() {
         );
         expect(thirdOutcome.accepted, isTrue);
         expect(answerPosts, 3);
+      },
+    );
+
+    testWidgets(
+      'question swap while reconcilePending waits after old receipt failure suppresses stale ErrorNotice while keeping background retry',
+      (tester) async {
+        final qOld = {
+          'requestId': 'q-midswap',
+          'turnId': 'turn-midswap',
+          'method': 'item/tool/requestUserInput',
+          'supported': true,
+          'questions': [
+            {
+              'id': 'item-midswap',
+              'question': '旧题：核对等待期间换题？',
+              'multiSelect': false,
+              'allowCustom': false,
+              'options': [
+                {'label': '旧选项'},
+              ],
+            },
+          ],
+        };
+        final qNew = {
+          'requestId': 'q-midswap',
+          'turnId': 'turn-midswap',
+          'method': 'item/tool/requestUserInput',
+          'supported': true,
+          'questions': [
+            {
+              'id': 'item-midswap',
+              'question': '新题：核对等待期间已替换？',
+              'multiSelect': false,
+              'allowCustom': false,
+              'options': [
+                {'label': '新选项'},
+              ],
+            },
+          ],
+        };
+
+        final session = testSession();
+        late _QuestionStateClient client;
+        final host = HostRepository(
+          MemorySecrets(),
+          clientFactory: (connection, _, _) => client =
+              _QuestionStateClient(connection)
+                ..identity = approvedAccess()
+                ..state = LiveState.fromJson({
+                  ...idleLive(10).json,
+                  'runtimeBootId': 'boot-midswap',
+                  'status': 'waiting-input',
+                  'turnId': 'turn-midswap',
+                  'questions': [qOld],
+                }),
+        );
+        await host.connect('https://synthetic.example.test');
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              secretStoreProvider.overrideWithValue(MemorySecrets()),
+              hostProvider.overrideWith((_) => host),
+              preferencesProvider.overrideWith(
+                (_) => Preferences()..locale = const Locale('zh'),
+              ),
+            ],
+            child: MaterialApp(
+              locale: const Locale('zh'),
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              theme: buildAppTheme(Brightness.light),
+              builder: (_, child) => LiquidGlassTheme(
+                data: const LiquidGlassThemeData(
+                  reduceTransparency: true,
+                  reduceMotion: true,
+                ),
+                child: child!,
+              ),
+              home: ConversationScreen(session: session),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        client.ready();
+        await tester.pumpAndSettle();
+
+        var seq = 0;
+        void pushLive(LiveState nextLive) {
+          seq++;
+          client.state = nextLive;
+          client.updates.add(
+            ConversationUpdate(
+              state: ConversationState(
+                sessionId: session.id,
+                live: nextLive,
+                items: client.page.events,
+                seq: seq,
+                cursor: 'cur-$seq',
+                ready: true,
+              ),
+              event: HostEvent(
+                type: 'session-event',
+                data: {
+                  'sessionId': session.id,
+                  'epoch': 'epoch-$seq',
+                  'seq': seq,
+                  'cursor': 'cur-$seq',
+                  'type': 'state',
+                  'payload': {'live': nextLive.json},
+                },
+              ),
+            ),
+          );
+        }
+
+        // 1. Submit qOld -> outcome_unknown while qOld is STILL visible.
+        //    Receipt GET fails with 429 operation_busy while qOld is STILL
+        //    visible, and reconcilePending() pauses on a Completer.
+        var failOldReceipt = true;
+        final holdReconcilePending = Completer<List<PendingControl>>();
+        var holdOnce = true;
+        client.onAnswer = () async => throw ApiException(
+          'network_timeout',
+          controlOutcome:
+              AgentKibRemoteContract.remoteControlOutcomes['unknown']!,
+          requestId: 'rcpt-midswap-old',
+        );
+        client.onReceipt = (requestId) async {
+          if (requestId == 'rcpt-midswap-old' && failOldReceipt) {
+            throw const ApiException('operation_busy', statusCode: 429);
+          }
+          return ControlReceipt.fromJson({
+            'found': true,
+            'requestId': requestId,
+            'sessionId': session.id,
+            'operation': 'answer',
+            'status': 'accepted',
+          });
+        };
+        client.onReconcilePending = () {
+          if (holdOnce) {
+            holdOnce = false;
+            return holdReconcilePending.future;
+          }
+          return Future.value(const <PendingControl>[]);
+        };
+
+        await tester.tap(
+          find.byKey(const ValueKey('question-option-item-midswap-0')),
+        );
+        await tester.pump();
+        await tester.tap(find.byKey(const ValueKey('question-submit')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 10));
+        await tester.pump();
+
+        // Receipt read failed while qOld was still visible, and reconcilePending
+        // is now paused in flight.
+        expect(client.receiptReads, contains('rcpt-midswap-old'));
+        expect(client.reconcilePendingCalls, greaterThanOrEqualTo(1));
+
+        // 2. Push same-boot replacement qNew while reconcilePending is held,
+        //    then release reconcilePending.
+        pushLive(
+          LiveState.fromJson({
+            ...idleLive(11).json,
+            'runtimeBootId': 'boot-midswap',
+            'status': 'waiting-input',
+            'turnId': 'turn-midswap',
+            'questions': [qNew],
+          }),
+        );
+        await tester.pump();
+        expect(find.text('新题：核对等待期间已替换？'), findsOneWidget);
+
+        holdReconcilePending.complete(const <PendingControl>[]);
+        await tester.pump();
+        await tester.pump();
+
+        // Stale error from qOld MUST NOT render next to qNew!
+        expect(find.text('新题：核对等待期间已替换？'), findsOneWidget);
+        expect(find.byType(ErrorNotice), findsNothing);
+        expect(find.text('结果未确认'), findsNothing);
+
+        // 3. Original receipt stays retained and settles cleanly on reconnect
+        //    without disturbing qNew.
+        failOldReceipt = false;
+        client.receiptReads.clear();
+        client.updates.add(
+          ConversationUpdate(
+            connected: false,
+            state: ConversationState(
+              sessionId: session.id,
+              live: client.state,
+              ready: false,
+            ),
+            event: const HostEvent(type: 'disconnected'),
+          ),
+        );
+        await tester.pump();
+        client.ready();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 10));
+        await tester.pump();
+
+        expect(client.receiptReads, contains('rcpt-midswap-old'));
+        expect(find.text('新题：核对等待期间已替换？'), findsOneWidget);
+        expect(find.byType(ErrorNotice), findsNothing);
+
+        await tester.pump(const Duration(seconds: 6));
+        await tester.pumpWidget(const SizedBox.shrink());
       },
     );
   });
