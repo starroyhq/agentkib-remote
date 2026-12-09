@@ -2332,5 +2332,531 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
       },
     );
+
+    testWidgets(
+      'background receipt failure on hidden replaced question shows no ErrorNotice, retains receipt for retry, and reconciles other receipts',
+      (tester) async {
+        final qOld = {
+          'requestId': 'q-busy',
+          'turnId': 'turn-busy',
+          'method': 'item/tool/requestUserInput',
+          'supported': true,
+          'questions': [
+            {
+              'id': 'item-busy',
+              'question': '旧题：背景核对繁忙？',
+              'multiSelect': false,
+              'allowCustom': false,
+              'options': [
+                {'label': '选项一'},
+              ],
+            },
+          ],
+        };
+        final qOther = {
+          'requestId': 'q-other',
+          'turnId': 'turn-busy',
+          'method': 'item/tool/requestUserInput',
+          'supported': true,
+          'questions': [
+            {
+              'id': 'item-other',
+              'question': '另一道待核对题？',
+              'multiSelect': false,
+              'allowCustom': false,
+              'options': [
+                {'label': '选项二'},
+              ],
+            },
+          ],
+        };
+        final qNew = {
+          'requestId': 'q-busy',
+          'turnId': 'turn-busy',
+          'method': 'item/tool/requestUserInput',
+          'supported': true,
+          'questions': [
+            {
+              'id': 'item-busy',
+              'question': '新题：替换后的问题？',
+              'multiSelect': false,
+              'allowCustom': false,
+              'options': [
+                {'label': '新选项'},
+              ],
+            },
+          ],
+        };
+
+        final session = testSession();
+        late _QuestionStateClient client;
+        final host = HostRepository(
+          MemorySecrets(),
+          clientFactory: (connection, _, _) => client =
+              _QuestionStateClient(connection)
+                ..identity = approvedAccess()
+                ..state = LiveState.fromJson({
+                  ...idleLive(10).json,
+                  'runtimeBootId': 'boot-busy',
+                  'status': 'waiting-input',
+                  'turnId': 'turn-busy',
+                  'questions': [qOther],
+                }),
+        );
+        await host.connect('https://synthetic.example.test');
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              secretStoreProvider.overrideWithValue(MemorySecrets()),
+              hostProvider.overrideWith((_) => host),
+              preferencesProvider.overrideWith(
+                (_) => Preferences()..locale = const Locale('zh'),
+              ),
+            ],
+            child: MaterialApp(
+              locale: const Locale('zh'),
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              theme: buildAppTheme(Brightness.light),
+              builder: (_, child) => LiquidGlassTheme(
+                data: const LiquidGlassThemeData(
+                  reduceTransparency: true,
+                  reduceMotion: true,
+                ),
+                child: child!,
+              ),
+              home: ConversationScreen(session: session),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        client.ready();
+        await tester.pumpAndSettle();
+
+        var seq = 0;
+        void pushLive(LiveState nextLive) {
+          seq++;
+          client.state = nextLive;
+          client.updates.add(
+            ConversationUpdate(
+              state: ConversationState(
+                sessionId: session.id,
+                live: nextLive,
+                items: client.page.events,
+                seq: seq,
+                cursor: 'cur-$seq',
+                ready: true,
+              ),
+              event: HostEvent(
+                type: 'session-event',
+                data: {
+                  'sessionId': session.id,
+                  'epoch': 'epoch-$seq',
+                  'seq': seq,
+                  'cursor': 'cur-$seq',
+                  'type': 'state',
+                  'payload': {'live': nextLive.json},
+                },
+              ),
+            ),
+          );
+        }
+
+        // First put qOther into an unknown receipt too so we have TWO pending
+        // receipts when background reconciliation runs.
+        final inflightOther = Completer<ControlResult>();
+        client.onAnswer = () => inflightOther.future;
+        var failOldReceipt = true;
+        client.onReceipt = (requestId) async {
+          if (requestId == 'rcpt-old-busy' && failOldReceipt) {
+            throw const ApiException('operation_busy', statusCode: 429);
+          }
+          return ControlReceipt.fromJson({
+            'found': true,
+            'requestId': requestId,
+            'sessionId': session.id,
+            'operation': 'answer',
+            'status': 'accepted',
+          });
+        };
+
+        await tester.tap(
+          find.byKey(const ValueKey('question-option-item-other-0')),
+        );
+        await tester.pump();
+        await tester.tap(find.byKey(const ValueKey('question-submit')));
+        await tester.pump();
+
+        // Replace live with qOld only and resolve qOther as outcome_unknown.
+        pushLive(
+          LiveState.fromJson({
+            ...idleLive(11).json,
+            'runtimeBootId': 'boot-busy',
+            'status': 'waiting-input',
+            'turnId': 'turn-busy',
+            'questions': [qOld],
+          }),
+        );
+        await tester.pump();
+
+        // Submit qOld while delaying qOther's completion until after qOld is
+        // replaced too, so both receipts sit pending together.
+        final inflightOld = Completer<ControlResult>();
+        client.onAnswer = () => inflightOld.future;
+        // Complete qOther ONLY after qOld is submitted so both are checked in
+        // the same reconciliation wave.
+        final holdOtherReceipt = Completer<ControlReceipt>();
+        var otherReceiptGate = true;
+        client.onReceipt = (requestId) {
+          if (requestId == 'rcpt-old-busy' && failOldReceipt) {
+            return Future<ControlReceipt>.error(
+              const ApiException('operation_busy', statusCode: 429),
+            );
+          }
+          if (requestId == 'rcpt-other-ok' && otherReceiptGate) {
+            otherReceiptGate = false;
+            return holdOtherReceipt.future;
+          }
+          return Future.value(
+            ControlReceipt.fromJson({
+              'found': true,
+              'requestId': requestId,
+              'sessionId': session.id,
+              'operation': 'answer',
+              'status': 'accepted',
+            }),
+          );
+        };
+
+        // Finish qOther first as unknown, pause its receipt check, then submit
+        // qOld and replace it with qNew.
+        inflightOther.completeError(
+          ApiException(
+            'network_timeout',
+            controlOutcome:
+                AgentKibRemoteContract.remoteControlOutcomes['unknown']!,
+            requestId: 'rcpt-other-ok',
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 10));
+
+        await tester.tap(
+          find.byKey(const ValueKey('question-option-item-busy-0')),
+        );
+        await tester.pump();
+        await tester.tap(find.byKey(const ValueKey('question-submit')));
+        await tester.pump();
+
+        pushLive(
+          LiveState.fromJson({
+            ...idleLive(12).json,
+            'runtimeBootId': 'boot-busy',
+            'status': 'waiting-input',
+            'turnId': 'turn-busy',
+            'questions': [qNew],
+          }),
+        );
+        await tester.pump();
+        await tester.pump();
+        expect(find.text('新题：替换后的问题？'), findsOneWidget);
+
+        // Release first receipt check as found:false so rcpt-other-ok stays
+        // queued alongside rcpt-old-busy on the next reconciliation wave.
+        holdOtherReceipt.complete(
+          ControlReceipt.fromJson({
+            'found': false,
+            'requestId': 'rcpt-other-ok',
+          }),
+        );
+        await tester.pump();
+        await tester.pump();
+        client.receiptReads.clear();
+
+        // Now qOld fails with outcome_unknown -> background reconcile reads
+        // rcpt-old-busy (throws 429 operation_busy) AND rcpt-other-ok (accepted).
+        inflightOld.completeError(
+          ApiException(
+            'network_timeout',
+            controlOutcome:
+                AgentKibRemoteContract.remoteControlOutcomes['unknown']!,
+            requestId: 'rcpt-old-busy',
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 10));
+        await tester.pump();
+
+        // 1. Both receipts were checked (failure on hidden rcpt-old-busy did
+        // NOT interrupt reconciling rcpt-other-ok or reconcilePending).
+        expect(
+          client.receiptReads,
+          containsAll(['rcpt-old-busy', 'rcpt-other-ok']),
+        );
+        expect(client.reconcilePendingCalls, greaterThanOrEqualTo(1));
+
+        // 2. NO body ErrorNotice appears above qNew, and qNew stays actionable.
+        expect(find.text('新题：替换后的问题？'), findsOneWidget);
+        expect(find.byType(ErrorNotice), findsNothing);
+        expect(find.text('结果未确认'), findsNothing);
+
+        // 3. rcpt-old-busy was retained for later retry: once the host recovers
+        // and another reconcile runs, rcpt-old-busy is checked again and
+        // settles cleanly without disturbing qNew (while rcpt-other-ok is
+        // already settled and not re-queried).
+        failOldReceipt = false;
+        client.receiptReads.clear();
+        client.updates.add(
+          ConversationUpdate(
+            connected: false,
+            state: ConversationState(
+              sessionId: session.id,
+              live: client.state,
+              ready: false,
+            ),
+            event: const HostEvent(type: 'disconnected'),
+          ),
+        );
+        await tester.pump();
+        client.ready();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 10));
+        await tester.pump();
+
+        expect(client.receiptReads, contains('rcpt-old-busy'));
+        expect(client.receiptReads, isNot(contains('rcpt-other-ok')));
+        expect(find.text('新题：替换后的问题？'), findsOneWidget);
+        expect(find.byType(ErrorNotice), findsNothing);
+
+        // Drain the recovery-refresh cooldown timer before tearing down.
+        await tester.pump(const Duration(seconds: 6));
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+
+    test(
+      'real SDK + ConversationController allow submitting same-boot replacement question while old receipt is busy or accepted',
+      () async {
+        JsonMap makeQuestion(String prompt) => {
+          'requestId': 'q-real',
+          'turnId': 'turn-real',
+          'method': 'item/tool/requestUserInput',
+          'supported': true,
+          'questions': [
+            {
+              'id': 'choice',
+              'question': prompt,
+              'multiSelect': false,
+              'allowCustom': false,
+              'options': [
+                {'label': '选项 A'},
+                {'label': '选项 B'},
+              ],
+            },
+          ],
+        };
+
+        final qOld = makeQuestion('真实 SDK 旧题？');
+        final qNew = makeQuestion('真实 SDK 新题？');
+        final qThird = makeQuestion('真实 SDK 第三题？');
+
+        final session = testSession();
+        var currentLive = LiveState.fromJson({
+          ...idleLive(10).json,
+          'sessionId': session.id,
+          'runtimeBootId': 'boot-real',
+          'status': 'waiting-input',
+          'turnId': 'turn-real',
+          'questions': [qOld],
+        });
+
+        final accessJson = approvedAccess().json;
+
+        final inflightOldAnswer = Completer<http.Response>();
+        var answerPosts = 0;
+        var failOldReceipt = true;
+        final checkedReceipts = <String>[];
+
+        final mockHttp = MockClient((request) async {
+          final path = request.url.path;
+          if (path.endsWith('/info')) {
+            return http.Response(
+              jsonEncode({'transport': 'local'}),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          if (path.endsWith('/access')) {
+            return http.Response(
+              jsonEncode(accessJson),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          if (path.endsWith('/sessions')) {
+            return http.Response(
+              jsonEncode({'sessions': [session.json]}),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          if (path.endsWith('/live')) {
+            return http.Response(
+              jsonEncode(currentLive.json),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          if (path.endsWith('/history')) {
+            return http.Response(
+              jsonEncode({'events': const <Object?>[]}),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          if (path.endsWith('/capabilities')) {
+            return http.Response(
+              jsonEncode({'sessionId': session.id}),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          if (path.endsWith('/answer')) {
+            answerPosts++;
+            if (answerPosts == 1) return inflightOldAnswer.future;
+            return http.Response(
+              jsonEncode({'accepted': true}),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          if (path.contains('/requests/')) {
+            final requestId = path.split('/').last;
+            checkedReceipts.add(requestId);
+            if (failOldReceipt) {
+              return http.Response(
+                jsonEncode({'code': 'server_busy'}),
+                503,
+                headers: {'content-type': 'application/json'},
+              );
+            }
+            return http.Response(
+              jsonEncode({
+                'found': true,
+                'requestId': requestId,
+                'sessionId': session.id,
+                'operation': 'answer',
+                'status': 'accepted',
+              }),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          return http.Response(
+            jsonEncode(const <String, Object?>{}),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        });
+
+        late AgentKibClient realClient;
+        final host = HostRepository(
+          MemorySecrets(),
+          clientFactory: (connection, _, _) => realClient = AgentKibClient(
+            connection: connection,
+            httpClient: mockHttp,
+            pendingStore: MemoryPendingControlStore(),
+            requestTimeout: const Duration(milliseconds: 200),
+          ),
+        );
+        addTearDown(host.dispose);
+        await host.connect('https://synthetic.example.test');
+
+        final controller = ConversationController(
+          host,
+          session,
+          watch: false,
+          loadHistory: false,
+        );
+        addTearDown(controller.dispose);
+        await controller.initialize();
+        controller.connected = true;
+
+        final oldQuestion = controller.live!.questions.single;
+        final oldSubmit = controller.answer(oldQuestion, const {
+          'choice': ['选项 A'],
+        });
+        await Future<void>.delayed(Duration.zero);
+        expect(answerPosts, 1);
+
+        // Replace live with qNew on the same boot/turn/requestId/method before
+        // qOld completes with outcome_unknown.
+        currentLive = LiveState.fromJson({
+          ...idleLive(11).json,
+          'sessionId': session.id,
+          'runtimeBootId': 'boot-real',
+          'status': 'waiting-input',
+          'turnId': 'turn-real',
+          'questions': [qNew],
+        });
+        await controller.refreshLive();
+        expect(controller.live!.questions.single.questions.single.question, '真实 SDK 新题？');
+
+        inflightOldAnswer.complete(
+          http.Response(
+            jsonEncode({
+              'code': 'outcome_unknown',
+              'controlOutcome': 'unknown',
+            }),
+            502,
+            headers: {'content-type': 'application/json'},
+          ),
+        );
+        final oldOutcome = await oldSubmit;
+        expect(oldOutcome.accepted, isFalse);
+        expect(controller.error, isNull);
+
+        // Background reconcile with failing receipt read (503) must NOT record
+        // controller.error, must retain the old pending receipt, and must STILL
+        // let qNew submit via the real SDK.
+        await controller.reconcile();
+        expect(checkedReceipts, isNotEmpty);
+        expect(controller.error, isNull);
+        expect(await realClient.pendingControls(), hasLength(1));
+
+        final newQuestion = controller.live!.questions.single;
+        final newOutcome = await controller.answer(newQuestion, const {
+          'choice': ['选项 B'],
+        });
+        expect(newOutcome.accepted, isTrue);
+        expect(answerPosts, 2);
+
+        // Now let the old receipt settle as accepted; qThird with a third body
+        // on the same IDs must STILL submit via the real SDK.
+        failOldReceipt = false;
+        await controller.reconcile();
+        expect(await realClient.pendingControls(), isEmpty);
+        expect(controller.error, isNull);
+
+        currentLive = LiveState.fromJson({
+          ...idleLive(12).json,
+          'sessionId': session.id,
+          'runtimeBootId': 'boot-real',
+          'status': 'waiting-input',
+          'turnId': 'turn-real',
+          'questions': [qThird],
+        });
+        await controller.refreshLive();
+        final thirdOutcome = await controller.answer(
+          controller.live!.questions.single,
+          const {
+            'choice': ['选项 A'],
+          },
+        );
+        expect(thirdOutcome.accepted, isTrue);
+        expect(answerPosts, 3);
+      },
+    );
   });
 }

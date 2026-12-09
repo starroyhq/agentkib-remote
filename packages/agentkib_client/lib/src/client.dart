@@ -47,6 +47,28 @@ final _accessRuntimeStarting =
         )['accessRuntimeStarting']
         as int;
 
+typedef _InteractionIdentity = ({String baseKey, String? payloadKey});
+
+Object? _canonicalJson(Object? value) {
+  if (value is Map) {
+    final keys = value.keys.map((key) => '$key').toList()..sort();
+    return {for (final key in keys) key: _canonicalJson(value[key])};
+  }
+  if (value is List) {
+    return [for (final item in value) _canonicalJson(item)];
+  }
+  return value;
+}
+
+bool _sameInteractionIdentity(
+  _InteractionIdentity left,
+  _InteractionIdentity right,
+) =>
+    left.baseKey == right.baseKey &&
+    (left.payloadKey == null ||
+        right.payloadKey == null ||
+        left.payloadKey == right.payloadKey);
+
 class CancellationToken {
   final Completer<void> _cancelled = Completer<void>();
   bool get isCancelled => _cancelled.isCompleted;
@@ -231,8 +253,9 @@ class AgentKibClient {
   final Set<_SessionWatcher> _watchers = {};
   final Set<String> _controlFlights = {};
   final Set<String> _pushApprovalFlights = {};
-  final Set<String> _acceptedInteractions = {};
-  final Map<(String, String), String> _pendingInteractionRequests = {};
+  final Set<_InteractionIdentity> _acceptedInteractions = {};
+  final Map<(String, String), _InteractionIdentity>
+  _pendingInteractionRequests = {};
   final Map<String, LiveState> _live = {};
   final Map<String, int> _livePublications = {};
   final Map<String, int> _liveReadsIssued = {}, _liveReadsApplied = {};
@@ -2710,7 +2733,20 @@ class AgentKibClient {
     final generation = _identityGeneration;
     final entries = await _pendingStore.read(scope);
     for (final entry in entries) {
-      final result = await receipt(entry.requestId);
+      final ControlReceipt result;
+      try {
+        result = await receipt(entry.requestId);
+      } on ApiException catch (error) {
+        if (_closed ||
+            generation != _identityGeneration ||
+            error.code == 'stale_response' ||
+            error.code == 'client_closed' ||
+            error.code == _errors['accessEnded'] ||
+            error.statusCode == 401) {
+          rethrow;
+        }
+        continue;
+      }
       if (generation != _identityGeneration) {
         throw const ApiException('stale_response');
       }
@@ -2884,6 +2920,7 @@ class AgentKibClient {
     JsonMap body, {
     String? agent,
     String? questionMethod,
+    JsonMap? interactionPayload,
     void Function()? checkHttpSend,
     void Function()? checkPushApproval,
     String? fixedRequestId,
@@ -2916,23 +2953,30 @@ class AgentKibClient {
       'answer' => body['questionId'],
       _ => null,
     };
-    final interactionKey = nativeId == null
+    final _InteractionIdentity? interactionKey = nativeId == null
         ? null
-        : jsonEncode([
-            scope,
-            body['bootId'],
-            body['interactionRuntimeBootId'] ??
-                _live[sessionId]?.json['runtimeBootId'],
-            sessionId,
-            body['turnId'],
-            kind,
-            // The host identifies an approval by its native ID and binding.
-            // A lock-screen notification does not carry a provider method.
-            if (kind == 'answer') questionMethod,
-            nativeId,
-          ]);
+        : (
+            baseKey: jsonEncode([
+              scope,
+              body['bootId'],
+              body['interactionRuntimeBootId'] ??
+                  _live[sessionId]?.json['runtimeBootId'],
+              sessionId,
+              body['turnId'],
+              kind,
+              // The host identifies an approval by its native ID and binding.
+              // A lock-screen notification does not carry a provider method.
+              if (kind == 'answer') questionMethod,
+              nativeId,
+            ]),
+            payloadKey: interactionPayload == null
+                ? null
+                : jsonEncode(_canonicalJson(interactionPayload)),
+          );
     if (interactionKey != null &&
-        _acceptedInteractions.contains(interactionKey)) {
+        _acceptedInteractions.any(
+          (accepted) => _sameInteractionIdentity(accepted, interactionKey),
+        )) {
       throw ApiException(
         'interaction_already_submitted',
         statusCode: 409,
@@ -2973,7 +3017,8 @@ class AgentKibClient {
                 _pendingInteractionRequests[(scope, entry.requestId)];
             // An older app process did not keep the native interaction identity.
             // Only that kind of decision needs to wait for its original receipt.
-            return previous == null || previous == interactionKey;
+            return previous == null ||
+                _sameInteractionIdentity(previous, interactionKey);
           })) {
             throw ApiException(
               'control_outcome_unconfirmed',
@@ -3590,15 +3635,20 @@ class AgentKibClient {
         controlOutcome: _outcomes['notDispatched'],
       );
     }
-    return _control(_routes['approve']!, 'approve', {
-      ...context.toJson(),
-      'turnId': approval.turnId,
-      'approvalId': approval.requestId,
-      if (nativeDecision != null)
-        'nativeDecision': nativeDecision
-      else
-        'decision': decision,
-    });
+    return _control(
+      _routes['approve']!,
+      'approve',
+      {
+        ...context.toJson(),
+        'turnId': approval.turnId,
+        'approvalId': approval.requestId,
+        if (nativeDecision != null)
+          'nativeDecision': nativeDecision
+        else
+          'decision': decision,
+      },
+      interactionPayload: approval.json,
+    );
   }
 
   Future<ControlResult> approveInteraction(
@@ -3616,12 +3666,17 @@ class AgentKibClient {
       interactionDecision,
       confirmExtendedScope: confirmExtendedScope,
     );
-    return _control(_routes['approve']!, 'approve', {
-      ...context.toJson(),
-      'turnId': approval.turnId,
-      'approvalId': approval.requestId,
-      ...interaction,
-    });
+    return _control(
+      _routes['approve']!,
+      'approve',
+      {
+        ...context.toJson(),
+        'turnId': approval.turnId,
+        'approvalId': approval.requestId,
+        ...interaction,
+      },
+      interactionPayload: approval.json,
+    );
   }
 
   LiveState _guardApproval(
@@ -3772,14 +3827,20 @@ class AgentKibClient {
             question.turnId,
             interactionDecision,
           );
-    return _control(_routes['answer']!, 'answer', {
-      ...context.toJson(),
-      'turnId': question.turnId,
-      'questionId': question.requestId,
-      'answers': answers,
-      'answerNotes': ?cleanNotes,
-      ...interaction,
-    }, questionMethod: question.method);
+    return _control(
+      _routes['answer']!,
+      'answer',
+      {
+        ...context.toJson(),
+        'turnId': question.turnId,
+        'questionId': question.requestId,
+        'answers': answers,
+        'answerNotes': ?cleanNotes,
+        ...interaction,
+      },
+      questionMethod: question.method,
+      interactionPayload: question.json,
+    );
   }
 
   /// Agents whose sessions the host controls through the managed routes. What

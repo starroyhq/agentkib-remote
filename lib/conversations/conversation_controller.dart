@@ -1909,7 +1909,12 @@ class ConversationController extends ChangeNotifier {
             await _checkUncertainDraft();
             await _checkModelReceipt();
             if (!_current(epoch)) return;
-            await _checkInteractionReceipt();
+            Object? interactionReceiptError;
+            try {
+              await _checkInteractionReceipt();
+            } catch (e) {
+              interactionReceiptError = e;
+            }
             if (!_current(epoch)) return;
             final nextPending = await _diagnoseRequest(
               DiagnosticRequest.pendingControls,
@@ -1918,6 +1923,7 @@ class ConversationController extends ChangeNotifier {
             );
             if (!_current(epoch)) return;
             _setPending(nextPending);
+            if (interactionReceiptError != null) throw interactionReceiptError;
             if (resuming) await _revalidateAttachments(epoch);
           }(),
       ]);
@@ -3500,7 +3506,12 @@ class ConversationController extends ChangeNotifier {
     try {
       await _checkUncertainDraft();
       await _checkModelReceipt();
-      await _checkInteractionReceipt();
+      Object? interactionReceiptError;
+      try {
+        await _checkInteractionReceipt();
+      } catch (e) {
+        interactionReceiptError = e;
+      }
       if (!_current(epoch)) return;
       final value = await _diagnoseRequest(
         DiagnosticRequest.pendingControls,
@@ -3509,6 +3520,7 @@ class ConversationController extends ChangeNotifier {
       );
       if (!_current(epoch)) return;
       _setPending(value);
+      if (interactionReceiptError != null) throw interactionReceiptError;
       if (!refreshState) {
         if (_controlsInitialized &&
             !_hasUnsettledControls &&
@@ -3985,6 +3997,48 @@ class ConversationController extends ChangeNotifier {
     return null;
   }
 
+  bool _receiptMatchesCurrentLive(
+    ({
+      (String, Object, String) key,
+      String id,
+      (int, Object?) binding,
+      JsonMap? json,
+      bool unconfirmed,
+    })
+    receipt,
+  ) {
+    final current = live;
+    if (current == null) return false;
+    final kind = receipt.key.$1;
+    if (kind == 'approve') {
+      for (final approval in current.approvals) {
+        if (approval.requestId != receipt.key.$2 ||
+            approval.turnId != receipt.key.$3) {
+          continue;
+        }
+        if (receipt.binding.$2 == _liveBootId(current, approval: approval) &&
+            (receipt.json == null || sameJson(receipt.json!, approval.json))) {
+          return true;
+        }
+      }
+      return false;
+    }
+    if (kind == 'answer') {
+      for (final question in current.questions) {
+        if (question.requestId != receipt.key.$2 ||
+            question.turnId != receipt.key.$3) {
+          continue;
+        }
+        if (receipt.binding.$2 == _liveBootId(current, question: question) &&
+            (receipt.json == null || sameJson(receipt.json!, question.json))) {
+          return true;
+        }
+      }
+      return false;
+    }
+    return false;
+  }
+
   bool approvalResolved(Approval value) => _isInteractionFinished(
     ('approve', value.requestId, value.turnId),
     approval: value,
@@ -4245,14 +4299,15 @@ class ConversationController extends ChangeNotifier {
                 unconfirmed: false,
               );
             }
-            if (watch && !connectionRestoring) _controlRefresh = true;
             if (!matchesLive) {
               // Keep background receipt reconciliation running for the original
               // action/binding without surfacing an error banner or applying
               // old receipt state to a newer request reusing the same IDs.
+              if (watch && !connectionRestoring) _receiptRecoveryRefresh = true;
               suppressErrorRecord = true;
               return ControlResult.fromJson(const {'accepted': false});
             }
+            if (watch && !connectionRestoring) _controlRefresh = true;
             rethrow;
           }
           final isExplicitTerminal =
@@ -4300,7 +4355,7 @@ class ConversationController extends ChangeNotifier {
   Future<void> _checkInteractionReceipt() async {
     if (_interactionReceipts.isEmpty) return;
     final epoch = _loadEpoch;
-    Object? firstError;
+    Object? firstVisibleError;
     for (final entry in _interactionReceipts.entries.toList()) {
       if (!_current(epoch)) return;
       final receiptId = entry.key;
@@ -4325,7 +4380,9 @@ class ConversationController extends ChangeNotifier {
         receipt = await _readDiagnosticReceipt(checking.id, epoch);
       } catch (e) {
         markUnconfirmed();
-        firstError ??= e;
+        if (_current(epoch) && _receiptMatchesCurrentLive(checking)) {
+          firstVisibleError ??= e;
+        }
         continue;
       }
       if (!_current(epoch) || _interactionReceipts[receiptId] != checking) {
@@ -4361,7 +4418,7 @@ class ConversationController extends ChangeNotifier {
         markUnconfirmed();
       }
     }
-    if (firstError != null) throw firstError;
+    if (firstVisibleError != null) throw firstVisibleError;
   }
 
   Future<ControlResult> approve(
