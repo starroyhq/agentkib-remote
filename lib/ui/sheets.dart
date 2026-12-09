@@ -51,12 +51,17 @@ class AppSheetPage extends StatelessWidget {
     required this.children,
     this.actions = const [],
     this.footer,
+    this.footerNote,
     this.formKey,
   }) : assert(actions.length > 0 || footer != null);
   final String? title;
   final List<Widget> children;
   final List<LiquidGlassAction> actions;
   final Widget? footer;
+
+  /// Optional status note pinned directly above [actions] so it remains visible
+  /// even while [children] scroll.
+  final Widget? footerNote;
 
   /// Wraps the page in a [Form] so fields inside [children] can validate.
   final GlobalKey<FormState>? formKey;
@@ -101,6 +106,18 @@ class AppSheetPage extends StatelessWidget {
                   ? Padding(
                       padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
                       child: footer,
+                    )
+                  : footerNote != null
+                  ? Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(24, 10, 24, 0),
+                          child: footerNote,
+                        ),
+                        AppSheetActionBar(actions: actions),
+                      ],
                     )
                   : AppSheetActionBar(actions: actions),
             ),

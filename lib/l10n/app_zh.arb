@@ -1099,7 +1099,7 @@
   "projectAgentRoleChangedCleared": "{actor}清除了 {worker} 的职责",
   "projectAgentAssignWorkers": "指派 Worker",
   "projectAgentAssignConfirm": "确认指派",
-  "projectAgentAssignRemaining": "还可指派 {count} 个 Worker",
+  "projectAgentAssignOverTenNotice": "超过 10 个 Worker 可能影响电脑性能",
   "projectAgentAssignEmpty": "此项目中没有其他会话",
   "projectAgentWorkerAssigned": "已指派",
   "projectAgentAssignOutcomeUnknown": "结果未确认",
