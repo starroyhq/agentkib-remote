@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:agentkib_client/agentkib_client.dart';
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:go_router/go_router.dart';
@@ -92,6 +93,10 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
   }) async {
     final token = attempt == 0 ? ++_readToken : _readToken;
     if (attempt == 0) _retryTimer?.cancel();
+    final requestIdentity = c.host.verifiedHostIdentity;
+    final requestCatalogWorkers = requestIdentity == null
+        ? null
+        : c.host.visibleLeadWorkerIds(c.session.id);
     try {
       final status = await c.client.projectAgent(c.session.id);
       if (!mounted) return null;
@@ -101,8 +106,28 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
       _latestCompletedReadToken = token;
       _loadingTimer?.cancel();
       _retryTimer?.cancel();
+      final acceptedForCache = c.updateProjectAgentStatus(
+        status,
+        expectedIdentity: requestIdentity,
+        requestCatalogWorkerIds: requestCatalogWorkers,
+      );
+      final membershipDriftedDuringRead =
+          acceptedForCache == false &&
+          requestIdentity != null &&
+          requestCatalogWorkers != null &&
+          c.host.verifiedHostIdentity == requestIdentity &&
+          !setEquals(
+            c.host.visibleLeadWorkerIds(c.session.id),
+            requestCatalogWorkers,
+          );
+      if (membershipDriftedDuringRead) {
+        // Catalog membership changed while this GET was in flight and the late
+        // response contradicts it: do not publish stale members to the
+        // conversation cache and schedule one fresh read if still on screen.
+        unawaited(_read());
+        return _status;
+      }
       _statusNotifier.value = status;
-      c.updateProjectAgentStatus(status);
       setState(() {
         _status = status;
         _error = null;

@@ -89,11 +89,19 @@ class AccountLogin {
   int get hashCode => Object.hash(accountId, sessionId);
 }
 
+/// Pre-validated, immutable projection of one Project Agent Worker entry kept
+/// in memory so cache reads and catalog refreshes never re-decode raw wire JSON.
+typedef ProjectAgentCachedMember = ({
+  String sessionId,
+  String fallbackName,
+  String? roleLabel,
+});
+
 typedef _CachedProjectAgentStatus = ({
   String leadSessionId,
   ProjectAgentStatus status,
+  List<ProjectAgentCachedMember> members,
   Set<String> recordedCatalogWorkerIds,
-  int recordedCatalogVersion,
 });
 
 class SavedHost {
@@ -268,7 +276,6 @@ class HostRepository extends ChangeNotifier {
     };
     _catalog = _catalogReadSnapshot = value;
     _catalogRequestOrder = null;
-    _catalogVersion++;
     _reconcileProjectAgentCacheWithCatalog();
   }
 
@@ -649,10 +656,6 @@ class HostRepository extends ChangeNotifier {
   final _managedOptions = <String, ManagedOptions>{};
   final _sessionSettings = <String, SessionSettings>{};
   final _projectAgentStatuses = <String, _CachedProjectAgentStatus>{};
-  int _catalogVersion = 0;
-
-  /// Monotonically incremented whenever [catalog] is replaced or patched.
-  int get catalogVersion => _catalogVersion;
 
   /// Verified host + boot + device identity scoping in-memory Project Agent
   /// caches. Returns `null` until access is approved with non-empty boot and
@@ -686,11 +689,35 @@ class HostRepository extends ChangeNotifier {
     return '$identity\n$sessionId';
   }
 
-  static List<ProjectAgentWorker> _safeLeadWorkers(ProjectAgentStatus status) {
+  /// Eagerly validates and projects every Worker member field on [status]
+  /// before publishing to cache.
+  ///
+  /// - Confirmed non-lead (`status.lead == null`) or empty worker list returns
+  ///   a non-null empty list `const []` to preserve confirmed-empty semantics.
+  /// - Any malformed wire field (e.g. non-String or empty `sessionId`) returns
+  ///   `null` so invalid payloads never enter cache or throw during later reads
+  ///   and catalog refreshes.
+  static List<ProjectAgentCachedMember>? extractValidProjectAgentMembers(
+    ProjectAgentStatus status,
+  ) {
     try {
-      return status.lead?.workers ?? const <ProjectAgentWorker>[];
+      final lead = status.lead;
+      if (lead == null) return const <ProjectAgentCachedMember>[];
+      final projected = <ProjectAgentCachedMember>[];
+      for (final worker in lead.workers) {
+        final sessionId = worker.sessionId.trim();
+        if (sessionId.isEmpty) return null;
+        final fallbackName = worker.name;
+        final roleLabel = worker.role?.label;
+        projected.add((
+          sessionId: sessionId,
+          fallbackName: fallbackName,
+          roleLabel: roleLabel,
+        ));
+      }
+      return List<ProjectAgentCachedMember>.unmodifiable(projected);
     } catch (_) {
-      return const <ProjectAgentWorker>[];
+      return null;
     }
   }
 
@@ -732,6 +759,12 @@ class HostRepository extends ChangeNotifier {
     return (byId: byId, byAlias: byAlias);
   }
 
+  /// Canonical IDs of visible catalog rows whose orchestration points to
+  /// [leadSessionId]. Used to snapshot membership evidence at request start and
+  /// detect membership drift without evicting on unrelated title/activity edits.
+  Set<String> visibleLeadWorkerIds(String leadSessionId) =>
+      _visibleLeadWorkerIds(leadSessionId);
+
   Set<String> _visibleLeadWorkerIds(
     String leadSessionId, {
     ({Map<String, SessionSummary> byId, Map<String, SessionSummary> byAlias})?
@@ -756,16 +789,16 @@ class HostRepository extends ChangeNotifier {
   }
 
   Set<String> _resolveVisiblePanelWorkerIds(
-    List<ProjectAgentWorker> workers, {
+    List<ProjectAgentCachedMember> members, {
     ({Map<String, SessionSummary> byId, Map<String, SessionSummary> byAlias})?
     lookup,
   }) {
     final resolved = lookup ?? _visibleCatalogLookup();
-    if (resolved.byId.isEmpty || workers.isEmpty) return const {};
+    if (resolved.byId.isEmpty || members.isEmpty) return const {};
     return {
-      for (final worker in workers)
-        if ((resolved.byId[worker.sessionId.trim()] ??
-                resolved.byAlias[worker.sessionId.trim()])
+      for (final member in members)
+        if ((resolved.byId[member.sessionId] ??
+                resolved.byAlias[member.sessionId])
             case final session?)
           session.id,
     };
@@ -791,18 +824,17 @@ class HostRepository extends ChangeNotifier {
         lookup: lookup,
       );
       final panelVisibleWorkers = _resolveVisiblePanelWorkerIds(
-        _safeLeadWorkers(cached.status),
+        cached.members,
         lookup: lookup,
       );
       if (setEquals(liveWorkers, panelVisibleWorkers)) {
         _projectAgentStatuses[entry.key] = (
           leadSessionId: cached.leadSessionId,
           status: cached.status,
+          members: cached.members,
           recordedCatalogWorkerIds: liveWorkers,
-          recordedCatalogVersion: _catalogVersion,
         );
-      } else if (_catalogVersion > cached.recordedCatalogVersion ||
-          !setEquals(liveWorkers, cached.recordedCatalogWorkerIds)) {
+      } else if (!setEquals(liveWorkers, cached.recordedCatalogWorkerIds)) {
         _projectAgentStatuses.remove(entry.key);
       }
     }
@@ -834,7 +866,7 @@ class HostRepository extends ChangeNotifier {
     }
   }
 
-  ProjectAgentStatus? cachedProjectAgentStatus(String sessionId) {
+  _CachedProjectAgentStatus? _validatedCachedProjectAgent(String sessionId) {
     final key = _projectAgentCacheKey(sessionId);
     if (key == null) return null;
     final cached = _projectAgentStatuses[key];
@@ -845,33 +877,71 @@ class HostRepository extends ChangeNotifier {
       lookup: lookup,
     );
     final panelVisibleWorkers = _resolveVisiblePanelWorkerIds(
-      _safeLeadWorkers(cached.status),
+      cached.members,
       lookup: lookup,
     );
     if (!setEquals(liveWorkers, panelVisibleWorkers) &&
-        (_catalogVersion > cached.recordedCatalogVersion ||
-            !setEquals(liveWorkers, cached.recordedCatalogWorkerIds))) {
+        !setEquals(liveWorkers, cached.recordedCatalogWorkerIds)) {
       _projectAgentStatuses.remove(key);
       return null;
     }
-    return cached.status;
+    return cached;
   }
 
-  void rememberProjectAgentStatus(String sessionId, ProjectAgentStatus status) {
+  ProjectAgentStatus? cachedProjectAgentStatus(String sessionId) =>
+      _validatedCachedProjectAgent(sessionId)?.status;
+
+  List<ProjectAgentCachedMember>? cachedProjectAgentMembers(String sessionId) =>
+      _validatedCachedProjectAgent(sessionId)?.members;
+
+  /// Validates [status] and records its projected members under the verified
+  /// host/boot/device identity.
+  ///
+  /// Returns `false` (and does not publish to cache) if [status] contains
+  /// malformed member fields, if [expectedIdentity] no longer matches the
+  /// current verified host identity, or if [requestCatalogWorkerIds] was
+  /// supplied and this Lead's catalog membership changed while the request was
+  /// in flight in a way that contradicts [status].
+  bool? rememberProjectAgentStatus(
+    String sessionId,
+    ProjectAgentStatus status, {
+    String? expectedIdentity,
+    Set<String>? requestCatalogWorkerIds,
+  }) {
     final key = _projectAgentCacheKey(sessionId);
-    if (key == null) return;
-    final recordedCatalogWorkerIds = _visibleLeadWorkerIds(sessionId);
+    if (key == null) return false;
+    if (expectedIdentity != null && verifiedHostIdentity != expectedIdentity) {
+      return false;
+    }
+    final members = extractValidProjectAgentMembers(status);
+    if (members == null) {
+      _projectAgentStatuses.remove(key);
+      return false;
+    }
+    final lookup = _visibleCatalogLookup();
+    final liveWorkers = _visibleLeadWorkerIds(sessionId, lookup: lookup);
+    final panelVisibleWorkers = _resolveVisiblePanelWorkerIds(
+      members,
+      lookup: lookup,
+    );
+    if (requestCatalogWorkerIds != null &&
+        !setEquals(liveWorkers, requestCatalogWorkerIds) &&
+        !setEquals(panelVisibleWorkers, liveWorkers)) {
+      _projectAgentStatuses.remove(key);
+      return false;
+    }
     _projectAgentStatuses
       ..remove(key)
       ..[key] = (
         leadSessionId: sessionId,
         status: status,
-        recordedCatalogWorkerIds: recordedCatalogWorkerIds,
-        recordedCatalogVersion: _catalogVersion,
+        members: members,
+        recordedCatalogWorkerIds: liveWorkers,
       );
     while (_projectAgentStatuses.length > 64) {
       _projectAgentStatuses.remove(_projectAgentStatuses.keys.first);
     }
+    return true;
   }
 
   void _forgetCachedOptions(String address) {
@@ -1319,7 +1389,6 @@ class HostRepository extends ChangeNotifier {
     replay?.add(patch);
     if (!identical(result.catalog, before)) {
       _catalog = result.catalog;
-      _catalogVersion++;
       _reconcileProjectAgentCacheWithCatalog();
       _changed();
     }
@@ -2133,7 +2202,6 @@ class HostRepository extends ChangeNotifier {
         final applied = applyCatalogSessionPatch(_catalog!, patch);
         if (applied != null) {
           _catalog = applied.catalog;
-          _catalogVersion++;
           _reconcileProjectAgentCacheWithCatalog();
         } else {
           _catalogDirty = true;

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/account/account_repository.dart';
 import 'package:agentkib_remote/conversations/conversation_connection_gate.dart';
@@ -3341,6 +3343,498 @@ void main() {
         }
       },
     );
+
+    testWidgets(
+      'malformed Project Agent member payload never enters cache or throws during cache read and catalog refresh, while confirmed empty roster keeps empty semantics',
+      (tester) async {
+        final leadSession = SessionSummary.fromJson({
+          'id': 'lead-malformed-1',
+          'agent': 'claude-code',
+          'title': '异常字段校验主控',
+          'workspace_id': 'w1',
+          'availability': 'readable',
+          'archived': false,
+          'sidechain': false,
+        });
+        final catalog = _catalog([
+          leadSession.json,
+          {
+            'id': 'w-mal-a111',
+            'agent': 'codex',
+            'title': '代码审查',
+            'orchestration': {
+              'role': 'worker',
+              'leadId': 'lead-malformed-1',
+              'name': 'worker-1',
+            },
+          },
+        ]);
+        final malformedStatus = ProjectAgentStatus.fromJson({
+          'capable': true,
+          'lead': {
+            'sessionId': 'lead-malformed-1',
+            'paused': false,
+            'scope': {
+              'workspaceIds': ['w1'],
+              'policies': ['workspace-write-on-request'],
+              'maxLanes': 4,
+              'maxAutoTurns': 25,
+              'approvals': <String>[],
+              'answers': false,
+            },
+            'pendingReports': 0,
+            'workers': [
+              {
+                'name': 'worker-1',
+                // Wrong wire type: int instead of String triggers FormatException
+                // when worker.sessionId is decoded lazily.
+                'sessionId': 12345,
+                'status': 'idle',
+              },
+            ],
+            'reviews': const [],
+            'roleChanges': const [],
+          },
+        });
+        final confirmedEmpty = ProjectAgentStatus.fromJson({
+          'capable': true,
+          'lead': {
+            'sessionId': 'lead-malformed-1',
+            'paused': false,
+            'scope': {
+              'workspaceIds': ['w1'],
+              'policies': ['workspace-write-on-request'],
+              'maxLanes': 4,
+              'maxAutoTurns': 25,
+              'approvals': <String>[],
+              'answers': false,
+            },
+            'pendingReports': 0,
+            'workers': const [],
+            'reviews': const [],
+            'roleChanges': const [],
+          },
+        });
+
+        final realHost = HostRepository(
+          MemorySecrets(),
+          clientFactory: (connection, _, _) => _ProductionFlowClient(
+            connection,
+            catalogResponse: catalog,
+            pagesBySession: const {},
+            leadResponse: malformedStatus,
+          ),
+        );
+        addTearDown(realHost.dispose);
+        await realHost.connect('https://malformed-cache.example.test', name: 'Mac');
+
+        final controller = ConversationController(
+          realHost,
+          leadSession,
+          loadHistory: false,
+          watch: false,
+        );
+        addTearDown(controller.dispose);
+
+        // 1. Direct rememberProjectAgentStatus and controller update with a
+        // malformed member must NOT enter cache or throw on read/refresh.
+        realHost.rememberProjectAgentStatus('lead-malformed-1', malformedStatus);
+        expect(realHost.cachedProjectAgentStatus('lead-malformed-1'), isNull);
+        await realHost.refresh();
+
+        controller.updateProjectAgentStatus(malformedStatus);
+        expect(realHost.cachedProjectAgentStatus('lead-malformed-1'), isNull);
+        expect(controller.projectAgentTeamMembers, isNull);
+        await realHost.refresh();
+
+        // 2. Valid confirmed empty roster still returns non-null empty list [].
+        controller.updateProjectAgentStatus(confirmedEmpty);
+        expect(realHost.cachedProjectAgentStatus('lead-malformed-1'), isNotNull);
+        expect(controller.projectAgentTeamMembers, isEmpty);
+        expect(controller.projectAgentTeamMembers, isNotNull);
+      },
+    );
+
+    testWidgets(
+      'late ProjectAgentScreen GET returning removed worker after catalog refresh is rejected and does not restore suffix on ConversationScreen',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        tester.view.physicalSize = const Size(430, 1200);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final leadSession = SessionSummary.fromJson({
+          'id': 'lead-race-1',
+          'agent': 'claude-code',
+          'title': '竞态回包验证主控',
+          'workspace_id': 'w1',
+          'availability': 'readable',
+          'archived': false,
+          'sidechain': false,
+          'projectAgent': {'lead': true, 'worker': true},
+        });
+        final catalogWithBoth = _catalog([
+          leadSession.json,
+          {
+            'id': 'w-race-a111',
+            'agent': 'codex',
+            'title': '代码审查',
+            'orchestration': {
+              'role': 'worker',
+              'leadId': 'lead-race-1',
+              'name': 'worker-1',
+            },
+          },
+          {
+            'id': 'w-race-b222',
+            'agent': 'codex',
+            'title': '代码审查',
+            'orchestration': {
+              'role': 'worker',
+              'leadId': 'lead-race-1',
+              'name': 'worker-2',
+            },
+          },
+        ]);
+        final catalogBRemoved = _catalog([
+          leadSession.json,
+          {
+            'id': 'w-race-a111',
+            'agent': 'codex',
+            'title': '代码审查',
+            'orchestration': {
+              'role': 'worker',
+              'leadId': 'lead-race-1',
+              'name': 'worker-1',
+            },
+          },
+          {
+            'id': 'w-race-b222',
+            'agent': 'codex',
+            'title': '代码审查',
+          },
+        ]);
+        final reportA1 = ConversationItem.fromJson({
+          ..._reportItem([
+            {
+              'kind': 'turn-ended',
+              'outcome': 'completed',
+              'workerSessionId': 'w-race-a111',
+              'workerName': 'worker-1',
+              'workerRoleLabel': '主审',
+              'agent': 'codex',
+              'reply': '竞态 A 汇报 1',
+            },
+          ]).json,
+          'id': 'item-race-a1',
+        });
+        final reportA2 = ConversationItem.fromJson({
+          ..._reportItem([
+            {
+              'kind': 'turn-ended',
+              'outcome': 'completed',
+              'workerSessionId': 'w-race-a111',
+              'workerName': 'worker-1',
+              'workerRoleLabel': '主审',
+              'agent': 'codex',
+              'reply': '竞态 A 汇报 2',
+            },
+          ]).json,
+          'id': 'item-race-a2',
+        });
+        final staleBothStatus = ProjectAgentStatus.fromJson({
+          'capable': true,
+          'lead': {
+            'sessionId': 'lead-race-1',
+            'paused': false,
+            'scope': {
+              'workspaceIds': ['w1'],
+              'policies': ['workspace-write-on-request'],
+              'maxLanes': 4,
+              'maxAutoTurns': 25,
+              'approvals': <String>[],
+              'answers': false,
+            },
+            'pendingReports': 0,
+            'workers': [
+              {
+                'name': 'worker-1',
+                'sessionId': 'w-race-a111',
+                'status': 'idle',
+                'role': {
+                  'label': '主审',
+                  'description': '主审',
+                  'updatedBy': 'user',
+                  'updatedAt': '2026-12-08T01:00:00Z',
+                },
+              },
+              {
+                'name': 'worker-2',
+                'sessionId': 'w-race-b222',
+                'status': 'idle',
+                'role': {
+                  'label': '主审',
+                  'description': '主审',
+                  'updatedBy': 'user',
+                  'updatedAt': '2026-12-08T01:00:00Z',
+                },
+              },
+            ],
+            'reviews': const [],
+            'roleChanges': const [],
+          },
+        });
+        final freshOnlyAStatus = ProjectAgentStatus.fromJson({
+          'capable': true,
+          'lead': {
+            'sessionId': 'lead-race-1',
+            'paused': false,
+            'scope': {
+              'workspaceIds': ['w1'],
+              'policies': ['workspace-write-on-request'],
+              'maxLanes': 4,
+              'maxAutoTurns': 25,
+              'approvals': <String>[],
+              'answers': false,
+            },
+            'pendingReports': 0,
+            'workers': [
+              {
+                'name': 'worker-1',
+                'sessionId': 'w-race-a111',
+                'status': 'idle',
+                'role': {
+                  'label': '主审',
+                  'description': '主审',
+                  'updatedBy': 'user',
+                  'updatedAt': '2026-12-08T01:00:00Z',
+                },
+              },
+            ],
+            'reviews': const [],
+            'roleChanges': const [],
+          },
+        });
+
+        final blockedRead = Completer<ProjectAgentStatus>();
+        var readCount = 0;
+        late _ProductionFlowClient fakeClient;
+        final realHost = HostRepository(
+          MemorySecrets(),
+          clientFactory: (connection, _, _) => fakeClient =
+              _ProductionFlowClient(
+                connection,
+                catalogResponse: catalogWithBoth,
+                pagesBySession: {
+                  'lead-race-1': ConversationEventPage.fromJson({
+                    'events': [reportA1.json, reportA2.json],
+                    'next_cursor': null,
+                  }),
+                },
+                leadResponse: freshOnlyAStatus,
+                onProjectAgent: (_) {
+                  readCount++;
+                  if (readCount == 1) return blockedRead.future;
+                  return Future.value(freshOnlyAStatus);
+                },
+              ),
+        );
+        await realHost.connect('https://race-panel.example.test', name: 'Mac');
+        final prefs = Preferences()..locale = const Locale('zh');
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              secretStoreProvider.overrideWithValue(MemorySecrets()),
+              hostProvider.overrideWith((_) => realHost),
+              preferencesProvider.overrideWith((_) => prefs),
+            ],
+            child: MaterialApp(
+              locale: const Locale('zh'),
+              supportedLocales: AppLocalizations.supportedLocales,
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              theme: buildAppTheme(Brightness.light),
+              builder: (_, child) => LiquidGlassTheme(
+                data: const LiquidGlassThemeData(
+                  reduceTransparency: true,
+                  reduceMotion: true,
+                ),
+                child: child!,
+              ),
+              home: ConversationScreen(session: leadSession),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        fakeClient.ready();
+        await tester.pumpAndSettle();
+
+        // 1. Open ProjectAgentScreen -> first GET starts while catalog has A+B.
+        await tester.tap(find.byKey(const ValueKey('conversation-controls')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('menu-project-agent')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(find.byType(ProjectAgentScreen), findsOneWidget);
+        expect(readCount, 1);
+
+        // 2. While first GET is blocked, catalog refreshes confirming B was
+        // removed (B remains readable, orchestration cleared).
+        fakeClient.catalogResponse = catalogBRemoved;
+        await realHost.refresh();
+        await tester.pump();
+
+        // 3. Stale first GET finally returns A+B. Immediately exit panel.
+        blockedRead.complete(staleBothStatus);
+        await tester.pump();
+        Navigator.of(tester.element(find.byType(ProjectAgentScreen))).pop();
+        await tester.pumpAndSettle();
+
+        // Stale A+B response MUST NOT poison cache or add ' · a111' on A's cards!
+        expect(find.text(' · a111'), findsNothing);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+
+    testWidgets(
+      'unrelated title rename or activity refresh does not evict a confirmed panel roster',
+      (tester) async {
+        final leadSession = SessionSummary.fromJson({
+          'id': 'lead-unrelated-1',
+          'agent': 'claude-code',
+          'title': '无关刷新保留缓存主控',
+          'workspace_id': 'w1',
+          'availability': 'readable',
+          'archived': false,
+          'sidechain': false,
+        });
+        // Catalog currently only lists A as a worker (simulating pre-catalog-catchup
+        // right after authoritative assignment of B), plus an unrelated session.
+        final catalogBefore = _catalog([
+          leadSession.json,
+          {
+            'id': 'w-unrel-a111',
+            'agent': 'codex',
+            'title': '代码审查',
+            'orchestration': {
+              'role': 'worker',
+              'leadId': 'lead-unrelated-1',
+              'name': 'worker-1',
+            },
+          },
+          {
+            'id': 'w-unrel-b222',
+            'agent': 'codex',
+            'title': '代码审查',
+          },
+          {
+            'id': 'other-session-9999',
+            'agent': 'codex',
+            'title': '旧标题',
+          },
+        ]);
+        // Only the unrelated session's title changes; this Lead's catalog
+        // membership ({w-unrel-a111}) has NOT changed at all.
+        final catalogAfterUnrelatedRename = _catalog([
+          leadSession.json,
+          {
+            'id': 'w-unrel-a111',
+            'agent': 'codex',
+            'title': '代码审查',
+            'orchestration': {
+              'role': 'worker',
+              'leadId': 'lead-unrelated-1',
+              'name': 'worker-1',
+            },
+          },
+          {
+            'id': 'w-unrel-b222',
+            'agent': 'codex',
+            'title': '代码审查',
+          },
+          {
+            'id': 'other-session-9999',
+            'agent': 'codex',
+            'title': '新标题',
+          },
+        ]);
+        final confirmedAssigned = ProjectAgentStatus.fromJson({
+          'capable': true,
+          'lead': {
+            'sessionId': 'lead-unrelated-1',
+            'paused': false,
+            'scope': {
+              'workspaceIds': ['w1'],
+              'policies': ['workspace-write-on-request'],
+              'maxLanes': 4,
+              'maxAutoTurns': 25,
+              'approvals': <String>[],
+              'answers': false,
+            },
+            'pendingReports': 0,
+            'workers': [
+              {
+                'name': 'worker-1',
+                'sessionId': 'w-unrel-a111',
+                'status': 'idle',
+                'role': {
+                  'label': '主审',
+                  'description': '主审',
+                  'updatedBy': 'user',
+                  'updatedAt': '2026-12-08T01:00:00Z',
+                },
+              },
+              {
+                'name': 'worker-2',
+                'sessionId': 'w-unrel-b222',
+                'status': 'idle',
+                'role': {
+                  'label': '主审',
+                  'description': '主审',
+                  'updatedBy': 'user',
+                  'updatedAt': '2026-12-08T01:00:00Z',
+                },
+              },
+            ],
+            'reviews': const [],
+            'roleChanges': const [],
+          },
+        });
+
+        late _ProductionFlowClient fakeClient;
+        final realHost = HostRepository(
+          MemorySecrets(),
+          clientFactory: (connection, _, _) => fakeClient =
+              _ProductionFlowClient(
+                connection,
+                catalogResponse: catalogBefore,
+                pagesBySession: const {},
+                leadResponse: confirmedAssigned,
+              ),
+        );
+        addTearDown(realHost.dispose);
+        await realHost.connect('https://unrelated-refresh.example.test', name: 'Mac');
+
+        final controller = ConversationController(
+          realHost,
+          leadSession,
+          loadHistory: false,
+          watch: false,
+        );
+        addTearDown(controller.dispose);
+        controller.updateProjectAgentStatus(confirmedAssigned);
+        expect(controller.projectAgentTeamMembers, hasLength(2));
+
+        // Unrelated session rename refreshes catalog -> Lead's confirmed roster
+        // MUST NOT be evicted merely because the global catalog version bumped!
+        fakeClient.catalogResponse = catalogAfterUnrelatedRename;
+        await realHost.refresh();
+        expect(realHost.cachedProjectAgentStatus('lead-unrelated-1'), isNotNull);
+        expect(controller.projectAgentTeamMembers, hasLength(2));
+      },
+    );
   });
 }
 
@@ -3350,11 +3844,13 @@ class _ProductionFlowClient extends FakeHostClient {
     required this.catalogResponse,
     required this.pagesBySession,
     required this.leadResponse,
+    this.onProjectAgent,
   });
 
   ConversationCatalog catalogResponse;
   final Map<String, ConversationEventPage> pagesBySession;
   ProjectAgentStatus leadResponse;
+  final Future<ProjectAgentStatus> Function(String sessionId)? onProjectAgent;
 
   @override
   Future<ConversationCatalog> catalog({
@@ -3373,7 +3869,7 @@ class _ProductionFlowClient extends FakeHostClient {
 
   @override
   Future<ProjectAgentStatus> projectAgent(String sessionId) async =>
-      leadResponse;
+      onProjectAgent != null ? onProjectAgent!(sessionId) : leadResponse;
 }
 
 class _CatalogFakeClient extends FakeHostClient {

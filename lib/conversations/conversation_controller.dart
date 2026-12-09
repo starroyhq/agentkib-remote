@@ -702,7 +702,6 @@ class ConversationController extends ChangeNotifier {
     ProjectAgentStatus status,
     List<WorkerDisplayEntry> members,
     Set<String> recordedCatalogWorkerIds,
-    int recordedCatalogVersion,
   })? _projectAgentTeam;
 
   String? _currentVerifiedHostIdentity() {
@@ -722,24 +721,9 @@ class ConversationController extends ChangeNotifier {
     return '${host.current?.address ?? ''}\n$bootId\n$deviceId';
   }
 
-  static List<WorkerDisplayEntry> _extractTeamMembers(
+  static List<WorkerDisplayEntry>? _extractValidTeamMembers(
     ProjectAgentStatus status,
-  ) {
-    try {
-      final lead = status.lead;
-      if (lead == null) return const [];
-      return List<WorkerDisplayEntry>.unmodifiable([
-        for (final worker in lead.workers)
-          (
-            sessionId: worker.sessionId,
-            fallbackName: worker.name,
-            roleLabel: worker.role?.label,
-          ),
-      ]);
-    } catch (_) {
-      return const [];
-    }
-  }
+  ) => HostRepository.extractValidProjectAgentMembers(status);
 
   Set<String> _visibleCatalogLeadWorkerIds(
     VisibleCatalogSessionIndex sessionIndex,
@@ -786,8 +770,7 @@ class ConversationController extends ChangeNotifier {
         if (sessionIndex.resolve(member.sessionId) case final row?) row.id,
     };
     if (!setEquals(liveWorkers, panelVisibleWorkers) &&
-        (host.catalogVersion > local.recordedCatalogVersion ||
-            !setEquals(liveWorkers, local.recordedCatalogWorkerIds))) {
+        !setEquals(liveWorkers, local.recordedCatalogWorkerIds)) {
       _projectAgentTeam = null;
       return null;
     }
@@ -796,50 +779,122 @@ class ConversationController extends ChangeNotifier {
 
   /// Loaded team members from the Project Agent panel for single-card
   /// disambiguation, or `null` when panel data has not been loaded yet (or was
-  /// invalidated by host reboot, device identity change, or membership drift).
+  /// malformed or invalidated by host reboot, device identity change, or
+  /// membership drift). Confirmed empty rosters return `const []`.
   List<WorkerDisplayEntry>? get projectAgentTeamMembers {
+    if (!valid) return null;
+    final identity = _currentVerifiedHostIdentity();
+    if (identity == null) {
+      _projectAgentTeam = null;
+      return null;
+    }
+    if (host.verifiedHostIdentity != null) {
+      final members = host.cachedProjectAgentMembers(session.id);
+      if (members == null) {
+        _projectAgentTeam = null;
+        return null;
+      }
+      return members;
+    }
     final status = projectAgentStatus;
     if (status == null) return null;
     final local = _projectAgentTeam;
     if (local != null && identical(local.status, status)) {
       return local.members;
     }
-    final identity = _currentVerifiedHostIdentity();
-    final members = _extractTeamMembers(status);
-    if (identity != null) {
-      final sessionIndex = VisibleCatalogSessionIndex.fromCatalog(host: host);
-      _projectAgentTeam = (
-        identity: identity,
-        status: status,
-        members: members,
-        recordedCatalogWorkerIds: _visibleCatalogLeadWorkerIds(sessionIndex),
-        recordedCatalogVersion: host.catalogVersion,
-      );
-    }
-    return members;
-  }
-
-  /// Stores the latest loaded Project Agent status for this conversation and
-  /// notifies transcript listeners so report cards stay aligned with the panel.
-  void updateProjectAgentStatus(ProjectAgentStatus status) {
-    if (!valid) return;
-    final identity = _currentVerifiedHostIdentity();
-    if (identity == null) {
+    final members = _extractValidTeamMembers(status);
+    if (members == null) {
       _projectAgentTeam = null;
-      _changed();
-      return;
+      return null;
     }
-    final members = _extractTeamMembers(status);
     final sessionIndex = VisibleCatalogSessionIndex.fromCatalog(host: host);
     _projectAgentTeam = (
       identity: identity,
       status: status,
       members: members,
       recordedCatalogWorkerIds: _visibleCatalogLeadWorkerIds(sessionIndex),
-      recordedCatalogVersion: host.catalogVersion,
     );
-    host.rememberProjectAgentStatus(session.id, status);
+    return members;
+  }
+
+  /// Validates and stores the latest loaded Project Agent status for this
+  /// conversation and notifies transcript listeners so report cards stay
+  /// aligned with the panel. Returns `false` if rejected (malformed payload,
+  /// stale host identity, or superseded by a newer catalog membership change).
+  bool? updateProjectAgentStatus(
+    ProjectAgentStatus status, {
+    String? expectedIdentity,
+    Set<String>? requestCatalogWorkerIds,
+  }) {
+    if (!valid) return false;
+    final identity = _currentVerifiedHostIdentity();
+    if (identity == null ||
+        (expectedIdentity != null && identity != expectedIdentity)) {
+      if (identity == null) {
+        _projectAgentTeam = null;
+        _changed();
+      }
+      return false;
+    }
+    final members = _extractValidTeamMembers(status);
+    if (members == null) {
+      _projectAgentTeam = null;
+      host.rememberProjectAgentStatus(
+        session.id,
+        status,
+        expectedIdentity: expectedIdentity,
+        requestCatalogWorkerIds: requestCatalogWorkerIds,
+      );
+      _changed();
+      return false;
+    }
+    final sessionIndex = VisibleCatalogSessionIndex.fromCatalog(host: host);
+    final liveWorkers = _visibleCatalogLeadWorkerIds(sessionIndex);
+    final panelVisibleWorkers = {
+      for (final member in members)
+        if (sessionIndex.resolve(member.sessionId) case final row?) row.id,
+    };
+    if (requestCatalogWorkerIds != null &&
+        !setEquals(liveWorkers, requestCatalogWorkerIds) &&
+        !setEquals(panelVisibleWorkers, liveWorkers)) {
+      _projectAgentTeam = null;
+      host.rememberProjectAgentStatus(
+        session.id,
+        status,
+        expectedIdentity: expectedIdentity,
+        requestCatalogWorkerIds: requestCatalogWorkerIds,
+      );
+      _changed();
+      return false;
+    }
+    if (host.verifiedHostIdentity != null) {
+      final accepted = host.rememberProjectAgentStatus(
+        session.id,
+        status,
+        expectedIdentity: expectedIdentity,
+        requestCatalogWorkerIds: requestCatalogWorkerIds,
+      );
+      if (accepted == false) {
+        _projectAgentTeam = null;
+        _changed();
+        return false;
+      }
+    } else {
+      host.rememberProjectAgentStatus(
+        session.id,
+        status,
+        expectedIdentity: expectedIdentity,
+        requestCatalogWorkerIds: requestCatalogWorkerIds,
+      );
+    }
+    _projectAgentTeam = (
+      identity: identity,
+      status: status,
+      members: members,
+      recordedCatalogWorkerIds: liveWorkers,
+    );
     _changed();
+    return true;
   }
 
   /// How many times the computer said this conversation's queue changed.
