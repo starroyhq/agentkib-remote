@@ -1,0 +1,1307 @@
+import 'dart:async';
+
+import 'package:agentkib_client/agentkib_client.dart';
+import 'package:agentkib_remote/conversations/chat_composer.dart';
+import 'package:agentkib_remote/conversations/conversation_screen.dart';
+import 'package:agentkib_remote/hosts/host_repository.dart';
+import 'package:agentkib_remote/l10n/app_localizations.dart';
+import 'package:agentkib_remote/ui/app_theme.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'support/fakes.dart';
+
+class _P31Client extends FakeHostClient {
+  _P31Client(
+    super.connection, {
+    required this.agent,
+    required this.executionMode,
+    required this.stopPausesQueue,
+    this.queueOffersResume = true,
+    this.queueOffersPause = true,
+    this.queueResumeAvailable = true,
+    this.queueActions,
+    this.queuePaused = false,
+    this.queueReason,
+    this.queueItems = const [],
+  }) {
+    identity = Access.fromJson({
+      ...approvedAccess().json,
+      'experimentalEnabled': true,
+      'device': {
+        ...approvedAccess().device!.json,
+        'accessMode': 'full',
+        'send': true,
+        'approve': true,
+        'manage': true,
+        'advancedControl': true,
+        'settings': true,
+        'attachments': true,
+      },
+    });
+    state = LiveState.fromJson({
+      ...idleLive(12).json,
+      'executionMode': executionMode,
+      'sendEnabled': true,
+    });
+  }
+
+  final String agent;
+  final String executionMode;
+  bool stopPausesQueue;
+  bool queueOffersResume;
+  bool queueOffersPause;
+  bool queueResumeAvailable;
+  List<String>? queueActions;
+  bool queuePaused;
+  String? queueReason;
+  List<Map<String, Object?>> queueItems;
+  bool stopPausesQueueOnStop = true;
+  bool resumeShouldFail = false;
+  Future<ControlResult> Function(ControlContext context)? onStopOverride;
+  Future<ControlResult> Function(String action, ControlContext context)?
+  onSessionAction;
+  Future<SessionQueue> Function()? onQueueOverride;
+  final List<(String action, int expectedRevision, String agent)> dispatched =
+      [];
+  int stopCalls = 0;
+
+  @override
+  Future<ConversationReadState> readState(String sessionId) async =>
+      ConversationReadState.fromJson({
+        'sessionId': sessionId,
+        'status': 'read',
+        'version': 'v1',
+        'canAcknowledge': true,
+      });
+
+  @override
+  Future<SessionSettings> sessionSettings(
+    String sessionId, {
+    String agent = 'codex',
+  }) async => SessionSettings.fromJson({
+    'sessionId': sessionId,
+    'revision': state.revision,
+    'available': true,
+    'current': {'modelId': 'claude-opus', 'effort': 'high'},
+    'options': {
+      'models': [
+        {'id': 'claude-opus', 'name': 'Claude Opus'},
+      ],
+      'policies': <Object?>[],
+      'permissionModes': <Object?>[],
+    },
+  });
+
+  @override
+  Future<SessionCapabilities> sessionCapabilities(
+    String sessionId, {
+    String agent = 'codex',
+  }) async {
+    final actions =
+        queueActions ??
+        [
+          'list',
+          if (queueOffersPause) 'pause',
+          if (queueOffersResume) 'resume',
+          'delete',
+          'update',
+          'steer',
+        ];
+    return SessionCapabilities.fromJson({
+      'sessionId': sessionId,
+      'executionMode': state.executionMode ?? executionMode,
+      'status': state.status,
+      'provider': {
+        'queue': {'actions': actions},
+      },
+      if (state.schedule != null) 'schedule': state.schedule!.json,
+      'features': {
+        'send': {'available': state.sendEnabled},
+        'stop': {'available': state.stopEnabled},
+        if (stopPausesQueue) 'stop-pauses-queue': {'available': true},
+        'queue-list': {'available': true},
+        if (queueOffersPause) 'queue-pause': {'available': !queuePaused},
+        if (queueOffersResume)
+          'queue-resume': {'available': queuePaused && queueResumeAvailable},
+        'queue-delete': {'available': true},
+        'queue-update': {'available': true},
+        'queue-steer': {'available': true},
+        'queue-add': {'available': true},
+        'attachments': {
+          'available': true,
+          'attachmentKinds': {'image': true, 'files': true},
+        },
+        if (state.status == 'outcome-unknown')
+          'writer-cleanup-restart': {'available': true},
+      },
+    });
+  }
+
+  @override
+  Future<SessionQueue> sessionQueue(
+    String sessionId, {
+    String agent = 'codex',
+  }) async {
+    if (onQueueOverride != null) return onQueueOverride!();
+    return SessionQueue.fromJson({
+      'sessionId': sessionId,
+      'paused': queuePaused,
+      'requiresResume': queuePaused,
+      if (queueReason != null) 'reason': queueReason,
+      'data': queueItems,
+    });
+  }
+
+  @override
+  Future<ControlResult> stop(ControlContext context) async {
+    stopCalls++;
+    if (onStopOverride != null) return onStopOverride!(context);
+    if (stopPausesQueueOnStop && queueItems.isNotEmpty) {
+      queuePaused = true;
+      queueReason = 'cancelled';
+      state = LiveState.fromJson({
+        ...idleLive(state.revision + 1).json,
+        'executionMode': executionMode,
+        'sendEnabled': true,
+        'stopEnabled': false,
+        'turnId': null,
+        if (executionMode == 'claude-managed')
+          'schedule': {
+            'paused': true,
+            'reason': 'cancelled',
+            'revision': (state.schedule?.revision ?? 0) + 1,
+          },
+      });
+    } else {
+      state = LiveState.fromJson({
+        ...idleLive(state.revision + 1).json,
+        'executionMode': executionMode,
+        'sendEnabled': true,
+        'stopEnabled': false,
+        'turnId': null,
+      });
+    }
+    final event = SessionStreamEvent.fromJson({
+      'protocolVersion': 2,
+      'subscriptionId': 'subscription',
+      'sessionId': context.sessionId,
+      'runtimeBootId': 'boot-test',
+      'epoch': 'epoch',
+      'seq': state.revision,
+      'cursor': '${state.revision}',
+      'type': 'invalidate',
+      'payload': {
+        'domains': ['queue'],
+      },
+    });
+    updates.add(
+      ConversationUpdate(
+        state: ConversationState(
+          sessionId: context.sessionId,
+          live: state,
+          ready: true,
+          seq: event.seq,
+          cursor: event.cursor,
+        ),
+        event: HostEvent(type: 'session-event', data: event.json),
+        connected: true,
+      ),
+    );
+    return ControlResult.fromJson({
+      'accepted': true,
+      'requestId': 'stop-$stopCalls',
+      'live': state.json,
+    });
+  }
+
+  @override
+  Future<ControlResult> sessionAction(
+    String action,
+    ControlContext context, {
+    String agent = 'codex',
+    JsonMap parameters = const {},
+  }) async {
+    dispatched.add((action, context.expectedRevision, agent));
+    if (onSessionAction != null) return onSessionAction!(action, context);
+    if (action == 'queue-resume') {
+      if (resumeShouldFail) {
+        throw const ApiException(
+          'operation_unavailable',
+          controlOutcome: 'not-dispatched',
+        );
+      }
+      queuePaused = false;
+      queueReason = null;
+      state = state.merge({
+        'status': 'running',
+        'stopEnabled': true,
+        'turnId': 'turn-resumed',
+        'schedule': null,
+        'revision': state.revision + 1,
+      });
+    } else if (action == 'queue-pause') {
+      queuePaused = true;
+      queueReason = 'user-paused';
+      state = state.merge({
+        'schedule': {
+          'paused': true,
+          'reason': 'user-paused',
+          'revision': (state.schedule?.revision ?? 0) + 1,
+        },
+        'revision': state.revision + 1,
+      });
+    }
+    return ControlResult.fromJson({
+      'accepted': true,
+      'requestId': 'req-${dispatched.length}',
+      'live': state.json,
+    });
+  }
+}
+
+void main() {
+  Future<({HostRepository host, _P31Client client})> openSession(
+    WidgetTester tester, {
+    String sessionId = 'session-test',
+    String agent = 'claude-code',
+    String executionMode = 'claude-managed',
+    bool stopPausesQueue = true,
+    bool queueOffersResume = true,
+    bool queueOffersPause = true,
+    bool queueResumeAvailable = true,
+    List<String>? queueActions,
+    LiveState? live,
+    bool queuePaused = false,
+    String? queueReason,
+    List<Map<String, Object?>> queueItems = const [
+      {'id': 'q1', 'text': 'First queued item', 'status': 'pending'},
+      {'id': 'q2', 'text': 'Second queued item', 'status': 'pending'},
+    ],
+    Map<String, Object?>? deviceOverrides,
+    Brightness brightness = Brightness.light,
+    bool highContrast = false,
+    bool disableAnimations = false,
+    Locale locale = const Locale('zh'),
+    Future<ControlResult> Function(ControlContext context)? onStopOverride,
+    Future<ControlResult> Function(String action, ControlContext context)?
+    onSessionAction,
+  }) async {
+    tester.view.physicalSize = const Size(393, 852);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final session = SessionSummary.fromJson({
+      ...testSession().json,
+      'id': sessionId,
+      'agent': agent,
+    });
+    late _P31Client client;
+    final host = HostRepository(
+      MemorySecrets(),
+      clientFactory: (connection, _, _) {
+        client = _P31Client(
+          connection,
+          agent: agent,
+          executionMode: executionMode,
+          stopPausesQueue: stopPausesQueue,
+          queueOffersResume: queueOffersResume,
+          queueOffersPause: queueOffersPause,
+          queueResumeAvailable: queueResumeAvailable,
+          queueActions: queueActions,
+          queuePaused: queuePaused,
+          queueReason: queueReason,
+          queueItems: queueItems,
+        );
+        if (deviceOverrides != null) {
+          final currentIdentity = client.identity!;
+          client.identity = Access.fromJson({
+            ...currentIdentity.json,
+            'device': {
+              ...currentIdentity.device!.json,
+              ...deviceOverrides,
+            },
+          });
+        }
+        if (live != null) client.state = live;
+        client.onStopOverride = onStopOverride;
+        client.onSessionAction = onSessionAction;
+        return client;
+      },
+    );
+    await host.connect('https://synthetic.example.test', name: 'Mac Studio');
+    addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    await tester.pumpWidget(
+      ProviderScope(
+        key: UniqueKey(),
+        overrides: [hostProvider.overrideWith((_) => host)],
+        child: MaterialApp(
+          locale: locale,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          theme: highContrast
+              ? buildHighContrastAppTheme(brightness)
+              : buildAppTheme(brightness),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              highContrast: highContrast,
+              disableAnimations: disableAnimations,
+            ),
+            child: child!,
+          ),
+          home: ConversationScreen(session: session),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    client.ready();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    return (host: host, client: client);
+  }
+
+  Material resumeButtonMaterial(WidgetTester tester) => tester.widget<Material>(
+    find.descendant(
+      of: find.byKey(const ValueKey('composer-resume')),
+      matching: find.byType(Material),
+    ),
+  );
+
+  Icon resumeButtonIcon(WidgetTester tester) => tester.widget<Icon>(
+    find.descendant(
+      of: find.byKey(const ValueKey('composer-resume')),
+      matching: find.byIcon(Icons.play_arrow),
+    ),
+  );
+
+  group('QueueDock B1 cleanup & amber paused visual grammar', () {
+    testWidgets(
+      'hides whole-queue pause and resume buttons when stop-pauses-queue is advertised, keeps per-item actions, and shows amber paused styling',
+      (tester) async {
+        await openSession(
+          tester,
+          stopPausesQueue: true,
+          queuePaused: true,
+          queueReason: 'cancelled',
+          live: LiveState.fromJson({
+            ...idleLive(12).json,
+            'executionMode': 'claude-managed',
+            'sendEnabled': true,
+            'schedule': {'paused': true, 'reason': 'cancelled', 'revision': 3},
+          }),
+        );
+
+        expect(find.byKey(const ValueKey('queue-dock')), findsOneWidget);
+        expect(find.byKey(const ValueKey('queue-dock-pause')), findsNothing);
+        expect(find.byKey(const ValueKey('queue-dock-resume')), findsNothing);
+        expect(find.byKey(const ValueKey('queue-dock-steer-q1')), findsOneWidget);
+        expect(find.byKey(const ValueKey('queue-dock-edit-q1')), findsOneWidget);
+        expect(find.byKey(const ValueKey('queue-dock-delete-q1')), findsOneWidget);
+
+        // Amber left bar (3pt) and amber index badges.
+        final bar = find.byKey(const ValueKey('queue-dock-paused-bar'));
+        expect(bar, findsOneWidget);
+        expect(tester.getSize(bar).width, 3);
+        final barBox = tester.widget<DecoratedBox>(bar);
+        expect(
+          (barBox.decoration as BoxDecoration).color,
+          const Color(0xFFD97706),
+        );
+
+        final indexBadge = tester.widget<Container>(
+          find.byKey(const ValueKey('queue-dock-index-0')),
+        );
+        expect(
+          (indexBadge.decoration as BoxDecoration).color,
+          const Color(0xFFFEF3C7),
+        );
+      },
+    );
+
+    testWidgets(
+      'dark and high-contrast paused queue uses spec amber left bar and badge tokens',
+      (tester) async {
+        await openSession(
+          tester,
+          brightness: Brightness.dark,
+          highContrast: true,
+          stopPausesQueue: true,
+          queuePaused: true,
+          queueReason: 'cancelled',
+          live: LiveState.fromJson({
+            ...idleLive(12).json,
+            'executionMode': 'claude-managed',
+            'sendEnabled': true,
+            'schedule': {'paused': true, 'reason': 'cancelled', 'revision': 3},
+          }),
+        );
+
+        final bar = find.byKey(const ValueKey('queue-dock-paused-bar'));
+        expect(bar, findsOneWidget);
+        expect(tester.getSize(bar).width, 4);
+        final barBox = tester.widget<DecoratedBox>(bar);
+        expect(
+          (barBox.decoration as BoxDecoration).color,
+          const Color(0xFFFBBF24),
+        );
+
+        final dock = tester.widget<DecoratedBox>(
+          find.byKey(const ValueKey('queue-dock')),
+        );
+        final border = (dock.decoration as BoxDecoration).border as Border;
+        expect(border.top.width, 1.5);
+        expect(border.top.color, const Color(0xFFFBBF24));
+
+        // High-contrast dark ▶ ready button: #FCD34D bg / #0B0B0C fg / 1.5pt #F59E0B border.
+        expect(resumeButtonMaterial(tester).color, const Color(0xFFFCD34D));
+        expect(resumeButtonIcon(tester).color, const Color(0xFF0B0B0C));
+        final shape = resumeButtonMaterial(tester).shape as CircleBorder;
+        expect(shape.side.color, const Color(0xFFF59E0B));
+        expect(shape.side.width, 1.5);
+      },
+    );
+
+    testWidgets(
+      'falls back to legacy queue-dock-pause and queue-dock-resume when host omits stop-pauses-queue',
+      (tester) async {
+        await openSession(
+          tester,
+          agent: 'devin',
+          executionMode: 'devin-print',
+          stopPausesQueue: false,
+          queuePaused: false,
+          live: LiveState.fromJson({
+            ...idleLive(12).json,
+            'status': 'running',
+            'executionMode': 'devin-print',
+            'stopEnabled': true,
+            'turnId': 'turn-1',
+          }),
+        );
+
+        expect(find.byKey(const ValueKey('queue-dock-pause')), findsOneWidget);
+        expect(find.byKey(const ValueKey('composer-resume')), findsNothing);
+      },
+    );
+  });
+
+  group('Composer primary 38pt 4-state circle button & tokens', () {
+    testWidgets(
+      'shows 38pt solid amber ▶ on idle paused queue (light & dark), switches to ↑ while typing and returns in 0ms when cleared',
+      (tester) async {
+        for (final (brightness, expectedBg, expectedFg) in [
+          (Brightness.light, const Color(0xFFB45309), const Color(0xFFFFFFFF)),
+          (Brightness.dark, const Color(0xFFF59E0B), const Color(0xFF141008)),
+        ]) {
+          final env = await openSession(
+            tester,
+            brightness: brightness,
+            stopPausesQueue: true,
+            queuePaused: true,
+            queueReason: 'cancelled',
+            live: LiveState.fromJson({
+              ...idleLive(12).json,
+              'executionMode': 'claude-managed',
+              'sendEnabled': true,
+              'schedule': {
+                'paused': true,
+                'reason': 'cancelled',
+                'revision': 3,
+              },
+            }),
+          );
+
+          final resume = find.byKey(const ValueKey('composer-resume'));
+          expect(resume, findsOneWidget);
+          expect(find.byKey(const ValueKey('composer-send')), findsNothing);
+          expect(find.byKey(const ValueKey('composer-stop')), findsNothing);
+          expect(
+            find.byKey(const ValueKey('composer-resume-guard-ring')),
+            findsNothing,
+          );
+          expect(
+            tester.getSize(
+              find.descendant(of: resume, matching: find.byType(Material)),
+            ),
+            const Size(38, 38),
+          );
+          expect(resumeButtonMaterial(tester).color, expectedBg);
+          expect(resumeButtonIcon(tester).color, expectedFg);
+          expect(
+            tester.widget<ComposerCircleButton>(resume).onPressed,
+            isNotNull,
+          );
+
+          // Typing switches immediately to ↑ without popping a Slot B resume button.
+          await tester.enterText(find.byType(TextField), 'Quick message');
+          await tester.pump();
+          expect(find.byKey(const ValueKey('composer-send')), findsOneWidget);
+          expect(resume, findsNothing);
+          expect(
+            find.byKey(const ValueKey('session-status-slot-b')),
+            findsNothing,
+          );
+
+          // Clearing draft returns to ready ▶ in 0ms (no cooling ring).
+          await tester.enterText(find.byType(TextField), '');
+          await tester.pump();
+          expect(resume, findsOneWidget);
+          expect(
+            find.byKey(const ValueKey('composer-resume-guard-ring')),
+            findsNothing,
+          );
+          expect(
+            tester.widget<ComposerCircleButton>(resume).onPressed,
+            isNotNull,
+          );
+
+          // Tapping ▶ dispatches queue-resume with live.revision (12).
+          await tester.tap(resume);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 50));
+          expect(env.client.dispatched.single, ('queue-resume', 12, 'claude-code'));
+        }
+      },
+    );
+
+    testWidgets(
+      'codex-managed host queue supports stop -> 800ms guard -> ▶ -> queue-resume',
+      (tester) async {
+        final env = await openSession(
+          tester,
+          agent: 'codex',
+          executionMode: 'codex-managed',
+          stopPausesQueue: true,
+          queuePaused: false,
+          live: LiveState.fromJson({
+            ...idleLive(12).json,
+            'status': 'running',
+            'executionMode': 'codex-managed',
+            'sendEnabled': false,
+            'stopEnabled': true,
+            'turnId': 'turn-codex-1',
+          }),
+        );
+
+        expect(find.byKey(const ValueKey('queue-dock-pause')), findsNothing);
+        final stop = find.byKey(const ValueKey('composer-stop'));
+        expect(stop, findsOneWidget);
+
+        await tester.tap(stop);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        final resume = find.byKey(const ValueKey('composer-resume'));
+        expect(resume, findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('composer-resume-guard-ring')),
+          findsOneWidget,
+        );
+        expect(tester.widget<ComposerCircleButton>(resume).onPressed, isNull);
+
+        // Rapid double-tap at 200ms and 500ms must be blocked.
+        await tester.pump(const Duration(milliseconds: 200));
+        await tester.tap(resume, warnIfMissed: false);
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.tap(resume, warnIfMissed: false);
+        await tester.pump();
+        expect(env.client.dispatched, isEmpty);
+
+        // Once 800ms elapses, ▶ unlocks and dispatches codex queue-resume.
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(
+          find.byKey(const ValueKey('composer-resume-guard-ring')),
+          findsNothing,
+        );
+        expect(tester.widget<ComposerCircleButton>(resume).onPressed, isNotNull);
+
+        await tester.tap(resume);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(env.client.dispatched.single.$1, 'queue-resume');
+        expect(env.client.dispatched.single.$3, 'codex');
+      },
+    );
+
+    testWidgets(
+      'empty draft Enter in text field never triggers ▶ queue-resume',
+      (tester) async {
+        final env = await openSession(
+          tester,
+          stopPausesQueue: true,
+          queuePaused: true,
+          queueReason: 'cancelled',
+          live: LiveState.fromJson({
+            ...idleLive(12).json,
+            'executionMode': 'claude-managed',
+            'sendEnabled': true,
+            'schedule': {'paused': true, 'reason': 'cancelled', 'revision': 3},
+          }),
+        );
+
+        await tester.tap(find.byType(TextField));
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await tester.testTextInput.receiveAction(TextInputAction.send);
+        await tester.pumpAndSettle();
+
+        expect(env.client.dispatched, isEmpty);
+        expect(find.byKey(const ValueKey('composer-resume')), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'non-empty attachment with empty text keeps ↑ instead of ▶',
+      (tester) async {
+        final text = TextEditingController();
+        addTearDown(text.dispose);
+        await tester.pumpWidget(
+          MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            theme: buildAppTheme(Brightness.light),
+            home: Scaffold(
+              body: ChatComposer(
+                sessionKey: 's1',
+                text: text,
+                hint: 'Message',
+                enabled: true,
+                attachments: const [
+                  ComposerAttachment(
+                    label: 'notes.md',
+                    icon: Icons.description_outlined,
+                  ),
+                ],
+                onChanged: (_) {},
+                showResume: true,
+                onResume: () {},
+                onSend: (_) {},
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const ValueKey('composer-send')), findsOneWidget);
+        expect(find.byKey(const ValueKey('composer-resume')), findsNothing);
+      },
+    );
+  });
+
+  group('■ -> ▶ two-layer accidental-tap protection', () {
+    testWidgets(
+      'guard measures full 800ms from when ▶ actually appears even after slow 1.2s stop response, and blocks hold-through pointer release',
+      (tester) async {
+        final stopGate = Completer<void>();
+        late _P31Client clientRef;
+        final env = await openSession(
+          tester,
+          stopPausesQueue: true,
+          queuePaused: false,
+          live: LiveState.fromJson({
+            ...idleLive(12).json,
+            'status': 'running',
+            'executionMode': 'claude-managed',
+            'sendEnabled': false,
+            'stopEnabled': true,
+            'turnId': 'turn-slow-stop',
+          }),
+          onStopOverride: (ctx) async {
+            await stopGate.future;
+            clientRef.queuePaused = true;
+            clientRef.queueReason = 'cancelled';
+            clientRef.state = LiveState.fromJson({
+              ...idleLive(13).json,
+              'executionMode': 'claude-managed',
+              'sendEnabled': true,
+              'stopEnabled': false,
+              'turnId': null,
+              'schedule': {
+                'paused': true,
+                'reason': 'cancelled',
+                'revision': 4,
+              },
+            });
+            return ControlResult.fromJson({
+              'accepted': true,
+              'requestId': 'stop-slow',
+              'live': clientRef.state.json,
+            });
+          },
+        );
+        clientRef = env.client;
+
+        // Tap ■ at t=0.
+        await tester.tap(find.byKey(const ValueKey('composer-stop')));
+        await tester.pump();
+
+        // Wait 1200ms while stop is still in flight.
+        await tester.pump(const Duration(milliseconds: 1200));
+        expect(find.byKey(const ValueKey('composer-resume')), findsNothing);
+
+        // Now stop finishes and ▶ appears for the first time.
+        stopGate.complete();
+        await tester.pump();
+        await tester.pump();
+
+        final resume = find.byKey(const ValueKey('composer-resume'));
+        expect(resume, findsOneWidget);
+        // Full 800ms cooling must start NOW (soft amber + ring).
+        expect(resumeButtonMaterial(tester).color, const Color(0xFFFEF3C7));
+        expect(resumeButtonIcon(tester).color, const Color(0xFFB45309));
+        expect(
+          find.byKey(const ValueKey('composer-resume-guard-ring')),
+          findsOneWidget,
+        );
+
+        // Layer 2: press down at 400ms (during cooling), hold past 800ms, lift at 900ms.
+        await tester.pump(const Duration(milliseconds: 400));
+        final held = await tester.startGesture(tester.getCenter(resume));
+        await tester.pump(const Duration(milliseconds: 500));
+        // Cooling ended while finger was still down.
+        expect(resumeButtonMaterial(tester).color, const Color(0xFFB45309));
+        await held.up();
+        await tester.pumpAndSettle();
+        expect(env.client.dispatched, isEmpty);
+
+        // A fresh tap after cooling succeeds.
+        await tester.tap(resume);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(env.client.dispatched.single.$1, 'queue-resume');
+      },
+    );
+
+    testWidgets(
+      'reduced motion omits outer ring animation while still enforcing full 800ms lock',
+      (tester) async {
+        final env = await openSession(
+          tester,
+          disableAnimations: true,
+          stopPausesQueue: true,
+          queuePaused: false,
+          live: LiveState.fromJson({
+            ...idleLive(12).json,
+            'status': 'running',
+            'executionMode': 'claude-managed',
+            'sendEnabled': false,
+            'stopEnabled': true,
+            'turnId': 'turn-rm',
+          }),
+        );
+
+        await tester.tap(find.byKey(const ValueKey('composer-stop')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        final resume = find.byKey(const ValueKey('composer-resume'));
+        expect(resume, findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('composer-resume-guard-ring')),
+          findsNothing,
+        );
+        expect(resumeButtonMaterial(tester).color, const Color(0xFFFEF3C7));
+        expect(tester.widget<ComposerCircleButton>(resume).onPressed, isNull);
+
+        await tester.pump(const Duration(milliseconds: 700));
+        expect(tester.widget<ComposerCircleButton>(resume).onPressed, isNull);
+
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(tester.widget<ComposerCircleButton>(resume).onPressed, isNotNull);
+        expect(resumeButtonMaterial(tester).color, const Color(0xFFB45309));
+
+        await tester.tap(resume);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(env.client.dispatched.single.$1, 'queue-resume');
+      },
+    );
+
+    testWidgets(
+      'keyboard repeat on ■ is ignored and switching session clears active cooling immediately',
+      (tester) async {
+        var stopCount = 0;
+        var resumeCount = 0;
+        final text = TextEditingController();
+        addTearDown(text.dispose);
+
+        Widget buildComposer({
+          required String sessionKey,
+          required bool showStop,
+          required bool showResume,
+        }) => MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          theme: buildAppTheme(Brightness.light),
+          home: Scaffold(
+            body: ChatComposer(
+              sessionKey: sessionKey,
+              text: text,
+              hint: 'Message',
+              enabled: true,
+              attachments: const [],
+              onChanged: (_) {},
+              showStop: showStop,
+              onStop: () => stopCount++,
+              showResume: showResume,
+              onResume: () => resumeCount++,
+            ),
+          ),
+        );
+
+        await tester.pumpWidget(
+          buildComposer(sessionKey: 's1', showStop: true, showResume: false),
+        );
+        await tester.pump();
+
+        // Focus stop button and send Space + KeyRepeatEvent.
+        final stopInk = tester.widget<InkWell>(
+          find.descendant(
+            of: find.byKey(const ValueKey('composer-stop')),
+            matching: find.byType(InkWell),
+          ),
+        );
+        stopInk.focusNode!.requestFocus();
+        await tester.pump();
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.space);
+        await tester.sendKeyRepeatEvent(LogicalKeyboardKey.space);
+        await tester.pump();
+        expect(stopCount, 1);
+
+        // Transition to ▶ -> starts 800ms cooling while Space is still held.
+        await tester.pumpWidget(
+          buildComposer(sessionKey: 's1', showStop: false, showResume: true),
+        );
+        await tester.pump();
+        expect(
+          find.byKey(const ValueKey('composer-resume-guard-ring')),
+          findsOneWidget,
+        );
+        await tester.sendKeyRepeatEvent(LogicalKeyboardKey.space);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.space);
+        await tester.pump();
+        expect(resumeCount, 0);
+
+        // Switching to session s2 immediately clears cooling (0ms ready).
+        await tester.pumpWidget(
+          buildComposer(sessionKey: 's2', showStop: false, showResume: true),
+        );
+        await tester.pump();
+        expect(
+          find.byKey(const ValueKey('composer-resume-guard-ring')),
+          findsNothing,
+        );
+        await tester.tap(find.byKey(const ValueKey('composer-resume')));
+        await tester.pump();
+        expect(resumeCount, 1);
+      },
+    );
+  });
+
+  group('Slot B deduplication & native / quota-continuation boundaries', () {
+    testWidgets(
+      'special pause reasons show reason-only Slot B without duplicate Resume button, even while typing',
+      (tester) async {
+        for (final (reason, expectedLabel) in [
+          ('devin-login-required', '未登录'),
+          ('usage-limit', '用量受限'),
+        ]) {
+          await openSession(
+            tester,
+            stopPausesQueue: true,
+            queuePaused: true,
+            queueReason: reason,
+            live: LiveState.fromJson({
+              ...idleLive(12).json,
+              'executionMode': 'claude-managed',
+              'sendEnabled': true,
+              'schedule': {'paused': true, 'reason': reason, 'revision': 3},
+            }),
+          );
+
+          expect(
+            find.byKey(const ValueKey('session-status-slot-b')),
+            findsOneWidget,
+          );
+          expect(find.text(expectedLabel), findsOneWidget);
+          expect(
+            find.byKey(const ValueKey('slot-b-queue-resume')),
+            findsNothing,
+          );
+          expect(find.byKey(const ValueKey('composer-resume')), findsOneWidget);
+
+          // Typing switches composer to ↑; Slot B must NOT pop out a Resume button.
+          await tester.enterText(find.byType(TextField), 'Manual follow-up');
+          await tester.pump();
+          expect(find.byKey(const ValueKey('composer-send')), findsOneWidget);
+          expect(
+            find.byKey(const ValueKey('slot-b-queue-resume')),
+            findsNothing,
+          );
+          expect(find.text(expectedLabel), findsOneWidget);
+        }
+      },
+    );
+
+    testWidgets(
+      'when composer is replaced by readOnly or writerRestart, Slot B keeps the sole Resume button',
+      (tester) async {
+        // 1) Read-only permission (send: false, advancedControl: true) replaces composer.
+        final readOnlyEnv = await openSession(
+          tester,
+          stopPausesQueue: true,
+          queuePaused: true,
+          queueReason: 'cancelled',
+          deviceOverrides: {'send': false, 'advancedControl': true},
+          live: LiveState.fromJson({
+            ...idleLive(12).json,
+            'executionMode': 'claude-managed',
+            'sendEnabled': false,
+            'schedule': {'paused': true, 'reason': 'cancelled', 'revision': 3},
+          }),
+        );
+
+        expect(find.byType(ChatComposer), findsNothing);
+        expect(find.byKey(const ValueKey('composer-read-only')), findsOneWidget);
+        expect(find.byKey(const ValueKey('queue-dock-resume')), findsNothing);
+        final slotResume = find.byKey(const ValueKey('slot-b-queue-resume'));
+        expect(slotResume, findsOneWidget);
+
+        await tester.tap(slotResume);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(readOnlyEnv.client.dispatched.single.$1, 'queue-resume');
+
+        // 2) Writer restart lock replaces composer.
+        await openSession(
+          tester,
+          stopPausesQueue: true,
+          queuePaused: true,
+          queueReason: 'cancelled',
+          live: LiveState.fromJson({
+            ...idleLive(12).json,
+            'executionMode': 'claude-managed',
+            'status': 'outcome-unknown',
+            'sendEnabled': false,
+            'schedule': {'paused': true, 'reason': 'cancelled', 'revision': 3},
+          }),
+        );
+
+        expect(find.byType(ChatComposer), findsNothing);
+        expect(
+          find.byKey(const ValueKey('composer-writer-lock')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('slot-b-queue-resume')),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'native queues without queue-resume and armed usage-limit continueAt never show ▶',
+      (tester) async {
+        // 1) Codex native follower
+        await openSession(
+          tester,
+          agent: 'codex',
+          executionMode: 'codex-follower',
+          stopPausesQueue: false,
+          queueOffersResume: false,
+          queueOffersPause: false,
+          queuePaused: true,
+          live: LiveState.fromJson({
+            ...idleLive(12).json,
+            'executionMode': 'codex-follower',
+            'sendEnabled': true,
+          }),
+        );
+        expect(find.byKey(const ValueKey('composer-resume')), findsNothing);
+        final codexSend = find.byKey(const ValueKey('composer-send'));
+        expect(codexSend, findsOneWidget);
+        expect(tester.widget<ComposerCircleButton>(codexSend).onPressed, isNull);
+
+        // 2) DSH native follower without queue-resume
+        await openSession(
+          tester,
+          agent: 'deepseek-harness',
+          executionMode: 'dsh-follower',
+          stopPausesQueue: false,
+          queueOffersResume: false,
+          queueOffersPause: false,
+          queuePaused: true,
+          live: LiveState.fromJson({
+            ...idleLive(12).json,
+            'executionMode': 'dsh-follower',
+            'sendEnabled': true,
+          }),
+        );
+        expect(find.byKey(const ValueKey('composer-resume')), findsNothing);
+
+        // 3) Claude terminal bridge without queue-resume
+        await openSession(
+          tester,
+          agent: 'claude-code',
+          executionMode: 'claude-follower',
+          stopPausesQueue: false,
+          queueOffersResume: false,
+          queueOffersPause: false,
+          queuePaused: true,
+          live: LiveState.fromJson({
+            ...idleLive(12).json,
+            'executionMode': 'claude-follower',
+            'executionLocation': 'terminal',
+            'sendEnabled': true,
+          }),
+        );
+        expect(find.byKey(const ValueKey('composer-resume')), findsNothing);
+
+        // 4) Armed usage-limit auto continuation (continueAt != null) on B1 host
+        final continueAt = DateTime.now()
+            .add(const Duration(hours: 2))
+            .millisecondsSinceEpoch;
+        await openSession(
+          tester,
+          stopPausesQueue: true,
+          queuePaused: true,
+          queueReason: 'usage-limit',
+          live: LiveState.fromJson({
+            ...idleLive(12).json,
+            'executionMode': 'claude-managed',
+            'sendEnabled': true,
+            'usageLimit': {
+              'agent': 'claude-code',
+              'kind': 'five-hour',
+              'resetsAt': continueAt,
+              'continueAt': continueAt,
+            },
+            'schedule': {'paused': true, 'reason': 'usage-limit', 'revision': 3},
+          }),
+        );
+        expect(find.byKey(const ValueKey('composer-resume')), findsNothing);
+        expect(find.byKey(const ValueKey('slot-b-queue-resume')), findsNothing);
+        expect(
+          find.byKey(const ValueKey('queue-dock-paused-bar')),
+          findsOneWidget,
+        );
+        // Empty draft stays disabled ↑.
+        final disabledSend = find.byKey(const ValueKey('composer-send'));
+        expect(disabledSend, findsOneWidget);
+        expect(
+          tester.widget<ComposerCircleButton>(disabledSend).onPressed,
+          isNull,
+        );
+
+        // 5) unconfirmedHostQueue (stop-pauses-queue: true, queue-resume: false)
+        await openSession(
+          tester,
+          agent: 'codex',
+          executionMode: 'codex-managed',
+          stopPausesQueue: true,
+          queueResumeAvailable: false,
+          queuePaused: true,
+          queueReason: 'control-outcome-unconfirmed',
+          live: LiveState.fromJson({
+            ...idleLive(12).json,
+            'executionMode': 'codex-managed',
+            'sendEnabled': true,
+          }),
+        );
+        expect(find.byKey(const ValueKey('composer-resume')), findsNothing);
+        expect(find.byKey(const ValueKey('queue-dock-resume')), findsNothing);
+        expect(
+          find.byKey(const ValueKey('queue-dock-paused-bar')),
+          findsOneWidget,
+        );
+        expect(
+          tester
+              .widget<ComposerCircleButton>(
+                find.byKey(const ValueKey('composer-send')),
+              )
+              .onPressed,
+          isNull,
+        );
+      },
+    );
+
+    testWidgets(
+      'resume failure shows four-language reason-only Slot B without duplicate button when composer is visible',
+      (tester) async {
+        for (final (locale, expectedFailed, expectedResumeLabel) in const [
+          (Locale('zh'), '恢复失败', '恢复队列'),
+          (
+            Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
+            '恢復失敗',
+            '恢復佇列',
+          ),
+          (Locale('ja'), '再開失敗', 'キューを再開'),
+          (Locale('en'), 'Resume failed', 'Resume queue'),
+        ]) {
+          final env = await openSession(
+            tester,
+            locale: locale,
+            stopPausesQueue: true,
+            queuePaused: true,
+            queueReason: 'cancelled',
+            live: LiveState.fromJson({
+              ...idleLive(12).json,
+              'executionMode': 'claude-managed',
+              'sendEnabled': true,
+              'schedule': {
+                'paused': true,
+                'reason': 'cancelled',
+                'revision': 3,
+              },
+            }),
+          );
+          env.client.resumeShouldFail = true;
+
+          final resume = find.byKey(const ValueKey('composer-resume'));
+          expect(
+            tester.widget<ComposerCircleButton>(resume).semanticLabel,
+            expectedResumeLabel,
+          );
+          await tester.tap(resume);
+          await tester.pumpAndSettle();
+
+          expect(find.text(expectedFailed), findsOneWidget);
+          expect(
+            find.byKey(const ValueKey('slot-b-queue-resume')),
+            findsNothing,
+          );
+        }
+      },
+    );
+
+    testWidgets(
+      'in-flight queue-resume stays quiet under 300ms, shows in-place spinner after 300ms, and blocks re-entry',
+      (tester) async {
+        final gate = Completer<ControlResult>();
+        final env = await openSession(
+          tester,
+          stopPausesQueue: true,
+          queuePaused: true,
+          queueReason: 'cancelled',
+          live: LiveState.fromJson({
+            ...idleLive(12).json,
+            'executionMode': 'claude-managed',
+            'sendEnabled': true,
+            'schedule': {'paused': true, 'reason': 'cancelled', 'revision': 3},
+          }),
+          onSessionAction: (action, ctx) => gate.future,
+        );
+
+        final resume = find.byKey(const ValueKey('composer-resume'));
+        await tester.tap(resume);
+        await tester.pump();
+        expect(env.client.dispatched, hasLength(1));
+        expect(tester.widget<ComposerCircleButton>(resume).onPressed, isNull);
+        expect(tester.widget<ComposerCircleButton>(resume).loading, isFalse);
+
+        // Second tap while in-flight is ignored.
+        await tester.tap(resume, warnIfMissed: false);
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(env.client.dispatched, hasLength(1));
+        expect(tester.widget<ComposerCircleButton>(resume).loading, isFalse);
+
+        // At >= 300ms, shows in-place spinner on the same amber button.
+        await tester.pump(const Duration(milliseconds: 60));
+        expect(tester.widget<ComposerCircleButton>(resume).loading, isTrue);
+
+        gate.complete(
+          ControlResult.fromJson({
+            'accepted': true,
+            'requestId': 'req-1',
+            'live': idleLive(13).merge({'executionMode': 'claude-managed'}).json,
+          }),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+      },
+    );
+
+    testWidgets(
+      'stopping an empty queue clears armed guard so a later system pause opens ▶ in 0ms',
+      (tester) async {
+        final env = await openSession(
+          tester,
+          stopPausesQueue: true,
+          queuePaused: false,
+          queueItems: const [],
+          live: LiveState.fromJson({
+            ...idleLive(12).json,
+            'status': 'running',
+            'executionMode': 'claude-managed',
+            'sendEnabled': false,
+            'stopEnabled': true,
+            'turnId': 'turn-empty-queue',
+          }),
+        );
+
+        await tester.tap(find.byKey(const ValueKey('composer-stop')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(find.byKey(const ValueKey('composer-resume')), findsNothing);
+
+        // Later a system pause happens with queued items (not from clicking ■).
+        env.client.queueItems = const [
+          {'id': 'q1', 'text': 'Queued later', 'status': 'pending'},
+        ];
+        env.client.queuePaused = true;
+        env.client.queueReason = 'usage-limit';
+        env.client.state = LiveState.fromJson({
+          ...idleLive(14).json,
+          'executionMode': 'claude-managed',
+          'sendEnabled': true,
+          'schedule': {'paused': true, 'reason': 'usage-limit', 'revision': 5},
+        });
+        final event = SessionStreamEvent.fromJson({
+          'protocolVersion': 2,
+          'subscriptionId': 'subscription',
+          'sessionId': 'session-test',
+          'runtimeBootId': 'boot-test',
+          'epoch': 'epoch',
+          'seq': 14,
+          'cursor': '14',
+          'type': 'invalidate',
+          'payload': {
+            'domains': ['queue'],
+          },
+        });
+        env.client.updates.add(
+          ConversationUpdate(
+            state: ConversationState(
+              sessionId: 'session-test',
+              live: env.client.state,
+              ready: true,
+              seq: 14,
+              cursor: '14',
+            ),
+            event: HostEvent(type: 'session-event', data: event.json),
+            connected: true,
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        final resume = find.byKey(const ValueKey('composer-resume'));
+        expect(resume, findsOneWidget);
+        // 0ms ready (no cooling guard!).
+        expect(
+          find.byKey(const ValueKey('composer-resume-guard-ring')),
+          findsNothing,
+        );
+        expect(tester.widget<ComposerCircleButton>(resume).onPressed, isNotNull);
+      },
+    );
+  });
+}

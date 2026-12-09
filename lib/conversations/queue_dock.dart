@@ -80,8 +80,13 @@ class _QueueDockState extends State<QueueDock> {
   @override
   Widget build(BuildContext context) {
     final q = controls.queue;
-    if (q == null || !controls.queueHasVisibleItems) {
-      return const SizedBox.shrink();
+    final hasRows = q != null && controls.queueHasVisibleItems;
+    final retry = controls.canRetryQueueRead;
+    if (!hasRows) {
+      if (!controls.stopPausesQueue || !retry) {
+        return const SizedBox.shrink();
+      }
+      return _buildReadRetryFallback(context);
     }
     final items = q.items;
 
@@ -90,14 +95,18 @@ class _QueueDockState extends State<QueueDock> {
     bool can(String action) =>
         fresh && controls.allowed(action, revision: controls.queueRevision);
     final paused = q.paused || q.requiresResume;
+    final pausedVisual = controls.isQueuePausedVisual;
+    final palette = InlineQueuePalette.resolve(context, paused: pausedVisual);
+    final hideWholeQueueToggle = controls.stopPausesQueue;
     final scheduleResume = widget.scheduleResumeAction;
     final canResumeQueue =
+        !hideWholeQueueToggle &&
         paused &&
         !widget.schedulePaused &&
         items.any(controls.pendingItem) &&
         can('queue-resume');
-    final retry = controls.canRetryQueueRead;
-    final showResume = scheduleResume != null || canResumeQueue;
+    final showResume =
+        !hideWholeQueueToggle && (scheduleResume != null || canResumeQueue);
     final stateActions = <Widget>[
       if (!showResume &&
           !paused &&
@@ -130,7 +139,9 @@ class _QueueDockState extends State<QueueDock> {
               ? scheduleResume.onPressed
               : () => controls.runQueue(context, q, 'queue-resume'),
         )
-      else if (!paused && controls.queueOffers('pause'))
+      else if (!hideWholeQueueToggle &&
+          !paused &&
+          controls.queueOffers('pause'))
         _queueDockAction(
           context,
           key: const ValueKey('queue-dock-pause'),
@@ -142,66 +153,145 @@ class _QueueDockState extends State<QueueDock> {
         ),
     ];
 
+    final listContent = Material(
+      type: MaterialType.transparency,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: widget.maxListHeight),
+        child: SingleChildScrollView(
+          primary: false,
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final (index, item) in items.indexed) ...[
+                if (index > 0)
+                  Divider(
+                    height: 1,
+                    indent: 12,
+                    endIndent: 12,
+                    color: palette.divider,
+                  ),
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(end: 6),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: _QueueDockItem(
+                          key: ValueKey('queue-dock-item-${item.id}'),
+                          item: item,
+                          index: index,
+                          controls: controls,
+                          queue: q,
+                          can: can,
+                          pausedVisual: pausedVisual,
+                          palette: palette,
+                        ),
+                      ),
+                      if (stateActions.isNotEmpty)
+                        SizedBox(
+                          width: _queueStateActionWidth * stateActions.length,
+                          child: index == 0
+                              ? Row(
+                                  children: [
+                                    for (final action in stateActions)
+                                      Expanded(child: action),
+                                  ],
+                                )
+                              : null,
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+
     final card = DecoratedBox(
       key: const ValueKey('queue-dock'),
       decoration: BoxDecoration(
         color: colors.surface,
         borderRadius: BorderRadius.circular(AppRadius.lg),
-        border: Border.all(color: colors.separator),
+        border: Border.all(
+          color: palette.border,
+          width: palette.borderWidth,
+        ),
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(AppRadius.lg),
-        child: Material(
-          type: MaterialType.transparency,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: widget.maxListHeight),
-            child: SingleChildScrollView(
-              primary: false,
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+        child: pausedVisual
+            ? Stack(
                 children: [
-                  for (final (index, item) in items.indexed) ...[
-                    if (index > 0)
-                      Divider(
-                        height: 1,
-                        indent: 12,
-                        endIndent: 12,
-                        color: colors.separator,
-                      ),
-                    Padding(
-                      padding: const EdgeInsetsDirectional.only(end: 6),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: _QueueDockItem(
-                              key: ValueKey('queue-dock-item-${item.id}'),
-                              item: item,
-                              index: index,
-                              controls: controls,
-                              queue: q,
-                              can: can,
-                            ),
-                          ),
-                          SizedBox(
-                            width: _queueStateActionWidth * stateActions.length,
-                            child: index == 0
-                                ? Row(
-                                    children: [
-                                      for (final action in stateActions)
-                                        Expanded(child: action),
-                                    ],
-                                  )
-                                : null,
-                          ),
-                        ],
+                  listContent,
+                  PositionedDirectional(
+                    start: 0,
+                    top: 0,
+                    bottom: 0,
+                    width: palette.pausedBarWidth,
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        key: const ValueKey('queue-dock-paused-bar'),
+                        decoration: BoxDecoration(color: palette.pausedBar),
                       ),
                     ),
-                  ],
+                  ),
                 ],
+              )
+            : listContent,
+      ),
+    );
+    if (reduceMotionOf(context)) return card;
+    return AnimatedSize(
+      duration: const Duration(milliseconds: 180),
+      curve: Curves.easeOutCubic,
+      alignment: Alignment.bottomCenter,
+      child: card,
+    );
+  }
+
+  Widget _buildReadRetryFallback(BuildContext context) {
+    final s = context.strings, colors = AppColors.of(context);
+    final highContrast = MediaQuery.highContrastOf(context);
+    final message = controls.error != null
+        ? s.errorText(controls.error!)
+        : s.requestFailed;
+    final card = DecoratedBox(
+      key: const ValueKey('queue-dock'),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        borderRadius: BorderRadius.circular(AppRadius.lg),
+        border: Border.all(
+          color: highContrast ? colors.textPrimary : colors.separator,
+          width: highContrast ? 1.25 : 1.0,
+        ),
+      ),
+      child: Material(
+        type: MaterialType.transparency,
+        child: Padding(
+          padding: const EdgeInsetsDirectional.fromSTEB(12, 4, 6, 4),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  message,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppText.rowSubtitle.copyWith(
+                    color: colors.textSecondary,
+                  ),
+                ),
               ),
-            ),
+              _queueDockAction(
+                context,
+                key: const ValueKey('queue-dock-retry'),
+                icon: Icons.refresh,
+                tooltip: s.retry,
+                onPressed: () => controls.load(capabilities: false),
+              ),
+            ],
           ),
         ),
       ),
@@ -246,6 +336,8 @@ class _QueueDockItem extends StatelessWidget {
     required this.controls,
     required this.queue,
     required this.can,
+    required this.pausedVisual,
+    required this.palette,
   });
 
   final QueueItem item;
@@ -253,6 +345,8 @@ class _QueueDockItem extends StatelessWidget {
   final ConversationControls controls;
   final SessionQueue queue;
   final bool Function(String) can;
+  final bool pausedVisual;
+  final InlineQueuePalette palette;
 
   @override
   Widget build(BuildContext context) {
@@ -285,24 +379,32 @@ class _QueueDockItem extends StatelessWidget {
         : s.permAttachments;
 
     return Padding(
-      padding: const EdgeInsetsDirectional.fromSTEB(12, 4, 0, 4),
+      padding: EdgeInsetsDirectional.fromSTEB(
+        pausedVisual ? 14 : 12,
+        4,
+        0,
+        4,
+      ),
       child: Row(
         children: [
           ExcludeSemantics(
             child: Container(
+              key: ValueKey('queue-dock-index-$index'),
               width: 20,
               height: 20,
               alignment: Alignment.center,
               decoration: BoxDecoration(
-                color: colors.surface2,
+                color: palette.indexBg,
                 shape: BoxShape.circle,
+                border: palette.indexBorder,
               ),
               child: Text(
                 '${index + 1}',
                 style: AppText.meta.copyWith(
                   fontSize: 11,
                   fontWeight: FontWeight.w600,
-                  color: colors.textSecondary,
+                  color: palette.indexFg,
+                  fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
             ),

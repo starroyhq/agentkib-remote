@@ -1124,6 +1124,7 @@
   "statusSlotPendingQueueCount": "{count} 則待發",
   "statusSlotPendingReportsCount": "{count} 則回報",
   "statusSlotResuming": "恢復中",
+  "statusSlotResumeFailed": "恢復失敗",
   "statusSlotComputerOffline": "電腦離線",
   "statusSlotComputerOfflineNamed": "{name} 離線",
   "statusSlotReconnecting": "重新連線中",

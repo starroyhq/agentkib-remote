@@ -1124,6 +1124,7 @@
   "statusSlotPendingQueueCount": "{count} 条待发",
   "statusSlotPendingReportsCount": "{count} 条汇报",
   "statusSlotResuming": "恢复中",
+  "statusSlotResumeFailed": "恢复失败",
   "statusSlotComputerOffline": "电脑离线",
   "statusSlotComputerOfflineNamed": "{name} 离线",
   "statusSlotReconnecting": "重连中",

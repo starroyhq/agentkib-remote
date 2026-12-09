@@ -2297,6 +2297,7 @@
     }
   },
   "statusSlotResuming": "Resuming",
+  "statusSlotResumeFailed": "Resume failed",
   "statusSlotComputerOffline": "Computer offline",
   "statusSlotComputerOfflineNamed": "{name} offline",
   "@statusSlotComputerOfflineNamed": {

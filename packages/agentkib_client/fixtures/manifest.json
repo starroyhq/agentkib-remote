@@ -11,6 +11,13 @@
   "content": "Synthetic contract examples; no production hosts, credentials or conversations.",
   "additionalSources": [
     {
+      "fixture": "queue-pause-on-person-stop.json",
+      "sourceCommit": "6c5f03eff36d5af418605d803fa2754e382dd326",
+      "sourceFiles": ["packages/runtime-protocol/test/fixtures/queue-pause-on-person-stop.json"],
+      "sourceBlob": "96716d6e9330a435160615dd3f4a851a75600bcf",
+      "status": "Shared stop-pauses-queue session capability and paused host queue examples from starroyhq/agentkib#951 (ahead of desktop main)."
+    },
+    {
       "fixture": "live-activity-envelopes.json",
       "sourceCommit": "85ef008cf78db36f5a379992dd995ce9ccee89be",
       "sourceFiles": ["packages/runtime-protocol/test/fixtures/live-activity-envelopes.json"],

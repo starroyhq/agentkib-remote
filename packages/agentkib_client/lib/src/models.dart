@@ -1576,6 +1576,16 @@ class LiveState extends WireModel {
   String? get executionLocation => optionalString('executionLocation');
   String? get ownershipReason => optionalString('ownershipReason');
 
+  /// Optional lease reason inside the session-state projection (`state.lease.reason`).
+  String? get leaseReason {
+    final state = json['state'];
+    if (state is! Map) return null;
+    final lease = state['lease'];
+    return lease is Map && lease['reason'] is String
+        ? lease['reason'] as String
+        : null;
+  }
+
   bool get isTerminalClaude =>
       executionMode == 'claude-follower' ||
       executionMode != 'claude-managed' &&
@@ -1883,6 +1893,15 @@ class SessionCapabilities extends WireModel {
   );
   bool allows(String feature) => features[feature]?.available ?? false;
 
+  static final String _stopPausesQueueFeature =
+      jsonObject(
+        AgentKibRemoteContract.remoteCapabilities['session'],
+      )['stopPausesQueue']
+          as String;
+
+  /// Compatibility: Older hosts omit the stop-pauses-queue feature.
+  bool get stopPausesQueue => allows(_stopPausesQueueFeature);
+
   /// The Provider's queue registration. Old hosts may omit it.
   List<String>? get queueActions {
     final provider = json['provider'];
@@ -2068,6 +2087,7 @@ class SessionQueue extends WireModel {
   List<QueueItem> get items => data;
   bool get paused => flag('paused');
   bool get requiresResume => flag('requiresResume');
+  String? get reason => optionalString('reason');
 }
 
 class QueueItem extends WireModel {

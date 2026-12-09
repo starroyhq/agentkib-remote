@@ -9,6 +9,7 @@ import '../ui/app_theme.dart';
 import '../ui/tokens.dart';
 import 'conversation_controller.dart';
 import 'conversation_controls.dart';
+import 'usage_limit_notice.dart';
 
 const _queueResumeActionKey = ValueKey('slot-b-queue-resume');
 
@@ -167,8 +168,18 @@ class _SlotPalette {
       );
     }
 
+    final amber = AmberStatusSlotPalette.resolve(context);
     return switch (tone) {
-      SessionStatusTone.amber => tinted(colors.waiting),
+      SessionStatusTone.amber => _SlotPalette(
+        bg: amber.bg,
+        border: amber.border,
+        fg: amber.fg,
+        pillBg: amber.pillBg,
+        primaryBg: dark ? colors.waiting.main : colors.waiting.text,
+        primaryFg: dark ? colors.onProminent : colors.surface,
+        destructiveFg: destructiveFg,
+        destructiveBorder: destructiveBorder,
+      ),
       SessionStatusTone.red => tinted(colors.failed),
       SessionStatusTone.blue => tinted(colors.running),
       SessionStatusTone.muted => _SlotPalette(
@@ -589,6 +600,39 @@ const _externalOccupiedReasons = {
   'owner-opened-elsewhere',
 };
 
+const _loginRequiredPauseReasons = {
+  'devin-login-required',
+  'antigravity-login-required',
+  'claude-login-required',
+  'codex-login-required',
+  'dsh-login-required',
+  'login-required',
+  'auth-required',
+  'unauthenticated',
+};
+
+String? _specialPauseReasonTitle({
+  required AppLocalizations strings,
+  required ConversationControls controls,
+  required LiveState? live,
+  required Locale? locale,
+}) {
+  if (controls.resumeQueueFailed) return strings.statusSlotResumeFailed;
+  final reason = controls.pausedQueueReason;
+  if (reason == null) return null;
+  if (_loginRequiredPauseReasons.contains(reason)) {
+    return strings.notSignedIn;
+  }
+  if (reason == 'usage-limit') {
+    final continueAt = live?.usageLimit?.continueAt;
+    if (continueAt != null && locale != null) {
+      return strings.usageLimitWaiting(usageLimitTime(locale, continueAt));
+    }
+    return strings.usageLimited;
+  }
+  return null;
+}
+
 /// Slot B shows session availability and a paused queue with its resume action.
 SessionStatusSlotData? resolveComposerStatusSlot({
   required AppLocalizations strings,
@@ -596,6 +640,9 @@ SessionStatusSlotData? resolveComposerStatusSlot({
   required ConversationControls controls,
   SessionOrchestration? orchestration,
   required bool hasActiveRequestCard,
+  bool composerReplaced = false,
+  bool writerRestart = false,
+  Locale? locale,
   required VoidCallback onResumeSchedule,
   required VoidCallback onTakeOver,
   required ValueChanged<int> onEndProcess,
@@ -603,122 +650,181 @@ SessionStatusSlotData? resolveComposerStatusSlot({
 }) {
   if (!controller.valid) return null;
   final live = controller.live;
-  final schedule = controls.schedule;
   if (controller.loading || hasActiveRequestCard) return null;
 
-  final busy = controller.endingOwnedProcess;
-  final revision = live?.revision;
-  if (revision != null &&
-      !controller.connectionRestoring &&
-      (busy || controller.canEndOwnedProcess)) {
-    final canFork =
-        !busy &&
-        controller.capabilities?.allows('recovery-fork') == true &&
-        controls.allowed('fork', revision: revision);
-    return SessionStatusSlotData.occupiedProcessEscape(
-      strings: strings,
-      scopePill: strings.statusSlotBackgroundProcess,
-      busy: busy,
-      onEndProcess: busy ? null : () => onEndProcess(revision),
-      onForkContinue: canFork ? () => onRecoveryFork(revision) : null,
-    );
+  if (!writerRestart) {
+    final busy = controller.endingOwnedProcess;
+    final revision = live?.revision;
+    if (revision != null &&
+        !controller.connectionRestoring &&
+        (busy || controller.canEndOwnedProcess)) {
+      final canFork =
+          !busy &&
+          controller.capabilities?.allows('recovery-fork') == true &&
+          controls.allowed('fork', revision: revision);
+      return SessionStatusSlotData.occupiedProcessEscape(
+        strings: strings,
+        scopePill: strings.statusSlotBackgroundProcess,
+        busy: busy,
+        onEndProcess: busy ? null : () => onEndProcess(revision),
+        onForkContinue: canFork ? () => onRecoveryFork(revision) : null,
+      );
+    }
+
+    final availability = controller.composerAvailability;
+    if (controls.terminalClaude &&
+        !controller.canSend &&
+        live?.status != 'running' &&
+        !controller.connectionRestoring) {
+      return SessionStatusSlotData(
+        slotKey: const ValueKey('session-status-slot-b'),
+        placement: SessionStatusPlacement.composerDock,
+        tone: SessionStatusTone.muted,
+        icon: Icons.desktop_mac_outlined,
+        title: strings.statusSlotOccupied,
+        actions: [
+          SessionStatusAction(
+            key: const ValueKey('slot-b-takeover'),
+            label: strings.statusSlotTakeOver,
+            style: SessionStatusActionStyle.primary,
+            onPressed: controls.terminalHandoverReady && !controller.acting
+                ? onTakeOver
+                : null,
+          ),
+        ],
+      );
+    }
+
+    final externalHeld =
+        live != null &&
+        !live.followsExternalTurn &&
+        !controller.canSend &&
+        (live.executionLocation == 'external' ||
+            _externalOccupiedReasons.contains(live.ownershipReason));
+    if (externalHeld && !controller.connectionRestoring) {
+      return SessionStatusSlotData(
+        slotKey: const ValueKey('session-status-slot-b'),
+        placement: SessionStatusPlacement.composerDock,
+        tone: SessionStatusTone.muted,
+        icon: Icons.desktop_mac_outlined,
+        title: strings.statusSlotOccupied,
+      );
+    }
+
+    if (availability == ComposerAvailability.unavailable &&
+        !controller.connectionRestoring) {
+      final capabilities =
+          controller.capabilities?.sessionId == controller.session.id
+          ? controller.capabilities
+          : null;
+      final reason =
+          live?.reason ??
+          capabilities?.features['send']?.reason ??
+          capabilities?.reason;
+      switch (reason) {
+        case 'dsh-version-unsupported' ||
+            'cli-version-unsupported' ||
+            'protocol-incompatible':
+          return SessionStatusSlotData(
+            slotKey: const ValueKey('session-status-slot-b'),
+            placement: SessionStatusPlacement.composerDock,
+            tone: SessionStatusTone.red,
+            icon: Icons.error_outline,
+            title: strings.statusSlotIncompatibleVersion,
+          );
+        case 'dsh-runtime-offline' || 'runtime-offline' || 'provider-offline':
+          return SessionStatusSlotData(
+            slotKey: const ValueKey('session-status-slot-b'),
+            placement: SessionStatusPlacement.composerDock,
+            tone: SessionStatusTone.muted,
+            icon: Icons.link_off,
+            title: strings.statusSlotNotConnected,
+          );
+        case 'dsh-session-controller-unavailable' || 'read-only' || 'view-only':
+          return SessionStatusSlotData(
+            slotKey: const ValueKey('session-status-slot-b'),
+            placement: SessionStatusPlacement.composerDock,
+            tone: SessionStatusTone.muted,
+            icon: Icons.visibility_outlined,
+            title: strings.statusSlotViewOnly,
+          );
+        default:
+          break;
+      }
+    }
   }
 
-  final availability = controller.composerAvailability;
-  if (controls.terminalClaude &&
-      !controller.canSend &&
-      live?.status != 'running' &&
-      !controller.connectionRestoring) {
+  final paused = controls.isQueuePaused;
+  final resuming = controls.resumingQueue && controls.hasQueueResumeAccess;
+  if (!paused && !resuming) return null;
+
+  final hasPending = controls.hasPendingQueue;
+  final reason = controls.pausedQueueReason;
+  if (hasPending == false && reason != 'scheduled-input-unconfirmed') {
+    return null;
+  }
+
+  if (controls.stopPausesQueue) {
+    if (!composerReplaced) {
+      // Composer is visible and stably owns queue recovery regardless of draft
+      // content or running state. Slot B renders at most a reason-only hint
+      // and never a duplicate Resume button.
+      final reasonTitle = _specialPauseReasonTitle(
+        strings: strings,
+        controls: controls,
+        live: live,
+        locale: locale,
+      );
+      if (reasonTitle == null) return null;
+      return SessionStatusSlotData(
+        slotKey: const ValueKey('session-status-slot-b'),
+        placement: SessionStatusPlacement.composerDock,
+        tone: SessionStatusTone.amber,
+        icon: Icons.error_outline,
+        title: reasonTitle,
+      );
+    }
+    // Composer is replaced (readOnly or writerRestart): keep the sole Resume
+    // button in Slot B only while the queue is resumable (or resuming).
+    final canResume = controls.isQueueResumable;
+    if (!canResume && !resuming) return null;
+    final failed = canResume && controls.resumeQueueFailed;
+    final pendingCount = hasPending == true ? controls.pendingQueue.length : 0;
     return SessionStatusSlotData(
       slotKey: const ValueKey('session-status-slot-b'),
       placement: SessionStatusPlacement.composerDock,
-      tone: SessionStatusTone.muted,
-      icon: Icons.desktop_mac_outlined,
-      title: strings.statusSlotOccupied,
+      tone: resuming
+          ? SessionStatusTone.blue
+          : failed
+          ? SessionStatusTone.red
+          : SessionStatusTone.amber,
+      icon: Icons.pause_circle_outline,
+      title: failed
+          ? strings.statusSlotResumeFailed
+          : strings.statusSlotQueuePaused,
+      busyTitle: strings.statusSlotResuming,
+      pill: pendingCount > 0
+          ? strings.statusSlotPendingQueueCount(pendingCount)
+          : null,
+      busy: resuming,
       actions: [
         SessionStatusAction(
-          key: const ValueKey('slot-b-takeover'),
-          label: strings.statusSlotTakeOver,
+          key: _queueResumeActionKey,
+          label: failed ? strings.retry : strings.resume,
           style: SessionStatusActionStyle.primary,
-          onPressed: controls.terminalHandoverReady && !controller.acting
-              ? onTakeOver
-              : null,
+          onPressed: canResume ? onResumeSchedule : null,
         ),
       ],
     );
   }
 
-  final externalHeld =
-      live != null &&
-      !live.followsExternalTurn &&
-      !controller.canSend &&
-      (live.executionLocation == 'external' ||
-          _externalOccupiedReasons.contains(live.ownershipReason));
-  if (externalHeld && !controller.connectionRestoring) {
-    return SessionStatusSlotData(
-      slotKey: const ValueKey('session-status-slot-b'),
-      placement: SessionStatusPlacement.composerDock,
-      tone: SessionStatusTone.muted,
-      icon: Icons.desktop_mac_outlined,
-      title: strings.statusSlotOccupied,
-    );
-  }
-
-  if (availability == ComposerAvailability.unavailable &&
-      !controller.connectionRestoring) {
-    final capabilities =
-        controller.capabilities?.sessionId == controller.session.id
-        ? controller.capabilities
-        : null;
-    final reason =
-        live?.reason ??
-        capabilities?.features['send']?.reason ??
-        capabilities?.reason;
-    switch (reason) {
-      case 'dsh-version-unsupported' ||
-          'cli-version-unsupported' ||
-          'protocol-incompatible':
-        return SessionStatusSlotData(
-          slotKey: const ValueKey('session-status-slot-b'),
-          placement: SessionStatusPlacement.composerDock,
-          tone: SessionStatusTone.red,
-          icon: Icons.error_outline,
-          title: strings.statusSlotIncompatibleVersion,
-        );
-      case 'dsh-runtime-offline' || 'runtime-offline' || 'provider-offline':
-        return SessionStatusSlotData(
-          slotKey: const ValueKey('session-status-slot-b'),
-          placement: SessionStatusPlacement.composerDock,
-          tone: SessionStatusTone.muted,
-          icon: Icons.link_off,
-          title: strings.statusSlotNotConnected,
-        );
-      case 'dsh-session-controller-unavailable' || 'read-only' || 'view-only':
-        return SessionStatusSlotData(
-          slotKey: const ValueKey('session-status-slot-b'),
-          placement: SessionStatusPlacement.composerDock,
-          tone: SessionStatusTone.muted,
-          icon: Icons.visibility_outlined,
-          title: strings.statusSlotViewOnly,
-        );
-      default:
-        break;
-    }
-  }
-
+  // Compatibility fallback for older hosts without stop-pauses-queue.
+  final schedule = controls.schedule;
   if (schedule == null || !schedule.paused || schedule.requiresReconcile) {
     return null;
   }
-  final scheduledQuotaContinuation =
-      schedule.reason == 'usage-limit' && live?.usageLimit?.continueAt != null;
-  if (scheduledQuotaContinuation) return null;
-  final hasPending = controls.hasPendingQueue;
-  if (hasPending == false) return null;
-
-  final canResume = controls.canResumeSchedule;
-  final resuming =
-      controls.resumingQueue &&
-      controller.host.access?.device?.advancedControl == true;
+  if (controls.isScheduledQuotaContinuation) return null;
+  final canResume = controls.isQueueResumable;
   if (!canResume && !resuming) return null;
   final pendingCount = hasPending == true ? controls.pendingQueue.length : 0;
   return SessionStatusSlotData(

@@ -191,6 +191,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   /// The person pressed stop, or send, and the request is under way. Other
   /// requests, such as an approval, leave the button without progress.
   bool _stopping = false, _sending = false;
+  bool _awaitingPostStopSettlement = false;
+  int _stopGuardResetCount = 0;
 
   @override
   void initState() {
@@ -877,6 +879,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     _itemCount = controller.items.length;
     _stream = controller.visibleStreamText;
     _content = {for (final item in controller.items) item.id: item.content};
+    _checkPostStopSettlement();
     setState(() {});
     if (newContent &&
         _nearBottom &&
@@ -1055,6 +1058,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     final error = controller.error;
     if (error == null ||
         controller.relaySendFailure != null ||
+        (controls.stopPausesQueue &&
+            controls.resumeQueueFailed &&
+            identical(error, controls.resumeQueueError)) ||
         (controller.connectionRestoring && controller.client.supportsControl) ||
         _recoveryCovers(error)) {
       return null;
@@ -1692,7 +1698,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                 readOnly: readOnly,
                 hasActiveRequests: requests != null,
               );
-        final composerSlot = writerRestart || outcomeSlot != null
+        final composerReplaced = readOnly || writerRestart;
+        final composerSlot = outcomeSlot != null
             ? null
             : resolveComposerStatusSlot(
                 strings: s,
@@ -1700,6 +1707,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                 controls: controls,
                 orchestration: orchestration,
                 hasActiveRequestCard: requests != null,
+                composerReplaced: composerReplaced,
+                writerRestart: writerRestart,
+                locale: Localizations.localeOf(context),
                 onResumeSchedule: () =>
                     unawaited(controls.resumeSchedule(context)),
                 onTakeOver: () => unawaited(controls.handoverTerminal(context)),
@@ -1717,7 +1727,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                   controls.run(context, 'fork', revision: revision),
                 ),
               );
-        final scheduleResumeInline = controls.queueHasVisibleItems
+        final scheduleResumeInline =
+            !controls.stopPausesQueue && controls.queueHasVisibleItems
             ? composerSlot?.queueResumeAction
             : null;
         final activeSlotB =
@@ -2403,12 +2414,27 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     final stopBusy = controller.acting && _stopping || live?.cancelling == true;
     final sendBusy =
         controller.acting && _sending && !controller.sendingDraft && !stopBusy;
+    final resumeBusy =
+        controls.stopPausesQueue &&
+        controls.resumingQueue &&
+        !stopBusy &&
+        !sendBusy;
+    final hasAnyDraft = _hasDraftContent || controller.draftUploads.isNotEmpty;
     final showStop =
         !sendBusy &&
+        !resumeBusy &&
         (stopBusy ||
             !sendable &&
                 (!waitingForConnection && controller.canStop ||
                     running && !_hasDraftContent));
+    final showResume =
+        controls.stopPausesQueue &&
+        !waitingForConnection &&
+        !running &&
+        !hasAnyDraft &&
+        !showStop &&
+        !sendBusy &&
+        (resumeBusy || controls.isQueueResumable);
     final plan = _plan;
     final model = composerModelDisplay(
       controller.effectiveSettings,
@@ -2421,6 +2447,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         settingsOptions?.permissionModes.isNotEmpty == true;
     final composerWidget = ChatComposer(
       key: const ValueKey('conversation-composer-body'),
+      sessionKey: controller.session.id,
+      stopGuardResetCount: _stopGuardResetCount,
       onExpandedChanged: _composerExpansionChanged,
       planOn: plan.on,
       onPlanOff: !waitingForConnection && plan.available
@@ -2532,11 +2560,27 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           : null,
       showStop: showStop,
       onStop: !waitingForConnection && controller.canStop ? _stop : null,
+      showResume: showResume,
+      onResume: !waitingForConnection && controls.isQueueResumable
+          ? () => unawaited(controls.resumeSchedule(context))
+          : null,
+      sendLabel: running && sendable && !controller.canSend
+          ? (ref.read(preferencesProvider).sendWhileRunning == 'steer' &&
+                    _draftReady('steer')
+                ? s.steer
+                : _draftReady('queue-add')
+                ? s.queueAdd
+                : s.send)
+          : null,
       onSend: sendable ? (anchor) => _sendingWhile(_sendPressed(anchor)) : null,
       onSendLongPress: sendable
           ? (anchor) => _sendingWhile(_sendLongPressed(anchor))
           : null,
-      busy: showStop ? stopBusy : sendBusy,
+      busy: showStop
+          ? stopBusy
+          : showResume
+          ? resumeBusy
+          : sendBusy,
     );
 
     // `/` 命令菜单浮在输入框正上方，被拒说明留在下方；仅对可输入的托管会话出现。
@@ -2675,16 +2719,60 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     }
   }
 
+  void _checkPostStopSettlement() {
+    if (!_awaitingPostStopSettlement ||
+        _stopping ||
+        controller.acting ||
+        controls.loading) {
+      return;
+    }
+    final live = controller.live;
+    final idle =
+        live != null &&
+        live.status == 'idle' &&
+        live.activity != 'compacting' &&
+        !live.cancelling &&
+        live.externalTurn?.running != true;
+    if (!idle) return;
+    if (controls.isQueueResumable) {
+      _awaitingPostStopSettlement = false;
+    } else if (controls.queueFresh && !controls.isQueuePaused) {
+      _awaitingPostStopSettlement = false;
+      _stopGuardResetCount++;
+    }
+  }
+
   /// Stops the run. The button shows progress until the request ends.
   Future<void> _stop() async {
-    setState(() => _stopping = true);
+    setState(() {
+      _stopping = true;
+      _awaitingPostStopSettlement = true;
+    });
+    var resetGuard = false;
     try {
-      await _performControl(
-        context,
-        () => controller.run(controller.client.stop),
-      );
+      final result = await _performControl(context, () async {
+        try {
+          return await controller.run(controller.client.stop);
+        } on ApiException catch (error) {
+          if (!error.outcomeUnknown) resetGuard = true;
+          rethrow;
+        }
+      });
+      if (result != null && !result.accepted) {
+        resetGuard = true;
+      }
     } finally {
-      if (mounted) setState(() => _stopping = false);
+      if (mounted) {
+        setState(() {
+          _stopping = false;
+          if (resetGuard) {
+            _awaitingPostStopSettlement = false;
+            _stopGuardResetCount++;
+          } else {
+            _checkPostStopSettlement();
+          }
+        });
+      }
     }
   }
 

@@ -188,7 +188,8 @@ class _QueueSheetState extends State<_QueueSheet> {
       final canAdd = controls.allowed('queue-add');
       final verifying = c.pending.any((item) => item.kind.startsWith('queue-'));
       Widget? control;
-      if (controls.queueOffers(toggle)) {
+      if (controls.queueOffers(toggle) &&
+          (paused || !controls.stopPausesQueue)) {
         final id = 'queue-$toggle';
         control = AppSolidButton(
           key: ValueKey(id),

@@ -97,6 +97,8 @@ class ConversationControls extends ChangeNotifier {
   bool reconcilingManaged = false;
   bool resumingQueue = false;
   bool staleAction = false;
+  String? _resumeFailedScope;
+  Object? _resumeQueueError;
   bool _hadScheduleReconcile = false;
   int _epoch = 0;
   late (int, int?, String?) _observedQueueReadKey;
@@ -321,9 +323,87 @@ class ConversationControls extends ChangeNotifier {
   bool get terminalClaude => isTerminalClaudeSession(c);
   bool get terminalHandoverReady => isTerminalHandoverReady(c);
 
+  /// Whether the host advertises that a person-initiated stop also pauses this
+  /// session's host-managed queue (`features["stop-pauses-queue"]`).
+  /// Compatibility: Older hosts omit the stop-pauses-queue feature.
+  bool get stopPausesQueue => _queueCapabilities?.stopPausesQueue == true;
+
   /// Latest queue schedule projection from live state or capabilities.
   SessionSchedule? get schedule =>
       resolveSessionSchedule(c.live, _queueCapabilities);
+
+  String get _scheduleScope =>
+      '${c.host.access?.bootId ?? ''}|${c.host.access?.device?.id ?? ''}|'
+      '${c.session.id}|${schedule?.revision ?? ''}|${isQueuePaused ? 1 : 0}|'
+      '${pausedQueueReason ?? ''}';
+
+  /// Whether the last explicit `queue-resume` attempt for the current paused
+  /// schedule/queue scope failed with a definite (non-unknown) error.
+  bool get resumeQueueFailed =>
+      _resumeFailedScope != null && _resumeFailedScope == _scheduleScope;
+
+  /// The definite error object recorded for [resumeQueueFailed], if any.
+  Object? get resumeQueueError => resumeQueueFailed ? _resumeQueueError : null;
+
+  /// Whether the session's queue is currently paused (excluding released,
+  /// reconciliation-blocked, or takeover-unconfirmed states).
+  bool get isQueuePaused {
+    final s = schedule;
+    final live = c.live;
+    final q = queue;
+    final liveClearedSchedule =
+        live != null &&
+        live.json.containsKey('schedule') &&
+        live.json['schedule'] == null;
+    final paused = s != null
+        ? s.paused
+        : (q != null &&
+              (q.paused || q.requiresResume) &&
+              (!liveClearedSchedule || queueFresh));
+    if (!paused) return false;
+    if (s?.requiresReconcile == true) return false;
+    if (s?.reason == 'released' || live?.status == 'released') return false;
+    if (live?.leaseReason == 'takeover-unconfirmed') return false;
+    return true;
+  }
+
+  /// Pause reason from the schedule or latest queue snapshot, if any.
+  String? get pausedQueueReason => schedule?.reason ?? queue?.reason;
+
+  /// Whether the queue is paused waiting on an armed automatic quota
+  /// continuation (`usage-limit` with `continueAt != null`).
+  bool get isScheduledQuotaContinuation =>
+      pausedQueueReason == 'usage-limit' &&
+      c.live?.usageLimit?.continueAt != null;
+
+  /// Visual paused styling for [QueueDock]: active whenever the queue is
+  /// paused (including armed `continueAt` quota wait).
+  bool get isQueuePausedVisual => isQueuePaused;
+
+  /// Whether this device currently holds approved advanced-control access for
+  /// queue resumption (independent of in-flight `resumingQueue`).
+  bool get hasQueueResumeAccess =>
+      c.valid &&
+      c.host.access?.approved == true &&
+      c.host.access?.device?.advancedControl == true &&
+      c.host.access?.experimentalEnabled == true;
+
+  /// Single source of truth shared by [QueueDock], [ChatComposer], and Slot B
+  /// deduplication for whether this session's paused queue is currently
+  /// manually resumable by this device.
+  ///
+  /// Intentionally independent of draft content and active turn state so
+  /// composer recovery ownership never flickers while typing or sending.
+  bool get isQueueResumable {
+    if (!isQueuePaused || isScheduledQuotaContinuation) return false;
+    if (!hasQueueResumeAccess) return false;
+    final reason = pausedQueueReason;
+    final hasPending = hasPendingQueue;
+    if (hasPending == false && reason != 'scheduled-input-unconfirmed') {
+      return false;
+    }
+    return canResumeSchedule;
+  }
 
   /// Whether this device may dispatch `managedAction('reconcile')` now.
   /// Requires a matching session capability snapshot (D6 §2.4): missing,
@@ -375,6 +455,8 @@ class ConversationControls extends ChangeNotifier {
       loading = false;
       reconcilingManaged = false;
       resumingQueue = false;
+      _resumeFailedScope = null;
+      _resumeQueueError = null;
       inspection = null;
       managedReconciled = null;
       _hadScheduleReconcile = false;
@@ -685,8 +767,13 @@ class ConversationControls extends ChangeNotifier {
   Future<ControlResult?> resumeSchedule(BuildContext context) async {
     final revision = c.live?.revision;
     if (!canResumeSchedule || revision == null) return null;
+    final scope = _scheduleScope;
     resumingQueue = true;
+    _resumeFailedScope = null;
+    _resumeQueueError = null;
     _notify();
+    var definiteFailure = false;
+    Object? failureError;
     try {
       final result = await perform(
         context,
@@ -703,13 +790,32 @@ class ConversationControls extends ChangeNotifier {
             agent: c.session.agent,
           );
         }),
-        errorMessage: (e) => e is ApiException && e.outcomeUnknown
-            ? null
-            : context.strings.errorText(e),
+        errorMessage: (e) {
+          if (e is ApiException && e.outcomeUnknown) return null;
+          definiteFailure = true;
+          failureError = e;
+          // Under P31 (stop-pauses-queue), Slot B renders the concise
+          // "Resume failed" status instead of a blocking modal alert.
+          return stopPausesQueue ? null : context.strings.errorText(e);
+        },
       );
-      if (!context.mounted || _disposed || !c.valid || result == null) {
+      if (!context.mounted || _disposed || !c.valid) {
         return null;
       }
+      if (result == null) {
+        if (definiteFailure) {
+          _resumeFailedScope = scope;
+          _resumeQueueError = failureError;
+        }
+        return null;
+      }
+      if (!result.accepted) {
+        _resumeFailedScope = scope;
+        _resumeQueueError = null;
+        return result;
+      }
+      _resumeFailedScope = null;
+      _resumeQueueError = null;
       await load();
       return result;
     } finally {
