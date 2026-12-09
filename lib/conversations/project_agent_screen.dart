@@ -49,6 +49,9 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
   Timer? _loadingTimer;
   Timer? _retryTimer;
   int _readToken = 0;
+  int _latestCompletedReadToken = 0;
+  final ValueNotifier<ProjectAgentStatus?> _statusNotifier =
+      ValueNotifier<ProjectAgentStatus?>(null);
 
   ConversationController get c => widget.controller;
 
@@ -77,17 +80,27 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
     _loadingTimer?.cancel();
     _retryTimer?.cancel();
     _timer?.cancel();
+    _statusNotifier.dispose();
     super.dispose();
   }
 
-  Future<void> _read({bool allowBackoff = false, int attempt = 0}) async {
+  Future<ProjectAgentStatus?> _read({
+    bool allowBackoff = false,
+    int attempt = 0,
+    bool rethrowErrors = false,
+  }) async {
     final token = attempt == 0 ? ++_readToken : _readToken;
     if (attempt == 0) _retryTimer?.cancel();
     try {
       final status = await c.client.projectAgent(c.session.id);
-      if (!mounted || token != _readToken) return;
+      if (!mounted) return null;
+      if (token != _readToken) {
+        return _latestCompletedReadToken > token ? _status : status;
+      }
+      _latestCompletedReadToken = token;
       _loadingTimer?.cancel();
       _retryTimer?.cancel();
+      _statusNotifier.value = status;
       setState(() {
         _status = status;
         _error = null;
@@ -100,8 +113,16 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
           _editingRoleWorkerId = null;
         }
       });
+      return status;
     } catch (error) {
-      if (!mounted || token != _readToken) return;
+      if (!mounted) return null;
+      if (rethrowErrors) {
+        if (_latestCompletedReadToken > token && _status != null) {
+          return _status;
+        }
+        rethrow;
+      }
+      if (token != _readToken) return null;
       // Asking a computer from before Project Agents again changes nothing.
       if (_olderComputer(error)) {
         _timer?.cancel();
@@ -113,7 +134,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
             _showLoading = false;
           });
         }
-        return;
+        return null;
       }
       final parsed = extractProjectAgentFailure(error, const Locale('en'));
       if (allowBackoff &&
@@ -126,7 +147,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
             unawaited(_read(allowBackoff: true, attempt: attempt + 1));
           }
         });
-        return;
+        return null;
       }
       if (_status == null) {
         _loadingTimer?.cancel();
@@ -135,7 +156,30 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
           _showLoading = false;
         });
       }
+      return null;
     }
+  }
+
+  void _applyAuthoritativeStatus(ProjectAgentStatus next) {
+    final token = ++_readToken;
+    _latestCompletedReadToken = token;
+    _loadingTimer?.cancel();
+    _retryTimer?.cancel();
+    _statusNotifier.value = next;
+    setState(() {
+      _busy = false;
+      _status = next;
+      _error = null;
+      _failure = null;
+      _showLoading = false;
+      if (_editingRoleWorkerId != null &&
+          !(next.lead?.workers.any(
+                (w) => w.sessionId == _editingRoleWorkerId,
+              ) ??
+              false)) {
+        _editingRoleWorkerId = null;
+      }
+    });
   }
 
   bool get _lan => c.client.connection.isLan;
@@ -170,11 +214,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
         clearRole: clearRole,
       );
       if (!mounted) return false;
-      setState(() {
-        _busy = false;
-        _status = status;
-        _failure = null;
-      });
+      _applyAuthoritativeStatus(status);
       return true;
     } catch (error) {
       if (!mounted) return false;
@@ -221,21 +261,21 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
       leadSession: c.session,
       lead: status.lead,
       mayAssign: _mayAssign(status.lead),
+      leadStatusListenable: _statusNotifier,
+      loadLead: () async {
+        final fresh = await _read(rethrowErrors: true);
+        if (fresh == null) {
+          throw StateError('ProjectAgentScreen unmounted during lead read');
+        }
+        return fresh;
+      },
       onStatusUpdated: (next) {
         if (!mounted) return;
-        setState(() {
-          _status = next;
-          _error = null;
-          _failure = null;
-        });
+        _applyAuthoritativeStatus(next);
       },
     );
     if (updated != null && mounted) {
-      setState(() {
-        _status = updated;
-        _error = null;
-        _failure = null;
-      });
+      _applyAuthoritativeStatus(updated);
     }
   }
 
