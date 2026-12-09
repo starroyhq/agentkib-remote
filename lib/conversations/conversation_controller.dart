@@ -699,9 +699,11 @@ class ConversationController extends ChangeNotifier {
 
   ({
     String identity,
+    String? recordedLeadCanonicalId,
     ProjectAgentStatus status,
     List<WorkerDisplayEntry> members,
     Set<String> recordedCatalogWorkerIds,
+    Map<String, String?> recordedMemberResolutions,
   })? _projectAgentTeam;
 
   String? _currentVerifiedHostIdentity() {
@@ -739,10 +741,18 @@ class ConversationController extends ChangeNotifier {
     };
   }
 
+  static Map<String, String?> _resolveLocalMemberIdentities(
+    List<WorkerDisplayEntry> members,
+    VisibleCatalogSessionIndex sessionIndex,
+  ) => {
+    for (final member in members)
+      ?member.sessionId: sessionIndex.resolve(member.sessionId)?.id,
+  };
+
   /// Most recently loaded Project Agent status for this conversation (populated
   /// when the Project Agent panel reads or mutates lead state), or `null` when
-  /// the panel has not been loaded yet or its host/boot/device identity or
-  /// catalog membership has since changed.
+  /// the panel has not been loaded yet or its host/boot/device identity,
+  /// catalog membership, or alias resolution has since changed.
   ProjectAgentStatus? get projectAgentStatus {
     if (!valid) return null;
     final identity = _currentVerifiedHostIdentity();
@@ -765,12 +775,32 @@ class ConversationController extends ChangeNotifier {
     }
     final sessionIndex = VisibleCatalogSessionIndex.fromCatalog(host: host);
     final liveWorkers = _visibleCatalogLeadWorkerIds(sessionIndex);
+    final currentLeadCanonicalId = sessionIndex.resolve(session.id)?.id;
+    final currentMemberResolutions = _resolveLocalMemberIdentities(
+      local.members,
+      sessionIndex,
+    );
+    final identityBroken =
+        (local.recordedLeadCanonicalId != null &&
+            currentLeadCanonicalId != local.recordedLeadCanonicalId) ||
+        local.recordedMemberResolutions.entries.any(
+          (entry) =>
+              entry.value != null &&
+              currentMemberResolutions[entry.key] != entry.value,
+        );
+    if (identityBroken) {
+      _projectAgentTeam = null;
+      return null;
+    }
     final panelVisibleWorkers = {
-      for (final member in local.members)
-        if (sessionIndex.resolve(member.sessionId) case final row?) row.id,
+      for (final id in currentMemberResolutions.values) ?id,
     };
+    final identityChanged =
+        currentLeadCanonicalId != local.recordedLeadCanonicalId ||
+        !mapEquals(currentMemberResolutions, local.recordedMemberResolutions);
     if (!setEquals(liveWorkers, panelVisibleWorkers) &&
-        !setEquals(liveWorkers, local.recordedCatalogWorkerIds)) {
+        (identityChanged ||
+            !setEquals(liveWorkers, local.recordedCatalogWorkerIds))) {
       _projectAgentTeam = null;
       return null;
     }
@@ -779,8 +809,9 @@ class ConversationController extends ChangeNotifier {
 
   /// Loaded team members from the Project Agent panel for single-card
   /// disambiguation, or `null` when panel data has not been loaded yet (or was
-  /// malformed or invalidated by host reboot, device identity change, or
-  /// membership drift). Confirmed empty rosters return `const []`.
+  /// malformed or invalidated by host reboot, device identity change,
+  /// membership drift, or alias revocation). Confirmed empty rosters return
+  /// `const []`.
   List<WorkerDisplayEntry>? get projectAgentTeamMembers {
     if (!valid) return null;
     final identity = _currentVerifiedHostIdentity();
@@ -810,9 +841,14 @@ class ConversationController extends ChangeNotifier {
     final sessionIndex = VisibleCatalogSessionIndex.fromCatalog(host: host);
     _projectAgentTeam = (
       identity: identity,
+      recordedLeadCanonicalId: sessionIndex.resolve(session.id)?.id,
       status: status,
       members: members,
       recordedCatalogWorkerIds: _visibleCatalogLeadWorkerIds(sessionIndex),
+      recordedMemberResolutions: _resolveLocalMemberIdentities(
+        members,
+        sessionIndex,
+      ),
     );
     return members;
   }
@@ -820,11 +856,13 @@ class ConversationController extends ChangeNotifier {
   /// Validates and stores the latest loaded Project Agent status for this
   /// conversation and notifies transcript listeners so report cards stay
   /// aligned with the panel. Returns `false` if rejected (malformed payload,
-  /// stale host identity, or superseded by a newer catalog membership change).
+  /// stale host identity, or superseded by a newer catalog membership or alias
+  /// change).
   bool? updateProjectAgentStatus(
     ProjectAgentStatus status, {
     String? expectedIdentity,
     Set<String>? requestCatalogWorkerIds,
+    ProjectAgentCatalogEvidence? requestCatalogEvidence,
   }) {
     if (!valid) return false;
     final identity = _currentVerifiedHostIdentity();
@@ -844,25 +882,46 @@ class ConversationController extends ChangeNotifier {
         status,
         expectedIdentity: expectedIdentity,
         requestCatalogWorkerIds: requestCatalogWorkerIds,
+        requestCatalogEvidence: requestCatalogEvidence,
       );
       _changed();
       return false;
     }
     final sessionIndex = VisibleCatalogSessionIndex.fromCatalog(host: host);
     final liveWorkers = _visibleCatalogLeadWorkerIds(sessionIndex);
+    final currentLeadCanonicalId = sessionIndex.resolve(session.id)?.id;
+    final currentMemberResolutions = _resolveLocalMemberIdentities(
+      members,
+      sessionIndex,
+    );
     final panelVisibleWorkers = {
-      for (final member in members)
-        if (sessionIndex.resolve(member.sessionId) case final row?) row.id,
+      for (final id in currentMemberResolutions.values) ?id,
     };
-    if (requestCatalogWorkerIds != null &&
-        !setEquals(liveWorkers, requestCatalogWorkerIds) &&
-        !setEquals(panelVisibleWorkers, liveWorkers)) {
+    final effectiveRequestWorkers =
+        requestCatalogEvidence?.workerIds ?? requestCatalogWorkerIds;
+    final membershipChanged =
+        effectiveRequestWorkers != null &&
+        !setEquals(liveWorkers, effectiveRequestWorkers);
+    final panelHasUnresolvedRevokedAlias =
+        requestCatalogEvidence != null &&
+        members.any(
+          (member) =>
+              requestCatalogEvidence.aliasTargets.containsKey(
+                member.sessionId,
+              ) &&
+              currentMemberResolutions[member.sessionId] !=
+                  requestCatalogEvidence.aliasTargets[member.sessionId],
+        );
+    if ((membershipChanged || panelHasUnresolvedRevokedAlias) &&
+        (!setEquals(panelVisibleWorkers, liveWorkers) ||
+            panelHasUnresolvedRevokedAlias)) {
       _projectAgentTeam = null;
       host.rememberProjectAgentStatus(
         session.id,
         status,
         expectedIdentity: expectedIdentity,
         requestCatalogWorkerIds: requestCatalogWorkerIds,
+        requestCatalogEvidence: requestCatalogEvidence,
       );
       _changed();
       return false;
@@ -873,6 +932,7 @@ class ConversationController extends ChangeNotifier {
         status,
         expectedIdentity: expectedIdentity,
         requestCatalogWorkerIds: requestCatalogWorkerIds,
+        requestCatalogEvidence: requestCatalogEvidence,
       );
       if (accepted == false) {
         _projectAgentTeam = null;
@@ -885,13 +945,16 @@ class ConversationController extends ChangeNotifier {
         status,
         expectedIdentity: expectedIdentity,
         requestCatalogWorkerIds: requestCatalogWorkerIds,
+        requestCatalogEvidence: requestCatalogEvidence,
       );
     }
     _projectAgentTeam = (
       identity: identity,
+      recordedLeadCanonicalId: currentLeadCanonicalId,
       status: status,
       members: members,
       recordedCatalogWorkerIds: liveWorkers,
+      recordedMemberResolutions: currentMemberResolutions,
     );
     _changed();
     return true;

@@ -1,12 +1,13 @@
 import 'dart:async';
 
 import 'package:agentkib_client/agentkib_client.dart';
-import 'package:flutter/foundation.dart' show setEquals;
+import 'package:flutter/foundation.dart' show mapEquals, setEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:go_router/go_router.dart';
 
 import '../core/strings.dart';
+import '../hosts/host_repository.dart';
 import '../ui/activity_indicator.dart';
 import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
@@ -51,7 +52,9 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
   Timer? _loadingTimer;
   Timer? _retryTimer;
   int _readToken = 0;
-  int _latestCompletedReadToken = 0;
+  int _latestAcceptedReadToken = 0;
+  Future<ProjectAgentStatus?>? _latestReadFlight;
+  static const int _maxDriftRetries = 2;
   final ValueNotifier<ProjectAgentStatus?> _statusNotifier =
       ValueNotifier<ProjectAgentStatus?>(null);
 
@@ -79,6 +82,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
   @override
   void dispose() {
     _readToken++;
+    _latestReadFlight = null;
     _loadingTimer?.cancel();
     _retryTimer?.cancel();
     _timer?.cancel();
@@ -86,47 +90,160 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
     super.dispose();
   }
 
+  Future<ProjectAgentStatus?> _awaitSupersededRead(int token) async {
+    while (mounted) {
+      if (_latestAcceptedReadToken > token && _status != null) {
+        return _status;
+      }
+      final newer = _latestReadFlight;
+      if (newer == null) {
+        throw const ApiException(
+          'control_outcome_unconfirmed',
+          controlOutcome: 'unknown',
+        );
+      }
+      try {
+        final result = await newer;
+        if (!mounted) return null;
+        if (_latestAcceptedReadToken > token && _status != null) {
+          return _status;
+        }
+        if (result != null && _latestAcceptedReadToken > token) {
+          return result;
+        }
+      } catch (_) {
+        if (!mounted) return null;
+        if (_latestAcceptedReadToken > token && _status != null) {
+          return _status;
+        }
+        if (_latestReadFlight == null || identical(_latestReadFlight, newer)) {
+          rethrow;
+        }
+        continue;
+      }
+      if (identical(_latestReadFlight, newer)) {
+        throw const ApiException(
+          'control_outcome_unconfirmed',
+          controlOutcome: 'unknown',
+        );
+      }
+    }
+    return null;
+  }
+
   Future<ProjectAgentStatus?> _read({
     bool allowBackoff = false,
     int attempt = 0,
     bool rethrowErrors = false,
-  }) async {
+    int driftRetry = 0,
+  }) {
     final token = attempt == 0 ? ++_readToken : _readToken;
     if (attempt == 0) _retryTimer?.cancel();
+    late final Future<ProjectAgentStatus?> flight;
+    flight = _performRead(
+      token: token,
+      allowBackoff: allowBackoff,
+      attempt: attempt,
+      rethrowErrors: rethrowErrors,
+      driftRetry: driftRetry,
+      onFinished: () {
+        if (identical(_latestReadFlight, flight)) {
+          _latestReadFlight = null;
+        }
+      },
+    );
+    _latestReadFlight = flight;
+    return flight;
+  }
+
+  Future<ProjectAgentStatus?> _performRead({
+    required int token,
+    required bool allowBackoff,
+    required int attempt,
+    required bool rethrowErrors,
+    required int driftRetry,
+    required VoidCallback onFinished,
+  }) async {
     final requestIdentity = c.host.verifiedHostIdentity;
-    final requestCatalogWorkers = requestIdentity == null
+    final requestCatalogEvidence = requestIdentity == null
         ? null
-        : c.host.visibleLeadWorkerIds(c.session.id);
+        : c.host.visibleLeadCatalogEvidence(c.session.id);
     try {
       final status = await c.client.projectAgent(c.session.id);
       if (!mounted) return null;
       if (token != _readToken) {
-        return _latestCompletedReadToken > token ? _status : status;
+        if (_latestAcceptedReadToken > token && _status != null) {
+          return _status;
+        }
+        if (rethrowErrors) {
+          return await _awaitSupersededRead(token);
+        }
+        return null;
       }
-      _latestCompletedReadToken = token;
       _loadingTimer?.cancel();
       _retryTimer?.cancel();
       final acceptedForCache = c.updateProjectAgentStatus(
         status,
         expectedIdentity: requestIdentity,
-        requestCatalogWorkerIds: requestCatalogWorkers,
+        requestCatalogEvidence: requestCatalogEvidence,
       );
-      final membershipDriftedDuringRead =
-          acceptedForCache == false &&
+      final currentEvidence =
           requestIdentity != null &&
-          requestCatalogWorkers != null &&
-          c.host.verifiedHostIdentity == requestIdentity &&
-          !setEquals(
-            c.host.visibleLeadWorkerIds(c.session.id),
-            requestCatalogWorkers,
+              c.host.verifiedHostIdentity == requestIdentity
+          ? c.host.visibleLeadCatalogEvidence(c.session.id)
+          : null;
+      final catalogDriftedDuringRead =
+          acceptedForCache == false &&
+          requestCatalogEvidence != null &&
+          currentEvidence != null &&
+          (!setEquals(
+                currentEvidence.workerIds,
+                requestCatalogEvidence.workerIds,
+              ) ||
+              !mapEquals(
+                currentEvidence.aliasTargets,
+                requestCatalogEvidence.aliasTargets,
+              ));
+      if (catalogDriftedDuringRead) {
+        // Catalog membership or alias identity changed while this GET was in
+        // flight and the late response contradicts it: do not return stale
+        // _status; wait for a verified follow-up GET (or fail explicitly once
+        // retries are exhausted so callers keep outcome-unknown intact).
+        if (driftRetry < _maxDriftRetries) {
+          if (rethrowErrors) {
+            return await _read(
+              rethrowErrors: true,
+              driftRetry: driftRetry + 1,
+            );
+          }
+          unawaited(_read(driftRetry: driftRetry + 1));
+          return null;
+        }
+        if (rethrowErrors) {
+          throw const ApiException(
+            'control_outcome_unconfirmed',
+            controlOutcome: 'unknown',
           );
-      if (membershipDriftedDuringRead) {
-        // Catalog membership changed while this GET was in flight and the late
-        // response contradicts it: do not publish stale members to the
-        // conversation cache and schedule one fresh read if still on screen.
-        unawaited(_read());
-        return _status;
+        }
+        return null;
       }
+      if (acceptedForCache == false) {
+        if (rethrowErrors) {
+          throw const ApiException(
+            'control_outcome_unconfirmed',
+            controlOutcome: 'unknown',
+          );
+        }
+        if (_status == null &&
+            HostRepository.extractValidProjectAgentMembers(status) == null) {
+          setState(() {
+            _error = const FormatException('Invalid project agent status');
+            _showLoading = false;
+          });
+        }
+        return null;
+      }
+      _latestAcceptedReadToken = token;
       _statusNotifier.value = status;
       setState(() {
         _status = status;
@@ -144,8 +261,11 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
     } catch (error) {
       if (!mounted) return null;
       if (rethrowErrors) {
-        if (_latestCompletedReadToken > token && _status != null) {
+        if (_latestAcceptedReadToken > token && _status != null) {
           return _status;
+        }
+        if (token != _readToken && _latestReadFlight != null) {
+          return await _awaitSupersededRead(token);
         }
         rethrow;
       }
@@ -184,12 +304,15 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
         });
       }
       return null;
+    } finally {
+      onFinished();
     }
   }
 
   void _applyAuthoritativeStatus(ProjectAgentStatus next) {
     final token = ++_readToken;
-    _latestCompletedReadToken = token;
+    _latestAcceptedReadToken = token;
+    _latestReadFlight = null;
     _loadingTimer?.cancel();
     _retryTimer?.cancel();
     _statusNotifier.value = next;

@@ -97,11 +97,18 @@ typedef ProjectAgentCachedMember = ({
   String? roleLabel,
 });
 
+typedef ProjectAgentCatalogEvidence = ({
+  Set<String> workerIds,
+  Map<String, String> aliasTargets,
+});
+
 typedef _CachedProjectAgentStatus = ({
   String leadSessionId,
+  String? recordedLeadCanonicalId,
   ProjectAgentStatus status,
   List<ProjectAgentCachedMember> members,
   Set<String> recordedCatalogWorkerIds,
+  Map<String, String?> recordedMemberResolutions,
 });
 
 class SavedHost {
@@ -765,6 +772,19 @@ class HostRepository extends ChangeNotifier {
   Set<String> visibleLeadWorkerIds(String leadSessionId) =>
       _visibleLeadWorkerIds(leadSessionId);
 
+  /// Snapshots canonical lead membership and unambiguous visible alias
+  /// mappings at request start so late panel responses with drifted membership
+  /// or revoked aliases can be distinguished from ordinary title/activity edits.
+  ProjectAgentCatalogEvidence visibleLeadCatalogEvidence(String leadSessionId) {
+    final lookup = _visibleCatalogLookup();
+    return (
+      workerIds: _visibleLeadWorkerIds(leadSessionId, lookup: lookup),
+      aliasTargets: {
+        for (final entry in lookup.byAlias.entries) entry.key: entry.value.id,
+      },
+    );
+  }
+
   Set<String> _visibleLeadWorkerIds(
     String leadSessionId, {
     ({Map<String, SessionSummary> byId, Map<String, SessionSummary> byAlias})?
@@ -788,20 +808,46 @@ class HostRepository extends ChangeNotifier {
     };
   }
 
-  Set<String> _resolveVisiblePanelWorkerIds(
+  String? _resolveVisibleCanonicalId(
+    String sessionId, {
+    ({Map<String, SessionSummary> byId, Map<String, SessionSummary> byAlias})?
+    lookup,
+  }) {
+    final clean = sessionId.trim();
+    if (clean.isEmpty) return null;
+    final resolved = lookup ?? _visibleCatalogLookup();
+    return (resolved.byId[clean] ?? resolved.byAlias[clean])?.id;
+  }
+
+  Map<String, String?> _resolvePanelMemberIdentities(
     List<ProjectAgentCachedMember> members, {
     ({Map<String, SessionSummary> byId, Map<String, SessionSummary> byAlias})?
     lookup,
   }) {
     final resolved = lookup ?? _visibleCatalogLookup();
-    if (resolved.byId.isEmpty || members.isEmpty) return const {};
     return {
       for (final member in members)
-        if ((resolved.byId[member.sessionId] ??
-                resolved.byAlias[member.sessionId])
-            case final session?)
-          session.id,
+        member.sessionId:
+            (resolved.byId[member.sessionId] ??
+                    resolved.byAlias[member.sessionId])
+                ?.id,
     };
+  }
+
+  static bool _cachedMemberIdentityBroken(
+    _CachedProjectAgentStatus cached,
+    String? currentLeadCanonicalId,
+    Map<String, String?> currentMemberResolutions,
+  ) {
+    if (cached.recordedLeadCanonicalId != null &&
+        currentLeadCanonicalId != cached.recordedLeadCanonicalId) {
+      return true;
+    }
+    return cached.recordedMemberResolutions.entries.any(
+      (entry) =>
+          entry.value != null &&
+          currentMemberResolutions[entry.key] != entry.value,
+    );
   }
 
   void _reconcileProjectAgentCacheWithCatalog() {
@@ -823,18 +869,42 @@ class HostRepository extends ChangeNotifier {
         cached.leadSessionId,
         lookup: lookup,
       );
-      final panelVisibleWorkers = _resolveVisiblePanelWorkerIds(
+      final currentLeadCanonicalId = _resolveVisibleCanonicalId(
+        cached.leadSessionId,
+        lookup: lookup,
+      );
+      final currentMemberResolutions = _resolvePanelMemberIdentities(
         cached.members,
         lookup: lookup,
       );
+      if (_cachedMemberIdentityBroken(
+        cached,
+        currentLeadCanonicalId,
+        currentMemberResolutions,
+      )) {
+        _projectAgentStatuses.remove(entry.key);
+        continue;
+      }
+      final panelVisibleWorkers = {
+        for (final id in currentMemberResolutions.values) ?id,
+      };
+      final identityChanged =
+          currentLeadCanonicalId != cached.recordedLeadCanonicalId ||
+          !mapEquals(
+            currentMemberResolutions,
+            cached.recordedMemberResolutions,
+          );
       if (setEquals(liveWorkers, panelVisibleWorkers)) {
         _projectAgentStatuses[entry.key] = (
           leadSessionId: cached.leadSessionId,
+          recordedLeadCanonicalId: currentLeadCanonicalId,
           status: cached.status,
           members: cached.members,
           recordedCatalogWorkerIds: liveWorkers,
+          recordedMemberResolutions: currentMemberResolutions,
         );
-      } else if (!setEquals(liveWorkers, cached.recordedCatalogWorkerIds)) {
+      } else if (identityChanged ||
+          !setEquals(liveWorkers, cached.recordedCatalogWorkerIds)) {
         _projectAgentStatuses.remove(entry.key);
       }
     }
@@ -876,12 +946,31 @@ class HostRepository extends ChangeNotifier {
       cached.leadSessionId,
       lookup: lookup,
     );
-    final panelVisibleWorkers = _resolveVisiblePanelWorkerIds(
+    final currentLeadCanonicalId = _resolveVisibleCanonicalId(
+      cached.leadSessionId,
+      lookup: lookup,
+    );
+    final currentMemberResolutions = _resolvePanelMemberIdentities(
       cached.members,
       lookup: lookup,
     );
+    if (_cachedMemberIdentityBroken(
+      cached,
+      currentLeadCanonicalId,
+      currentMemberResolutions,
+    )) {
+      _projectAgentStatuses.remove(key);
+      return null;
+    }
+    final panelVisibleWorkers = {
+      for (final id in currentMemberResolutions.values) ?id,
+    };
+    final identityChanged =
+        currentLeadCanonicalId != cached.recordedLeadCanonicalId ||
+        !mapEquals(currentMemberResolutions, cached.recordedMemberResolutions);
     if (!setEquals(liveWorkers, panelVisibleWorkers) &&
-        !setEquals(liveWorkers, cached.recordedCatalogWorkerIds)) {
+        (identityChanged ||
+            !setEquals(liveWorkers, cached.recordedCatalogWorkerIds))) {
       _projectAgentStatuses.remove(key);
       return null;
     }
@@ -899,14 +988,16 @@ class HostRepository extends ChangeNotifier {
   ///
   /// Returns `false` (and does not publish to cache) if [status] contains
   /// malformed member fields, if [expectedIdentity] no longer matches the
-  /// current verified host identity, or if [requestCatalogWorkerIds] was
-  /// supplied and this Lead's catalog membership changed while the request was
-  /// in flight in a way that contradicts [status].
+  /// current verified host identity, or if [requestCatalogWorkerIds] /
+  /// [requestCatalogEvidence] was supplied and this Lead's catalog membership
+  /// or alias resolution changed while the request was in flight in a way that
+  /// contradicts [status].
   bool? rememberProjectAgentStatus(
     String sessionId,
     ProjectAgentStatus status, {
     String? expectedIdentity,
     Set<String>? requestCatalogWorkerIds,
+    ProjectAgentCatalogEvidence? requestCatalogEvidence,
   }) {
     final key = _projectAgentCacheKey(sessionId);
     if (key == null) return false;
@@ -920,13 +1011,44 @@ class HostRepository extends ChangeNotifier {
     }
     final lookup = _visibleCatalogLookup();
     final liveWorkers = _visibleLeadWorkerIds(sessionId, lookup: lookup);
-    final panelVisibleWorkers = _resolveVisiblePanelWorkerIds(
+    final currentLeadCanonicalId = _resolveVisibleCanonicalId(
+      sessionId,
+      lookup: lookup,
+    );
+    final currentMemberResolutions = _resolvePanelMemberIdentities(
       members,
       lookup: lookup,
     );
-    if (requestCatalogWorkerIds != null &&
-        !setEquals(liveWorkers, requestCatalogWorkerIds) &&
-        !setEquals(panelVisibleWorkers, liveWorkers)) {
+    final panelVisibleWorkers = {
+      for (final id in currentMemberResolutions.values) ?id,
+    };
+    final effectiveRequestWorkers =
+        requestCatalogEvidence?.workerIds ?? requestCatalogWorkerIds;
+    final membershipChanged =
+        effectiveRequestWorkers != null &&
+        !setEquals(liveWorkers, effectiveRequestWorkers);
+    final currentAliasTargets = requestCatalogEvidence == null
+        ? null
+        : {
+            for (final entry in lookup.byAlias.entries)
+              entry.key: entry.value.id,
+          };
+    final aliasChanged =
+        requestCatalogEvidence != null &&
+        !mapEquals(currentAliasTargets, requestCatalogEvidence.aliasTargets);
+    final panelHasUnresolvedRevokedAlias =
+        requestCatalogEvidence != null &&
+        members.any(
+          (member) =>
+              requestCatalogEvidence.aliasTargets.containsKey(
+                member.sessionId,
+              ) &&
+              currentMemberResolutions[member.sessionId] !=
+                  requestCatalogEvidence.aliasTargets[member.sessionId],
+        );
+    if ((membershipChanged || aliasChanged) &&
+        (!setEquals(panelVisibleWorkers, liveWorkers) ||
+            panelHasUnresolvedRevokedAlias)) {
       _projectAgentStatuses.remove(key);
       return false;
     }
@@ -934,9 +1056,11 @@ class HostRepository extends ChangeNotifier {
       ..remove(key)
       ..[key] = (
         leadSessionId: sessionId,
+        recordedLeadCanonicalId: currentLeadCanonicalId,
         status: status,
         members: members,
         recordedCatalogWorkerIds: liveWorkers,
+        recordedMemberResolutions: currentMemberResolutions,
       );
     while (_projectAgentStatuses.length > 64) {
       _projectAgentStatuses.remove(_projectAgentStatuses.keys.first);
