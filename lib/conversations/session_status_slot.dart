@@ -824,7 +824,7 @@ SessionStatusSlotData? resolveComposerStatusSlot({
     return null;
   }
   if (controls.isScheduledQuotaContinuation) return null;
-  final canResume = controls.isQueueResumable;
+  final canResume = controls.canResumeSchedule;
   if (!canResume && !resuming) return null;
   final pendingCount = hasPending == true ? controls.pendingQueue.length : 0;
   return SessionStatusSlotData(

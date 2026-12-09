@@ -782,9 +782,10 @@ class _ChatComposerState extends State<ChatComposer>
       }
       return buildButton(null);
     }
+    final sendLabel = composer.sendLabel ?? s.send;
     return Builder(
       builder: (anchor) => Tooltip(
-        message: s.send,
+        message: sendLabel,
         // A long press on send is an action, so it never shows the tooltip.
         triggerMode: composer.onSendLongPress == null
             ? null
@@ -792,7 +793,7 @@ class _ChatComposerState extends State<ChatComposer>
         child: ComposerCircleButton(
           key: const ValueKey('composer-send'),
           focusNode: _primaryActionFocus,
-          semanticLabel: composer.sendLabel ?? s.send,
+          semanticLabel: sendLabel,
           icon: Icons.arrow_upward,
           prominent: composer.onSend != null || composer.busy,
           loading: _showBusy,
@@ -881,39 +882,43 @@ class ComposerCircleButton extends StatelessWidget {
       animationDuration: reduceMotionOf(context)
           ? Duration.zero
           : const Duration(milliseconds: 160),
-      child: InkWell(
-        focusNode: focusNode,
-        onTap: onPressed,
-        onLongPress: onLongPress,
-        child: SizedBox.square(
-          dimension: 38,
-          child: Center(child: glyph),
-        ),
+      child: SizedBox.square(
+        dimension: 38,
+        child: Center(child: glyph),
       ),
     );
     return Semantics(
       button: true,
       enabled: enabled,
       label: semanticLabel,
+      onTap: onPressed,
+      onLongPress: onLongPress,
       excludeSemantics: true,
-      child: SizedBox.square(
-        dimension: 48,
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            if (guardRingProgress != null && guardRingColor != null)
-              IgnorePointer(
-                child: CustomPaint(
-                  key: const ValueKey('composer-resume-guard-ring'),
-                  size: const Size.square(44),
-                  painter: _ResumeGuardRingPainter(
-                    progress: guardRingProgress!.clamp(0.0, 1.0),
-                    color: guardRingColor!,
+      child: InkResponse(
+        focusNode: focusNode,
+        onTap: onPressed,
+        onLongPress: onLongPress,
+        customBorder: const CircleBorder(),
+        radius: 22,
+        child: SizedBox.square(
+          dimension: 48,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              if (guardRingProgress != null && guardRingColor != null)
+                IgnorePointer(
+                  child: CustomPaint(
+                    key: const ValueKey('composer-resume-guard-ring'),
+                    size: const Size.square(44),
+                    painter: _ResumeGuardRingPainter(
+                      progress: guardRingProgress!.clamp(0.0, 1.0),
+                      color: guardRingColor!,
+                    ),
                   ),
                 ),
-              ),
-            circle,
-          ],
+              circle,
+            ],
+          ),
         ),
       ),
     );

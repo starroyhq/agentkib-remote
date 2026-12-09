@@ -399,7 +399,7 @@ class ConversationControls extends ChangeNotifier {
     if (!hasQueueResumeAccess) return false;
     final reason = pausedQueueReason;
     final hasPending = hasPendingQueue;
-    if (hasPending == false && reason != 'scheduled-input-unconfirmed') {
+    if (hasPending != true && reason != 'scheduled-input-unconfirmed') {
       return false;
     }
     return canResumeSchedule;

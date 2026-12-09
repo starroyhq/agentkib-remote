@@ -7,6 +7,7 @@ import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/l10n/app_localizations.dart';
 import 'package:agentkib_remote/ui/app_theme.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -288,6 +289,7 @@ void main() {
     Future<ControlResult> Function(ControlContext context)? onStopOverride,
     Future<ControlResult> Function(String action, ControlContext context)?
     onSessionAction,
+    Future<SessionQueue> Function()? onQueueOverride,
   }) async {
     tester.view.physicalSize = const Size(393, 852);
     tester.view.devicePixelRatio = 1;
@@ -329,6 +331,7 @@ void main() {
         if (live != null) client.state = live;
         client.onStopOverride = onStopOverride;
         client.onSessionAction = onSessionAction;
+        client.onQueueOverride = onQueueOverride;
         return client;
       },
     );
@@ -863,13 +866,10 @@ void main() {
         await tester.pump();
 
         // Focus stop button and send Space + KeyRepeatEvent.
-        final stopInk = tester.widget<InkWell>(
-          find.descendant(
-            of: find.byKey(const ValueKey('composer-stop')),
-            matching: find.byType(InkWell),
-          ),
+        final stopButton = tester.widget<ComposerCircleButton>(
+          find.byKey(const ValueKey('composer-stop')),
         );
-        stopInk.focusNode!.requestFocus();
+        stopButton.focusNode!.requestFocus();
         await tester.pump();
         await tester.sendKeyDownEvent(LogicalKeyboardKey.space);
         await tester.sendKeyRepeatEvent(LogicalKeyboardKey.space);
@@ -1301,6 +1301,351 @@ void main() {
           findsNothing,
         );
         expect(tester.widget<ComposerCircleButton>(resume).onPressed, isNotNull);
+      },
+    );
+
+    testWidgets(
+      'resume button exposes SemanticsAction.tap only when ready, dispatches on 48pt outer ring tap, and keeps 38pt visual diameter',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        try {
+          // 1) Post-stop 800ms cooling: SemanticsAction.tap MUST be false while
+          //    cooling, then become true after 800ms and invoke queue-resume.
+          final coolingEnv = await openSession(
+            tester,
+            stopPausesQueue: true,
+            queuePaused: false,
+            live: LiveState.fromJson({
+              ...idleLive(12).json,
+              'status': 'running',
+              'executionMode': 'claude-managed',
+              'sendEnabled': false,
+              'stopEnabled': true,
+              'turnId': 'turn-sem-guard',
+            }),
+          );
+
+          await tester.tap(find.byKey(const ValueKey('composer-stop')));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 50));
+
+          final resumeFinder = find.byKey(const ValueKey('composer-resume'));
+          expect(resumeFinder, findsOneWidget);
+          final coolingNode = tester.getSemantics(resumeFinder);
+          expect(coolingNode.label, '恢复队列');
+          expect(
+            coolingNode.getSemanticsData().hasAction(SemanticsAction.tap),
+            isFalse,
+          );
+
+          // Advance past 800ms cooling -> SemanticsAction.tap becomes true and
+          // activates the guarded resume callback.
+          await tester.pump(const Duration(milliseconds: 800));
+          await tester.pump();
+          final readyNode = tester.getSemantics(resumeFinder);
+          expect(
+            readyNode.getSemanticsData().hasAction(SemanticsAction.tap),
+            isTrue,
+          );
+
+          tester.semantics.tap(find.semantics.byLabel('恢复队列'));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 50));
+          expect(coolingEnv.client.dispatched.single.$1, 'queue-resume');
+
+          // 2) Full 48×48pt outer hit area dispatches queue-resume even outside
+          //    the 38pt visual circle, while the visual circle stays 38×38pt.
+          final outerEnv = await openSession(
+            tester,
+            stopPausesQueue: true,
+            queuePaused: true,
+            queueReason: 'cancelled',
+            live: LiveState.fromJson({
+              ...idleLive(12).json,
+              'executionMode': 'claude-managed',
+              'sendEnabled': true,
+              'schedule': {
+                'paused': true,
+                'reason': 'cancelled',
+                'revision': 3,
+              },
+            }),
+          );
+          final outerResume = find.byKey(const ValueKey('composer-resume'));
+          final outerRect = tester.getRect(outerResume);
+          expect(outerRect.size, const Size(48, 48));
+
+          final visualCircle = find.descendant(
+            of: outerResume,
+            matching: find.byWidgetPredicate(
+              (widget) =>
+                  widget is Material &&
+                  widget.shape is CircleBorder &&
+                  widget.type != MaterialType.transparency,
+            ),
+          );
+          expect(visualCircle, findsOneWidget);
+          expect(tester.getSize(visualCircle), const Size(38, 38));
+
+          // Tap 21pt right of center (inside 48pt box, outside 19pt visual radius).
+          await tester.tapAt(outerRect.center + const Offset(21, 0));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 50));
+          expect(outerEnv.client.dispatched.single.$1, 'queue-resume');
+
+          // 3) Disabled resume button exposes no SemanticsAction.tap.
+          final text = TextEditingController();
+          addTearDown(text.dispose);
+          await tester.pumpWidget(
+            MaterialApp(
+              locale: const Locale('zh'),
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              theme: buildAppTheme(Brightness.light),
+              home: Scaffold(
+                body: ChatComposer(
+                  text: text,
+                  hint: 'Message',
+                  enabled: true,
+                  attachments: const [],
+                  onChanged: (_) {},
+                  showResume: true,
+                  onResume: null,
+                ),
+              ),
+            ),
+          );
+          await tester.pump();
+          final disabledNode = tester.getSemantics(
+            find.byKey(const ValueKey('composer-resume')),
+          );
+          expect(
+            disabledNode.getSemanticsData().hasAction(SemanticsAction.tap),
+            isFalse,
+          );
+        } finally {
+          semantics.dispose();
+        }
+      },
+    );
+
+    testWidgets(
+      'ordinary paused session hides ▶ when pending queue is unverified (read error or no snapshot), preserves read retry and scheduled-input-unconfirmed exception',
+      (tester) async {
+        // 1) Queue read throws while schedule says paused + queue-resume
+        //    available -> hasPendingQueue is null -> MUST NOT show ▶, while
+        //    keeping inline retry; retrying with pending items shows ▶.
+        var failQueueRead = true;
+        await openSession(
+          tester,
+          stopPausesQueue: true,
+          queuePaused: true,
+          queueReason: 'user-paused',
+          queueItems: const [
+            {'id': 'q1', 'text': 'Confirmed queued item', 'status': 'pending'},
+          ],
+          live: LiveState.fromJson({
+            ...idleLive(12).json,
+            'executionMode': 'claude-managed',
+            'sendEnabled': true,
+            'schedule': {
+              'paused': true,
+              'reason': 'user-paused',
+              'revision': 3,
+            },
+          }),
+          onQueueOverride: () async {
+            if (failQueueRead) {
+              throw const ApiException('operation_busy', statusCode: 409);
+            }
+            return SessionQueue.fromJson({
+              'sessionId': 'session-test',
+              'paused': true,
+              'requiresResume': true,
+              'reason': 'user-paused',
+              'data': const [
+                {
+                  'id': 'q1',
+                  'text': 'Confirmed queued item',
+                  'status': 'pending',
+                },
+              ],
+            });
+          },
+        );
+
+        expect(find.byKey(const ValueKey('composer-resume')), findsNothing);
+        expect(find.byKey(const ValueKey('queue-dock-retry')), findsOneWidget);
+
+        // Retrying queue read succeeds with a confirmed pending item -> ▶ appears.
+        failQueueRead = false;
+        await tester.tap(find.byKey(const ValueKey('queue-dock-retry')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('composer-resume')), findsOneWidget);
+
+        // 2) No snapshot yet (in-flight read) -> MUST NOT show ▶ prematurely.
+        final holdQueue = Completer<SessionQueue>();
+        await openSession(
+          tester,
+          stopPausesQueue: true,
+          queuePaused: true,
+          queueReason: 'user-paused',
+          live: LiveState.fromJson({
+            ...idleLive(12).json,
+            'executionMode': 'claude-managed',
+            'sendEnabled': true,
+            'schedule': {
+              'paused': true,
+              'reason': 'user-paused',
+              'revision': 3,
+            },
+          }),
+          onQueueOverride: () => holdQueue.future,
+        );
+        expect(find.byKey(const ValueKey('composer-resume')), findsNothing);
+        holdQueue.complete(
+          SessionQueue.fromJson({
+            'sessionId': 'session-test',
+            'paused': true,
+            'requiresResume': true,
+            'reason': 'user-paused',
+            'data': const <Object?>[],
+          }),
+        );
+        await tester.pumpAndSettle();
+        // Confirmed empty queue also keeps ▶ hidden.
+        expect(find.byKey(const ValueKey('composer-resume')), findsNothing);
+
+        // 3) Explicit exception: scheduled-input-unconfirmed STILL shows ▶ even
+        //    when queue read fails (hasPendingQueue == null) or queue is empty.
+        await openSession(
+          tester,
+          stopPausesQueue: true,
+          queuePaused: true,
+          queueReason: 'scheduled-input-unconfirmed',
+          live: LiveState.fromJson({
+            ...idleLive(12).json,
+            'executionMode': 'claude-managed',
+            'sendEnabled': true,
+            'schedule': {
+              'paused': true,
+              'reason': 'scheduled-input-unconfirmed',
+              'revision': 3,
+            },
+          }),
+          onQueueOverride: () async =>
+              throw const ApiException('operation_busy', statusCode: 409),
+        );
+        expect(find.byKey(const ValueKey('composer-resume')), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'running ↑ button tooltip uses localized sendLabel (queue/steer) while keeping long-press triggerMode',
+      (tester) async {
+        final text = TextEditingController(text: 'queued follow-up');
+        addTearDown(text.dispose);
+
+        for (final (locale, queueLabel, steerLabel, sendLabel) in const [
+          (Locale('zh'), '加入队列', '插话', '发送'),
+          (
+            Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
+            '加入佇列',
+            '插話',
+            '傳送',
+          ),
+          (Locale('en'), 'Queue', 'Steer', 'Send'),
+          (Locale('ja'), 'キューに追加', '割り込み', '送信'),
+        ]) {
+          // 1) Queue action with long-press menu -> tooltip uses queueLabel & manual triggerMode.
+          await tester.pumpWidget(
+            MaterialApp(
+              locale: locale,
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              theme: buildAppTheme(Brightness.light),
+              home: Scaffold(
+                body: ChatComposer(
+                  text: text,
+                  hint: 'Message',
+                  enabled: true,
+                  attachments: const [],
+                  onChanged: (_) {},
+                  sendLabel: queueLabel,
+                  onSend: (_) {},
+                  onSendLongPress: (_) {},
+                ),
+              ),
+            ),
+          );
+          await tester.pump();
+          final queueTooltip = tester.widget<Tooltip>(
+            find.ancestor(
+              of: find.byKey(const ValueKey('composer-send')),
+              matching: find.byType(Tooltip),
+            ),
+          );
+          expect(queueTooltip.message, queueLabel);
+          expect(queueTooltip.triggerMode, TooltipTriggerMode.manual);
+
+          // 2) Steer action without long-press -> tooltip uses steerLabel & default triggerMode.
+          await tester.pumpWidget(
+            MaterialApp(
+              locale: locale,
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              theme: buildAppTheme(Brightness.light),
+              home: Scaffold(
+                body: ChatComposer(
+                  text: text,
+                  hint: 'Message',
+                  enabled: true,
+                  attachments: const [],
+                  onChanged: (_) {},
+                  sendLabel: steerLabel,
+                  onSend: (_) {},
+                ),
+              ),
+            ),
+          );
+          await tester.pump();
+          final steerTooltip = tester.widget<Tooltip>(
+            find.ancestor(
+              of: find.byKey(const ValueKey('composer-send')),
+              matching: find.byType(Tooltip),
+            ),
+          );
+          expect(steerTooltip.message, steerLabel);
+          expect(steerTooltip.triggerMode, isNull);
+
+          // 3) Default sendLabel == null -> falls back to localized s.send.
+          await tester.pumpWidget(
+            MaterialApp(
+              locale: locale,
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              theme: buildAppTheme(Brightness.light),
+              home: Scaffold(
+                body: ChatComposer(
+                  text: text,
+                  hint: 'Message',
+                  enabled: true,
+                  attachments: const [],
+                  onChanged: (_) {},
+                  onSend: (_) {},
+                ),
+              ),
+            ),
+          );
+          await tester.pump();
+          final defaultTooltip = tester.widget<Tooltip>(
+            find.ancestor(
+              of: find.byKey(const ValueKey('composer-send')),
+              matching: find.byType(Tooltip),
+            ),
+          );
+          expect(defaultTooltip.message, sendLabel);
+        }
       },
     );
   });
