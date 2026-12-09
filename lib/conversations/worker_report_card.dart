@@ -159,7 +159,8 @@ class WorkerReportCard extends StatelessWidget {
       );
     }
 
-    final latestRoleByCanonicalId = <String, String?>{};
+    final latestRoleByCanonicalId =
+        <String, ({DateTime? time, String? roleLabel})>{};
     final transcriptItems = controller?.items;
     if (transcriptItems != null) {
       for (final transcriptItem in transcriptItems) {
@@ -170,8 +171,22 @@ class WorkerReportCard extends StatelessWidget {
             siblingPart.workerSessionId,
           );
           if (siblingSession == null) continue;
-          latestRoleByCanonicalId[siblingSession.id] =
-              siblingPart.workerRoleLabel;
+          final candidateTime =
+              siblingPart.occurredAt ?? transcriptItem.timestamp;
+          final existing = latestRoleByCanonicalId[siblingSession.id];
+          final shouldReplace = switch ((existing?.time, candidateTime)) {
+            _ when existing == null => true,
+            (final prev?, final next?) => !next.isBefore(prev),
+            (null, _?) => true,
+            (_?, null) => false,
+            (null, null) => true,
+          };
+          if (shouldReplace) {
+            latestRoleByCanonicalId[siblingSession.id] = (
+              time: candidateTime,
+              roleLabel: siblingPart.workerRoleLabel,
+            );
+          }
         }
       }
     }
@@ -186,7 +201,7 @@ class WorkerReportCard extends StatelessWidget {
 
     return (
       participate: true,
-      subjectRoleLabel: latestRoleByCanonicalId[partSession.id],
+      subjectRoleLabel: latestRoleByCanonicalId[partSession.id]?.roleLabel,
       peers: [
         for (final member in teamSessions)
           if (member.id != partSession.id &&
@@ -194,7 +209,7 @@ class WorkerReportCard extends StatelessWidget {
             (
               sessionId: member.id,
               fallbackName: member.orchestration?.name ?? '',
-              roleLabel: latestRoleByCanonicalId[member.id],
+              roleLabel: latestRoleByCanonicalId[member.id]?.roleLabel,
             ),
       ],
     );

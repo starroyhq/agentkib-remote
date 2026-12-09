@@ -354,7 +354,7 @@ class _ProjectAgentReviewsState extends State<ProjectAgentReviews> {
     final id = p.id;
     final canOpen = id != null && id.isNotEmpty;
     final roleLabel = p.display.visibleRoleLabel;
-    final label = Row(
+    final nameRow = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         if (p.active) ...[
@@ -368,34 +368,48 @@ class _ProjectAgentReviewsState extends State<ProjectAgentReviews> {
             disambiguatorColor: tone.text.withValues(alpha: 0.72),
           ),
         ),
-        if (roleLabel != null) ...[
-          const SizedBox(width: 5),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 96),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: colors.surface.withValues(alpha: 0.75),
-                borderRadius: BorderRadius.circular(AppRadius.sm),
-                border: Border.all(color: tone.main.withValues(alpha: 0.25)),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                child: Text(
-                  roleLabel,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  softWrap: false,
-                  style: AppText.meta.copyWith(
-                    fontSize: 11,
-                    color: tone.text,
-                    fontWeight: FontWeight.w500,
+      ],
+    );
+    final content = roleLabel == null
+        ? nameRow
+        : Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 5,
+            runSpacing: 3,
+            children: [
+              nameRow,
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: colors.surface.withValues(alpha: 0.75),
+                  borderRadius: BorderRadius.circular(AppRadius.sm),
+                  border: Border.all(color: tone.main.withValues(alpha: 0.25)),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 5,
+                    vertical: 1,
+                  ),
+                  child: Text(
+                    roleLabel,
+                    softWrap: true,
+                    style: AppText.meta.copyWith(
+                      fontSize: 11,
+                      color: tone.text,
+                      fontWeight: FontWeight.w500,
+                    ),
                   ),
                 ),
               ),
-            ),
-          ),
+            ],
+          );
+    final label = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(child: content),
+        if (canOpen) ...[
+          const SizedBox(width: 2),
+          Icon(Icons.chevron_right, size: 14, color: tone.text),
         ],
-        if (canOpen) Icon(Icons.chevron_right, size: 14, color: tone.text),
       ],
     );
     if (!canOpen) return label;
@@ -411,7 +425,7 @@ class _ProjectAgentReviewsState extends State<ProjectAgentReviews> {
           child: Container(
             constraints: const BoxConstraints(minHeight: 30),
             decoration: BoxDecoration(color: tone.soft, borderRadius: radius),
-            padding: const EdgeInsets.symmetric(horizontal: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
             child: label,
           ),
         ),

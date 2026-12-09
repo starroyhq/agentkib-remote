@@ -2741,6 +2741,604 @@ void main() {
           ),
         );
         expect(find.text(' · a111'), findsNothing);
+
+        // Case 4: Out-of-order late-arriving older report (10:01 '主审') appended
+        // AFTER newer report (10:02 '复审') must NOT overwrite A's newer role!
+        final aNewerReview = ConversationItem.fromJson({
+          ..._reportItem([
+            {
+              'kind': 'turn-ended',
+              'outcome': 'completed',
+              'workerSessionId': 'w-same-a111',
+              'workerName': 'worker-1',
+              'workerRoleLabel': '复审',
+              'occurredAt': '2026-12-08T10:02:00Z',
+              'agent': 'codex',
+              'reply': '10:02 复审先到',
+            },
+          ]).json,
+          'id': 'item-a-1002-review',
+          'timestamp': '2026-12-08T10:02:00Z',
+        });
+        final aLateOlderLead = ConversationItem.fromJson({
+          ..._reportItem([
+            {
+              'kind': 'turn-ended',
+              'outcome': 'completed',
+              'workerSessionId': 'w-same-a111',
+              'workerName': 'worker-1',
+              'workerRoleLabel': '主审',
+              'occurredAt': '2026-12-08T10:01:00Z',
+              'agent': 'codex',
+              'reply': '10:01 主审补投',
+            },
+          ]).json,
+          'id': 'item-a-1001-lead-late',
+          'timestamp': '2026-12-08T10:03:00Z',
+        });
+        final bTimedLead = ConversationItem.fromJson({
+          ..._reportItem([
+            {
+              'kind': 'turn-ended',
+              'outcome': 'completed',
+              'workerSessionId': 'w-same-b222',
+              'workerName': 'worker-2',
+              'workerRoleLabel': '主审',
+              'occurredAt': '2026-12-08T10:02:00Z',
+              'agent': 'codex',
+              'reply': 'B 10:02 主审',
+            },
+          ]).json,
+          'id': 'item-b-1002-lead',
+          'timestamp': '2026-12-08T10:02:00Z',
+        });
+        when(() => controller.items).thenReturn([
+          aNewerReview,
+          aLateOlderLead,
+          bTimedLead,
+        ]);
+        await tester.pumpWidget(
+          _app(
+            WorkerReportCard(
+              item: aNewerReview,
+              report: aNewerReview.workerReports!,
+              controller: controller,
+            ),
+          ),
+        );
+        // A's latest by occurredAt is 10:02 '复审' != B's '主审' -> NO tail!
+        expect(find.text(' · a111'), findsNothing);
+
+        // Case 5: Newer 10:02 report with KNOWN NO ROLE (null) beats late 10:01
+        // '主审', and collides with B's 10:02 known no role (null) -> YES tail.
+        final aNewerNoRole = ConversationItem.fromJson({
+          ..._reportItem([
+            {
+              'kind': 'turn-ended',
+              'outcome': 'completed',
+              'workerSessionId': 'w-same-a111',
+              'workerName': 'worker-1',
+              'occurredAt': '2026-12-08T10:02:00Z',
+              'agent': 'codex',
+              'reply': '10:02 已知无职责',
+            },
+          ]).json,
+          'id': 'item-a-1002-norole',
+          'timestamp': '2026-12-08T10:02:00Z',
+        });
+        final bTimedNoRole = ConversationItem.fromJson({
+          ..._reportItem([
+            {
+              'kind': 'turn-ended',
+              'outcome': 'completed',
+              'workerSessionId': 'w-same-b222',
+              'workerName': 'worker-2',
+              'occurredAt': '2026-12-08T10:02:00Z',
+              'agent': 'codex',
+              'reply': 'B 10:02 已知无职责',
+            },
+          ]).json,
+          'id': 'item-b-1002-norole',
+          'timestamp': '2026-12-08T10:02:00Z',
+        });
+        when(() => controller.items).thenReturn([
+          aNewerNoRole,
+          aLateOlderLead,
+          bTimedNoRole,
+        ]);
+        await tester.pumpWidget(
+          _app(
+            WorkerReportCard(
+              item: aNewerNoRole,
+              report: aNewerNoRole.workerReports!,
+              controller: controller,
+            ),
+          ),
+        );
+        expect(find.text(' · a111'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'host bootId or device identity change invalidates cached Project Agent roster in HostRepository and ConversationController',
+      (tester) async {
+        final leadSession = SessionSummary.fromJson({
+          'id': 'lead-boot-1',
+          'agent': 'claude-code',
+          'title': '主控重启校验',
+          'workspace_id': 'w1',
+          'availability': 'readable',
+          'archived': false,
+          'sidechain': false,
+        });
+        final catalog = _catalog([
+          leadSession.json,
+          {
+            'id': 'w-boot-a111',
+            'agent': 'codex',
+            'title': '代码审查',
+            'orchestration': {
+              'role': 'worker',
+              'leadId': 'lead-boot-1',
+              'name': 'worker-1',
+            },
+          },
+          {
+            'id': 'w-boot-b222',
+            'agent': 'codex',
+            'title': '代码审查',
+            'orchestration': {
+              'role': 'worker',
+              'leadId': 'lead-boot-1',
+              'name': 'worker-2',
+            },
+          },
+        ]);
+        final status = ProjectAgentStatus.fromJson({
+          'capable': true,
+          'lead': {
+            'sessionId': 'lead-boot-1',
+            'paused': false,
+            'scope': {
+              'workspaceIds': ['w1'],
+              'policies': ['workspace-write-on-request'],
+              'maxLanes': 4,
+              'maxAutoTurns': 25,
+              'approvals': <String>[],
+              'answers': false,
+            },
+            'pendingReports': 0,
+            'workers': [
+              {
+                'name': 'worker-1',
+                'sessionId': 'w-boot-a111',
+                'status': 'idle',
+                'role': {
+                  'label': '主审',
+                  'description': '主审',
+                  'updatedBy': 'user',
+                  'updatedAt': '2026-12-08T01:00:00Z',
+                },
+              },
+              {
+                'name': 'worker-2',
+                'sessionId': 'w-boot-b222',
+                'status': 'idle',
+                'role': {
+                  'label': '主审',
+                  'description': '主审',
+                  'updatedBy': 'user',
+                  'updatedAt': '2026-12-08T01:00:00Z',
+                },
+              },
+            ],
+            'reviews': const [],
+            'roleChanges': const [],
+          },
+        });
+
+        late _ProductionFlowClient fakeClient;
+        final realHost = HostRepository(
+          MemorySecrets(),
+          clientFactory: (connection, _, _) => fakeClient =
+              _ProductionFlowClient(
+                connection,
+                catalogResponse: catalog,
+                pagesBySession: const {},
+                leadResponse: status,
+              )..identity = Access.fromJson({
+                ...approvedAccess('phone-1').json,
+                'bootId': 'boot-1',
+              }),
+        );
+        addTearDown(realHost.dispose);
+        await realHost.connect('https://boot-cache.example.test', name: 'Mac');
+        expect(realHost.access?.bootId, 'boot-1');
+
+        final controller = ConversationController(
+          realHost,
+          leadSession,
+          loadHistory: false,
+          watch: false,
+        );
+        addTearDown(controller.dispose);
+        controller.updateProjectAgentStatus(status);
+        expect(realHost.cachedProjectAgentStatus('lead-boot-1'), isNotNull);
+        expect(controller.projectAgentTeamMembers, hasLength(2));
+
+        // 1. Same host address reboots with a NEW bootId -> cache MUST clear
+        // in both HostRepository and existing/new ConversationControllers!
+        fakeClient.identity = Access.fromJson({
+          ...approvedAccess('phone-1').json,
+          'bootId': 'boot-2',
+        });
+        await realHost.refresh();
+        expect(realHost.access?.bootId, 'boot-2');
+        expect(realHost.cachedProjectAgentStatus('lead-boot-1'), isNull);
+        expect(controller.projectAgentTeamMembers, isNull);
+        final afterRebootController = ConversationController(
+          realHost,
+          leadSession,
+          loadHistory: false,
+          watch: false,
+        );
+        addTearDown(afterRebootController.dispose);
+        expect(afterRebootController.projectAgentTeamMembers, isNull);
+
+        // 2. Re-cache under boot-2 / phone-1, then switch device identity -> MUST clear too!
+        afterRebootController.updateProjectAgentStatus(status);
+        expect(realHost.cachedProjectAgentStatus('lead-boot-1'), isNotNull);
+        expect(afterRebootController.projectAgentTeamMembers, hasLength(2));
+        fakeClient.identity = Access.fromJson({
+          ...approvedAccess('phone-2').json,
+          'bootId': 'boot-2',
+        });
+        await realHost.refresh();
+        expect(realHost.access?.device?.id, 'phone-2');
+        expect(realHost.cachedProjectAgentStatus('lead-boot-1'), isNull);
+        expect(afterRebootController.projectAgentTeamMembers, isNull);
+      },
+    );
+
+    testWidgets(
+      'removing a worker and refreshing catalog invalidates cached panel roster on ConversationScreen while preserving loaded-empty semantics',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        tester.view.physicalSize = const Size(430, 1200);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final leadSession = SessionSummary.fromJson({
+          'id': 'lead-remove-1',
+          'agent': 'claude-code',
+          'title': '移出成员验证主控',
+          'workspace_id': 'w1',
+          'availability': 'readable',
+          'archived': false,
+          'sidechain': false,
+          'projectAgent': {'lead': true, 'worker': true},
+        });
+        final catalogWithBoth = _catalog([
+          leadSession.json,
+          {
+            'id': 'w-rem-a111',
+            'agent': 'codex',
+            'title': '代码审查',
+            'orchestration': {
+              'role': 'worker',
+              'leadId': 'lead-remove-1',
+              'name': 'worker-1',
+            },
+          },
+          {
+            'id': 'w-rem-b222',
+            'agent': 'codex',
+            'title': '代码审查',
+            'orchestration': {
+              'role': 'worker',
+              'leadId': 'lead-remove-1',
+              'name': 'worker-2',
+            },
+          },
+        ]);
+        // B is removed from team: session stays readable in catalog, orchestration cleared!
+        final catalogAfterBRemoved = _catalog([
+          leadSession.json,
+          {
+            'id': 'w-rem-a111',
+            'agent': 'codex',
+            'title': '代码审查',
+            'orchestration': {
+              'role': 'worker',
+              'leadId': 'lead-remove-1',
+              'name': 'worker-1',
+            },
+          },
+          {
+            'id': 'w-rem-b222',
+            'agent': 'codex',
+            'title': '代码审查',
+          },
+        ]);
+        final reportA1 = ConversationItem.fromJson({
+          ..._reportItem([
+            {
+              'kind': 'turn-ended',
+              'outcome': 'completed',
+              'workerSessionId': 'w-rem-a111',
+              'workerName': 'worker-1',
+              'workerRoleLabel': '主审',
+              'agent': 'codex',
+              'reply': 'A 汇报 1',
+            },
+          ]).json,
+          'id': 'item-rem-a1',
+        });
+        final reportA2 = ConversationItem.fromJson({
+          ..._reportItem([
+            {
+              'kind': 'turn-ended',
+              'outcome': 'completed',
+              'workerSessionId': 'w-rem-a111',
+              'workerName': 'worker-1',
+              'workerRoleLabel': '主审',
+              'agent': 'codex',
+              'reply': 'A 汇报 2',
+            },
+          ]).json,
+          'id': 'item-rem-a2',
+        });
+        final leadWithBoth = ProjectAgentStatus.fromJson({
+          'capable': true,
+          'lead': {
+            'sessionId': 'lead-remove-1',
+            'paused': false,
+            'scope': {
+              'workspaceIds': ['w1'],
+              'policies': ['workspace-write-on-request'],
+              'maxLanes': 4,
+              'maxAutoTurns': 25,
+              'approvals': <String>[],
+              'answers': false,
+            },
+            'pendingReports': 0,
+            'workers': [
+              {
+                'name': 'worker-1',
+                'sessionId': 'w-rem-a111',
+                'status': 'idle',
+                'role': {
+                  'label': '主审',
+                  'description': '主审',
+                  'updatedBy': 'user',
+                  'updatedAt': '2026-12-08T01:00:00Z',
+                },
+              },
+              {
+                'name': 'worker-2',
+                'sessionId': 'w-rem-b222',
+                'status': 'idle',
+                'role': {
+                  'label': '主审',
+                  'description': '主审',
+                  'updatedBy': 'user',
+                  'updatedAt': '2026-12-08T01:00:00Z',
+                },
+              },
+            ],
+            'reviews': const [],
+            'roleChanges': const [],
+          },
+        });
+        final leadEmpty = ProjectAgentStatus.fromJson({
+          'capable': true,
+          'lead': {
+            'sessionId': 'lead-remove-1',
+            'paused': false,
+            'scope': {
+              'workspaceIds': ['w1'],
+              'policies': ['workspace-write-on-request'],
+              'maxLanes': 4,
+              'maxAutoTurns': 25,
+              'approvals': <String>[],
+              'answers': false,
+            },
+            'pendingReports': 0,
+            'workers': const [],
+            'reviews': const [],
+            'roleChanges': const [],
+          },
+        });
+
+        late _ProductionFlowClient fakeClient;
+        final realHost = HostRepository(
+          MemorySecrets(),
+          clientFactory: (connection, _, _) => fakeClient =
+              _ProductionFlowClient(
+                connection,
+                catalogResponse: catalogWithBoth,
+                pagesBySession: {
+                  'lead-remove-1': ConversationEventPage.fromJson({
+                    'events': [reportA1.json, reportA2.json],
+                    'next_cursor': null,
+                  }),
+                },
+                leadResponse: leadWithBoth,
+              ),
+        );
+        await realHost.connect('https://remove-worker.example.test', name: 'Mac');
+        final prefs = Preferences()..locale = const Locale('zh');
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              secretStoreProvider.overrideWithValue(MemorySecrets()),
+              hostProvider.overrideWith((_) => realHost),
+              preferencesProvider.overrideWith((_) => prefs),
+            ],
+            child: MaterialApp(
+              locale: const Locale('zh'),
+              supportedLocales: AppLocalizations.supportedLocales,
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              theme: buildAppTheme(Brightness.light),
+              builder: (_, child) => LiquidGlassTheme(
+                data: const LiquidGlassThemeData(
+                  reduceTransparency: true,
+                  reduceMotion: true,
+                ),
+                child: child!,
+              ),
+              home: ConversationScreen(session: leadSession),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        fakeClient.ready();
+        await tester.pumpAndSettle();
+
+        // 1. Open ProjectAgentScreen and return -> A's two single cards show ' · a111'.
+        await tester.tap(find.byKey(const ValueKey('conversation-controls')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('menu-project-agent')));
+        await tester.pumpAndSettle();
+        Navigator.of(tester.element(find.byType(ProjectAgentScreen))).pop();
+        await tester.pumpAndSettle();
+        expect(find.text(' · a111'), findsNWidgets(2));
+
+        // 2. Host removes B (B remains readable in catalog without orchestration),
+        // and HostRepository.refresh() reads the new catalog -> A's cards MUST drop ' · a111'!
+        fakeClient.catalogResponse = catalogAfterBRemoved;
+        await realHost.refresh();
+        await tester.pumpAndSettle();
+        expect(
+          realHost.catalog!.sessions.any((s) => s.id == 'w-rem-b222' && s.readable),
+          isTrue,
+        );
+        expect(find.text(' · a111'), findsNothing);
+
+        // 3. Loaded empty roster stays non-null empty list across matching refreshes.
+        fakeClient.catalogResponse = _catalog([
+          leadSession.json,
+          {'id': 'w-rem-a111', 'agent': 'codex', 'title': '代码审查'},
+          {'id': 'w-rem-b222', 'agent': 'codex', 'title': '代码审查'},
+        ]);
+        fakeClient.leadResponse = leadEmpty;
+        await realHost.refresh();
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('conversation-controls')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('menu-project-agent')));
+        await tester.pumpAndSettle();
+        Navigator.of(tester.element(find.byType(ProjectAgentScreen))).pop();
+        await tester.pumpAndSettle();
+        await realHost.refresh();
+        await tester.pumpAndSettle();
+        expect(realHost.cachedProjectAgentStatus('lead-remove-1'), isNotNull);
+        expect(
+          realHost.cachedProjectAgentStatus('lead-remove-1')!.lead!.workers,
+          isEmpty,
+        );
+        expect(find.text(' · a111'), findsNothing);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+
+    testWidgets(
+      'ProjectAgentReviews keeps full distinguishing text visible for long shared-prefix roles without truncation or short-ID suffixes',
+      (tester) async {
+        final s = lookupAppLocalizations(const Locale('zh'));
+        const roleFirst = '跨端兼容性回归测试第一负责人';
+        const roleSecond = '跨端兼容性回归测试第二负责人';
+        final catalog = _catalog([
+          {'id': 'w-long-a111', 'title': '发布检查'},
+          {'id': 'w-long-b222', 'title': '发布检查'},
+        ]);
+        final lead = ProjectAgent.fromJson({
+          'sessionId': 'lead-long-role',
+          'workers': [
+            {
+              'name': 'worker-1',
+              'sessionId': 'w-long-a111',
+              'status': 'idle',
+              'role': {
+                'label': roleFirst,
+                'description': roleFirst,
+                'updatedBy': 'user',
+                'updatedAt': '2026-12-08T01:00:00Z',
+              },
+            },
+            {
+              'name': 'worker-2',
+              'sessionId': 'w-long-b222',
+              'status': 'idle',
+              'role': {
+                'label': roleSecond,
+                'description': roleSecond,
+                'updatedBy': 'user',
+                'updatedAt': '2026-12-08T01:00:00Z',
+              },
+            },
+          ],
+          'reviews': [
+            {
+              'exchange': 'ex-long-prefix-roles',
+              'subject': '长前缀职责区分验收',
+              'author': 'worker-1',
+              'reviewer': 'worker-2',
+              'authorSessionId': 'w-long-a111',
+              'reviewerSessionId': 'w-long-b222',
+              'round': 1,
+              'maxRounds': 3,
+              'waitingFor': 'worker-2',
+              'status': 'reviewing',
+              'createdAt': '2026-12-08T01:00:00Z',
+            },
+          ],
+        });
+
+        final projection = ProjectAgentReviewProjection(
+          lead,
+          strings: s,
+          catalog: catalog,
+        );
+        expect(projection.rows.single.authorDisplayName, '发布检查');
+        expect(projection.rows.single.reviewerDisplayName, '发布检查');
+
+        for (final width in [390.0, 320.0]) {
+          tester.view.physicalSize = Size(width, 800);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+
+          await tester.pumpWidget(
+            _app(ProjectAgentReviews(rows: projection.rows, open: (_) {})),
+          );
+          expect(tester.takeException(), isNull, reason: 'width=$width');
+          expect(find.text(' · a111'), findsNothing, reason: 'width=$width');
+          expect(find.text(' · b222'), findsNothing, reason: 'width=$width');
+
+          final firstFinder = find.text(roleFirst);
+          final secondFinder = find.text(roleSecond);
+          expect(firstFinder, findsOneWidget, reason: 'width=$width');
+          expect(secondFinder, findsOneWidget, reason: 'width=$width');
+
+          final firstRender = tester.renderObject<RenderParagraph>(firstFinder);
+          final secondRender = tester.renderObject<RenderParagraph>(secondFinder);
+          expect(firstRender.didExceedMaxLines, isFalse, reason: 'width=$width');
+          expect(secondRender.didExceedMaxLines, isFalse, reason: 'width=$width');
+          expect(
+            tester.widget<Text>(firstFinder).overflow,
+            isNot(TextOverflow.ellipsis),
+            reason: 'width=$width',
+          );
+          expect(
+            tester.widget<Text>(secondFinder).overflow,
+            isNot(TextOverflow.ellipsis),
+            reason: 'width=$width',
+          );
+        }
       },
     );
   });
