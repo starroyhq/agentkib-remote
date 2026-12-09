@@ -11,7 +11,7 @@ import '../ui/status_tag.dart';
 import '../ui/tokens.dart';
 import 'composer_strings.dart';
 import 'conversation_controller.dart';
-import 'request_prompts.dart' show activeLiveQuestions;
+import 'request_prompts.dart' show activeLiveApprovals, activeLiveQuestions;
 import 'turn_plan.dart';
 
 /// The context usage a conversation reports. It keeps the newest report, and
@@ -290,19 +290,12 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
       ComposerAvailability.readOnlyHost,
       ComposerAvailability.readOnlyPermission,
     }.contains(availability);
-    final hasPendingApprovals =
-        live?.approvals.any(
-          (approval) =>
-              !controller.approvalDismissed(approval) &&
-              !controller.approvalExpired(approval) &&
-              !controller.approvalHandledElsewhere(approval),
-        ) ==
-        true;
+    final activeApprovals = activeLiveApprovals(controller);
     final activeQuestions = activeLiveQuestions(controller);
     // The header owns connection status. Old live state must not replace it.
     return switch (availability) {
       _ when _lost => null,
-      _ when hasPendingApprovals => (
+      _ when activeApprovals.isNotEmpty => (
         StatusTone.waiting,
         s.composerAwaitingApproval,
         null,

@@ -12,6 +12,7 @@ import 'package:agentkib_remote/core/providers.dart';
 import 'package:agentkib_remote/core/strings.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/ui/app_theme.dart';
+import 'package:agentkib_remote/ui/common.dart';
 import 'package:agentkib_remote/ui/question_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
@@ -87,7 +88,9 @@ class _QuestionStateClient extends FakeHostClient {
   _QuestionStateClient(super.connection);
 
   Future<ControlResult> Function()? onAnswer;
+  Future<ControlResult> Function()? onApprove;
   int answerCalls = 0;
+  int approveCalls = 0;
 
   @override
   Future<ControlResult> answer(
@@ -104,6 +107,19 @@ class _QuestionStateClient extends FakeHostClient {
       answers: answers,
       answerNotes: answerNotes,
     );
+  }
+
+  @override
+  Future<ControlResult> approve(
+    ControlContext context, {
+    required Approval approval,
+    String? decision,
+    Object? nativeDecision,
+    bool confirmExtendedScope = false,
+  }) async {
+    approveCalls++;
+    if (onApprove != null) return onApprove!();
+    return ControlResult.fromJson({'accepted': true});
   }
 }
 
@@ -1290,7 +1306,7 @@ void main() {
         await tester.pump(const Duration(seconds: 1));
         final answeredEvent = ConversationItem.fromJson({
           'id': 'q-ret-3',
-          'turnId': 'turn-q-ret-3',
+          'turn_id': 'turn-q-ret-3',
           'kind': 'agent-message',
           'content': '',
           'questionnaire': {
@@ -1441,7 +1457,7 @@ void main() {
         // question prompt text, but DIFFERENT id and options.
         final otherAnswered = ConversationItem.fromJson({
           'id': 'q-same-text-different-id',
-          'turnId': 'turn-shared',
+          'turn_id': 'turn-shared',
           'kind': 'agent-message',
           'content': '',
           'questionnaire': {
@@ -1462,13 +1478,38 @@ void main() {
             ],
           },
         });
+        // Also deliver an answered history item with the SAME requestId
+        // ('q-same-text-new') but MISSING turn_id -> cannot prove exact turn
+        // handoff, so retained gray card must STILL survive until 5s!
+        final missingTurnAnswered = ConversationItem.fromJson({
+          'id': 'q-same-text-new',
+          'kind': 'agent-message',
+          'content': '',
+          'questionnaire': {
+            'status': 'answered',
+            'questions': [
+              {
+                'id': 'item-same-text',
+                'header': '确认',
+                'question': '继续执行下一步？',
+                'options': [
+                  {'label': '缺轮次旧答案'},
+                  {'label': '暂缓'},
+                ],
+                'answer': {
+                  'selected': ['缺轮次旧答案'],
+                },
+              },
+            ],
+          },
+        });
         final idleNext = LiveState.fromJson({
           ...idleLive(11).json,
           'runtimeBootId': 'boot-text',
         });
         client.state = idleNext;
         client.page = ConversationEventPage.fromJson({
-          'events': [otherAnswered.json],
+          'events': [otherAnswered.json, missingTurnAnswered.json],
           'next_cursor': null,
         });
         client.updates.add(
@@ -1476,7 +1517,7 @@ void main() {
             state: ConversationState(
               sessionId: session.id,
               live: idleNext,
-              items: [otherAnswered],
+              items: [otherAnswered, missingTurnAnswered],
               seq: 1,
               cursor: 'cur-1',
               ready: true,
@@ -1491,7 +1532,7 @@ void main() {
                 'type': 'snapshot',
                 'payload': {
                   'live': idleNext.json,
-                  'items': [otherAnswered.json],
+                  'items': [otherAnswered.json, missingTurnAnswered.json],
                 },
               },
             ),
@@ -1666,16 +1707,19 @@ void main() {
         await tester.pump();
         await tester.pump();
 
-        // Old boot-1 gray card MUST NOT cover boot-2's pending question!
+        // Old boot-1 gray card MUST NOT cover boot-2's pending question, and
+        // no body ErrorNotice / stale refusal copy may remain beside boot-2!
         expect(find.text('旧启动问题一？'), findsNothing);
         expect(
           find.byKey(const ValueKey('request-handled-elsewhere')),
           findsNothing,
         );
+        expect(find.text('已在别处处理'), findsNothing);
+        expect(find.byType(ErrorNotice), findsNothing);
         expect(find.text('新启动待答题二？'), findsOneWidget);
 
         // 2. Late 409 from boot-2 arriving AFTER boot-3 starts must NOT dim or
-        // replace boot-3's pending question reusing the same requestId/turnId.
+        // replace boot-3's pending question, and must NOT show any body error!
         final inflightBoot2 = Completer<ControlResult>();
         client.onAnswer = () => inflightBoot2.future;
         await tester.tap(
@@ -1699,7 +1743,8 @@ void main() {
         await tester.pump();
         expect(find.text('重启后待答题三？'), findsOneWidget);
 
-        // Late 409 arrives from boot-2 -> must be ignored for boot-3!
+        // Late 409 arrives from boot-2 -> must be discarded completely (no gray
+        // card, no body ErrorNotice / '已在别处处理') while finishing normally!
         inflightBoot2.completeError(
           ApiException(
             AgentKibRemoteContract.remoteErrorCodes['interactionExpired']!,
@@ -1720,8 +1765,59 @@ void main() {
           findsNothing,
         );
         expect(find.byKey(const ValueKey('request-expired')), findsNothing);
+        expect(find.text('已在别处处理'), findsNothing);
+        expect(find.byType(ErrorNotice), findsNothing);
 
-        // Verify boot-3's question remains genuinely interactive and submittable.
+        // 3. Control case: SAME runtimeBootId ('boot-3'), ONLY request body
+        // changed while reusing requestId/turnId -> late 409 from the replaced
+        // body must ALSO be discarded with no gray card and no body error!
+        final qBoot3Replaced = makeReusedQuestion('同启动更换请求体四？', '新选项四');
+        final inflightSameBoot = Completer<ControlResult>();
+        client.onAnswer = () => inflightSameBoot.future;
+        await tester.tap(
+          find.byKey(const ValueKey('question-option-item-reused-0')),
+        );
+        await tester.pump();
+        await tester.tap(find.byKey(const ValueKey('question-submit')));
+        await tester.pump();
+
+        pushBootLive(
+          LiveState.fromJson({
+            ...idleLive(2).json,
+            'runtimeBootId': 'boot-3',
+            'status': 'waiting-input',
+            'turnId': 'turn-reused',
+            'questions': [qBoot3Replaced],
+          }),
+        );
+        await tester.pump();
+        await tester.pump();
+        expect(find.text('同启动更换请求体四？'), findsOneWidget);
+
+        inflightSameBoot.completeError(
+          ApiException(
+            AgentKibRemoteContract.remoteErrorCodes['interactionExpired']!,
+            statusCode: 409,
+            reason: AgentKibRemoteContract
+                .remoteErrorCodes['interactionHandledElsewhere']!,
+            controlOutcome:
+                AgentKibRemoteContract.remoteControlOutcomes['notDispatched']!,
+          ),
+        );
+        await tester.pump();
+        await tester.pump();
+
+        expect(find.text('同启动更换请求体四？'), findsOneWidget);
+        expect(find.text('重启后待答题三？'), findsNothing);
+        expect(
+          find.byKey(const ValueKey('request-handled-elsewhere')),
+          findsNothing,
+        );
+        expect(find.byKey(const ValueKey('request-expired')), findsNothing);
+        expect(find.text('已在别处处理'), findsNothing);
+        expect(find.byType(ErrorNotice), findsNothing);
+
+        // Verify the replaced same-boot question remains genuinely interactive and submittable.
         var boot3Answered = false;
         client.onAnswer = () async {
           boot3Answered = true;
@@ -1889,6 +1985,98 @@ void main() {
 
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump(const Duration(seconds: 6));
+      },
+    );
+
+    testWidgets(
+      'status strip does not report waiting for approval after approval is accepted even while live still holds the approval',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final approval = <String, Object?>{
+          'requestId': 'appr-status-1',
+          'turnId': 'turn-appr-1',
+          'method': 'item/commandExecution/requestApproval',
+          'supported': true,
+          'command': 'flutter test',
+          'availableDecisions': ['accept', 'decline'],
+        };
+
+        late _QuestionStateClient client;
+        final host = HostRepository(
+          MemorySecrets(),
+          clientFactory: (conn, _, _) {
+            client = _QuestionStateClient(conn)
+              ..state = LiveState.fromJson({
+                ...idleLive(10).json,
+                'runtimeBootId': 'boot-appr',
+                'status': 'awaiting-approval',
+                'turnId': 'turn-appr-1',
+                'approvals': [approval],
+              });
+            return client;
+          },
+        );
+        await host.connect('https://d18-appr-status.example.test', name: 'Mac');
+        final session = testSession(agent: 'claude-code');
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              secretStoreProvider.overrideWithValue(MemorySecrets()),
+              hostProvider.overrideWith((_) => host),
+              preferencesProvider.overrideWith(
+                (_) => Preferences()..locale = const Locale('zh'),
+              ),
+            ],
+            child: MaterialApp(
+              locale: const Locale('zh'),
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              theme: buildAppTheme(Brightness.light),
+              builder: (_, child) => LiquidGlassTheme(
+                data: const LiquidGlassThemeData(
+                  reduceTransparency: true,
+                  reduceMotion: true,
+                ),
+                child: child!,
+              ),
+              home: ConversationScreen(session: session),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        client.ready();
+        await tester.pumpAndSettle();
+
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('conversation-status')),
+            matching: find.text('等待审批'),
+          ),
+          findsOneWidget,
+        );
+        await tester.ensureVisible(find.text('允许一次'));
+        await tester.tap(find.text('允许一次'));
+        await tester.pumpAndSettle();
+
+        // Host snapshot still holds the same approval, but controller accepted it:
+        // approval card is gone AND status strip must NOT show 等待审批.
+        expect(client.approveCalls, 1);
+        expect(find.text('允许一次'), findsNothing);
+        expect(find.byKey(const ValueKey('conversation-status')), findsNothing);
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('conversation-status')),
+            matching: find.text('等待审批'),
+          ),
+          findsNothing,
+        );
+
+        await tester.pumpWidget(const SizedBox.shrink());
       },
     );
   });

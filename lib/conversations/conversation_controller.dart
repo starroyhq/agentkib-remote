@@ -1488,7 +1488,8 @@ class ConversationController extends ChangeNotifier {
     UserQuestionRequest question,
   ) {
     final requestId = question.requestId.toString();
-    if (requestId.isEmpty) return false;
+    final turnId = question.turnId;
+    if (requestId.isEmpty || turnId.isEmpty) return false;
     for (final event in history) {
       final questionnaire = event.questionnaire;
       if (questionnaire == null) continue;
@@ -1496,8 +1497,7 @@ class ConversationController extends ChangeNotifier {
           questionnaire.status != 'closed') {
         continue;
       }
-      if (event.turnId != null && event.turnId != question.turnId) continue;
-      if (event.id == requestId) return true;
+      if (event.id == requestId && event.turnId == turnId) return true;
     }
     return false;
   }
@@ -2519,15 +2519,17 @@ class ConversationController extends ChangeNotifier {
   }
 
   Future<ControlResult> run(
-    Future<ControlResult> Function(ControlContext context) action,
-  ) async {
+    Future<ControlResult> Function(ControlContext context) action, {
+    bool Function(Object error)? recordError,
+  }) async {
     final context = controlContext;
-    return _runOperation(() => action(context));
+    return _runOperation(() => action(context), recordError: recordError);
   }
 
   Future<ControlResult> _runOperation(
     Future<ControlResult> Function() action, {
     bool refreshSendRefusal = false,
+    bool Function(Object error)? recordError,
   }) async {
     final epoch = _loadEpoch;
     acting = true;
@@ -2552,7 +2554,7 @@ class ConversationController extends ChangeNotifier {
       if (refreshSendRefusal && e is ApiException) {
         await _refreshAfterSendRefusal(e, epoch);
       }
-      if (valid) error = e;
+      if (valid && (recordError?.call(e) ?? true)) error = e;
       rethrow;
     } finally {
       if (valid) {
@@ -4088,52 +4090,76 @@ class ConversationController extends ChangeNotifier {
     Future<ControlResult> Function(ControlContext) action, {
     Approval? approval,
     UserQuestionRequest? question,
-  }) => run((context) async {
-    final binding = (
-      choice?.binding.revision ?? context.expectedRevision,
-      choice?.binding.runtimeBootId ?? live?.json['runtimeBootId'],
-    );
-    final interactionExpired =
-        AgentKibRemoteContract.remoteErrorCodes['interactionExpired']!;
-    final interactionHandledElsewhere =
-        AgentKibRemoteContract.remoteErrorCodes['interactionHandledElsewhere']!;
-    final notDispatched =
-        AgentKibRemoteContract.remoteControlOutcomes['notDispatched']!;
-    // Local guard thrown by AgentKibClient._control when this device already
-    // got the same interaction accepted via another entry (not a remote error).
-    const localAlreadySubmitted = 'interaction_already_submitted';
-    _notDeliveredInteractions.remove(key);
-    try {
-      final result = await action(context);
-      if (valid && result.accepted) {
-        _finishedInteractions.add(key);
-        _notDeliveredInteractions.remove(key);
-      }
-      return result;
-    } on ApiException catch (error) {
-      // Check error code before controlOutcome: host interaction_expired
-      // refusals and the local SDK duplicate-submission guard both carry
-      // controlOutcome: not-dispatched.
-      if (valid && error.code == interactionExpired) {
-        _retainTerminalInteraction(
-          key,
-          handledElsewhere: error.reason == interactionHandledElsewhere,
-          binding: binding,
-          approval: approval,
-          question: question,
+  }) {
+    var suppressErrorRecord = false;
+    return run(
+      (context) async {
+        final binding = (
+          choice?.binding.revision ?? context.expectedRevision,
+          choice?.binding.runtimeBootId ?? live?.json['runtimeBootId'],
         );
-      } else if (valid && error.code == localAlreadySubmitted) {
-        _finishedInteractions.add(key);
+        final interactionExpired =
+            AgentKibRemoteContract.remoteErrorCodes['interactionExpired']!;
+        final interactionHandledElsewhere = AgentKibRemoteContract
+            .remoteErrorCodes['interactionHandledElsewhere']!;
+        final notDispatched =
+            AgentKibRemoteContract.remoteControlOutcomes['notDispatched']!;
+        // Local guard thrown by AgentKibClient._control when this device already
+        // got the same interaction accepted via another entry (not a remote error).
+        const localAlreadySubmitted = 'interaction_already_submitted';
         _notDeliveredInteractions.remove(key);
-      } else if (valid && error.outcomeUnknown && error.requestId != null) {
-        _interactionReceipts[key] = (id: error.requestId!, unconfirmed: false);
-        if (watch && !connectionRestoring) _controlRefresh = true;
-      } else if (valid && error.controlOutcome == notDispatched) {
-        _notDeliveredInteractions.add(key);
-      }
-      rethrow;
-    }
-  });
+        try {
+          final result = await action(context);
+          if (valid && result.accepted) {
+            _finishedInteractions.add(key);
+            _notDeliveredInteractions.remove(key);
+          }
+          return result;
+        } on ApiException catch (error) {
+          // Check error code before controlOutcome: host interaction_expired
+          // refusals and the local SDK duplicate-submission guard both carry
+          // controlOutcome: not-dispatched.
+          final matchesLive = _bindingMatchesCurrentLive(
+            binding,
+            approval: approval,
+            question: question,
+          );
+          if (valid && !matchesLive) {
+            // Discard stale refusals whose boot or request body no longer
+            // matches the current live interaction so neither a ghost card nor
+            // a session-level error banner appears next to a new request, while
+            // still letting _runOperation complete its normal cleanup.
+            suppressErrorRecord = true;
+            return ControlResult.fromJson(const {'accepted': false});
+          }
+          if (valid && error.code == interactionExpired) {
+            suppressErrorRecord = true;
+            _retainTerminalInteraction(
+              key,
+              handledElsewhere: error.reason == interactionHandledElsewhere,
+              binding: binding,
+              approval: approval,
+              question: question,
+            );
+          } else if (valid && error.code == localAlreadySubmitted) {
+            suppressErrorRecord = true;
+            _finishedInteractions.add(key);
+            _notDeliveredInteractions.remove(key);
+          } else if (valid && error.outcomeUnknown && error.requestId != null) {
+            _interactionReceipts[key] = (
+              id: error.requestId!,
+              unconfirmed: false,
+            );
+            if (watch && !connectionRestoring) _controlRefresh = true;
+          } else if (valid && error.controlOutcome == notDispatched) {
+            _notDeliveredInteractions.add(key);
+          }
+          rethrow;
+        }
+      },
+      recordError: (_) => !suppressErrorRecord,
+    );
+  }
 
   Future<void> verifyInteraction() async {
     await reconcile();
