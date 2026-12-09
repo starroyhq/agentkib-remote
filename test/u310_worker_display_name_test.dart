@@ -4598,6 +4598,439 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
       },
     );
+
+    testWidgets(
+      'superseded older reconcile GET does not clear outcome-unknown with a newer GET status invalidated by subsequent catalog drift',
+      (tester) async {
+        clearWorkerAssignmentCache();
+        SharedPreferences.setMockInitialValues({});
+        tester.view.physicalSize = const Size(430, 1200);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final leadSession = SessionSummary.fromJson({
+          'id': 'lead-reconcile-invalidated-b',
+          'agent': 'claude-code',
+          'title': '失效新读回包主控',
+          'workspace_id': 'w1',
+          'availability': 'readable',
+          'archived': false,
+          'sidechain': false,
+        });
+
+        ConversationCatalog makeCatalog({required bool w2Assigned}) =>
+            _catalog([
+              leadSession.json,
+              {
+                'id': 'w-1',
+                'agent': 'codex',
+                'availability': 'readable',
+                'title': '成员一',
+                'orchestration': {
+                  'role': 'worker',
+                  'leadId': 'lead-reconcile-invalidated-b',
+                },
+              },
+              {
+                'id': 'w-2',
+                'agent': 'codex',
+                'availability': 'readable',
+                'title': '成员二',
+                if (w2Assigned)
+                  'orchestration': {
+                    'role': 'worker',
+                    'leadId': 'lead-reconcile-invalidated-b',
+                  },
+              },
+              {
+                'id': 'w-3',
+                'agent': 'codex',
+                'availability': 'readable',
+                'title': '成员三',
+              },
+            ]);
+
+        ProjectAgentStatus makeStatus(List<String> workerIds) =>
+            ProjectAgentStatus.fromJson({
+              'capable': true,
+              'lead': {
+                'sessionId': 'lead-reconcile-invalidated-b',
+                'paused': false,
+                'scope': {
+                  'workspaceIds': ['w1'],
+                  'policies': ['workspace-write-on-request'],
+                  'maxLanes': 10,
+                  'maxAutoTurns': 25,
+                  'approvals': <String>[],
+                  'answers': false,
+                },
+                'pendingReports': 0,
+                'workers': [
+                  for (var i = 0; i < workerIds.length; i++)
+                    {
+                      'name': 'worker-${i + 1}',
+                      'sessionId': workerIds[i],
+                      'status': 'idle',
+                      'title': '成员 ${i + 1}',
+                    },
+                ],
+                'reviews': const [],
+                'roleChanges': const [],
+              },
+            });
+
+        ProjectAgentAssignmentOptions makeOptions(List<String> candidateIds) =>
+            ProjectAgentAssignmentOptions.fromJson({
+              'capable': true,
+              'remaining': 10,
+              'eligibility': {
+                'executionSide': 'agentkib',
+                'availability': {'available': true},
+                'toolsReady': true,
+              },
+              'candidates': [
+                for (final id in candidateIds)
+                  {'sessionId': id, 'reason': null, 'agent': 'codex'},
+              ],
+            });
+
+        var leadCalls = 0;
+        final reconcileGetA = Completer<ProjectAgentStatus>();
+        final periodicGetB = Completer<ProjectAgentStatus>();
+        var optionsCalls = 0;
+        final reconcileOptions = Completer<ProjectAgentAssignmentOptions>();
+
+        late _ProductionFlowClient fakeClient;
+        final realHost = HostRepository(
+          MemorySecrets(),
+          clientFactory: (connection, _, _) => fakeClient =
+              _ProductionFlowClient(
+                connection,
+                catalogResponse: makeCatalog(w2Assigned: false),
+                pagesBySession: const {},
+                leadResponse: makeStatus(['w-1']),
+                onProjectAgent: (_) {
+                  leadCalls++;
+                  if (leadCalls <= 2) {
+                    return Future.value(makeStatus(['w-1']));
+                  }
+                  if (leadCalls == 3) {
+                    return reconcileGetA.future;
+                  }
+                  return periodicGetB.future;
+                },
+                onProjectAgentAssignmentOptions: (_) {
+                  optionsCalls++;
+                  if (optionsCalls == 1) {
+                    return Future.value(makeOptions(['w-2', 'w-3']));
+                  }
+                  return reconcileOptions.future;
+                },
+                onAssignProjectAgentWorkers: (_, _) async {
+                  throw ApiException(
+                    'request_failed',
+                    controlOutcome: AgentKibRemoteContract
+                        .remoteControlOutcomes['unknown']!,
+                  );
+                },
+              )..identity = Access.fromJson({
+                ...approvedAccess().json,
+                'projectAgentAssignmentVersion': 1,
+                'device': {
+                  ...jsonObject(approvedAccess().json['device']),
+                  'accessMode': 'full',
+                  'send': true,
+                  'manage': true,
+                  'advancedControl': true,
+                  'approve': true,
+                  'settings': true,
+                },
+              }),
+        );
+        addTearDown(realHost.dispose);
+        await realHost.connect(
+          'https://reconcile-invalidated-b.example.test',
+          name: 'Mac',
+        );
+
+        final controller = ConversationController(
+          realHost,
+          leadSession,
+          loadHistory: false,
+          watch: false,
+        );
+        addTearDown(controller.dispose);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            locale: const Locale('zh'),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            theme: buildAppTheme(Brightness.light),
+            builder: (_, child) => LiquidGlassTheme(
+              data: const LiquidGlassThemeData(
+                reduceTransparency: true,
+                reduceMotion: true,
+              ),
+              child: child!,
+            ),
+            home: ProjectAgentScreen(controller: controller),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final assignEntry = find.byKey(
+          const ValueKey('project-agent-assign-workers'),
+        );
+        await tester.scrollUntilVisible(
+          assignEntry,
+          240,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.tap(assignEntry);
+        await tester.pumpAndSettle();
+
+        // Trigger outcome_unknown -> starts reconcile GET A (lead #3) + options (#2).
+        await tester.tap(find.byKey(const ValueKey('assign-worker-row-w-2')));
+        await tester.pump();
+        await tester.tap(find.byKey(const ValueKey('assign-workers-confirm')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(leadCalls, 3);
+
+        // Advance 5s -> periodic GET B (lead #4) starts and completes FIRST with
+        // stale [w-1] BEFORE catalog updates.
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pump();
+        expect(leadCalls, 4);
+        periodicGetB.complete(makeStatus(['w-1']));
+        await tester.pump();
+        await tester.pump();
+        expect(
+          realHost.cachedProjectAgentStatus('lead-reconcile-invalidated-b'),
+          isNotNull,
+        );
+
+        // Now catalog updates confirming w-2 is assigned -> repository cache
+        // invalidates GET B's stale roster.
+        fakeClient.catalogResponse = makeCatalog(w2Assigned: true);
+        await realHost.refresh();
+        expect(
+          realHost.cachedProjectAgentStatus('lead-reconcile-invalidated-b'),
+          isNull,
+        );
+
+        // Release older GET A and options GET -> GET A MUST NOT hand GET B's
+        // already-invalidated status back to WorkerAssignmentSheet to clear
+        // outcome-unknown!
+        reconcileOptions.complete(makeOptions(['w-3']));
+        reconcileGetA.complete(makeStatus(['w-1']));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        expect(
+          find.byKey(const ValueKey('assign-workers-unknown')),
+          findsOneWidget,
+        );
+        expect(
+          tester
+              .widget<InkWell>(
+                find.byKey(const ValueKey('assign-worker-row-w-3')),
+              )
+              .onTap,
+          isNull,
+        );
+
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+
+    test(
+      'unrelated session alias change during GET preserves confirmed roster ahead of catalog, while relevant alias revocation or rebind still rejects it',
+      () async {
+        final leadSession = SessionSummary.fromJson({
+          'id': 'lead-unrel-alias',
+          'agent': 'claude-code',
+          'title': '无关别名变更主控',
+          'workspace_id': 'w1',
+          'availability': 'readable',
+          'archived': false,
+          'sidechain': false,
+        });
+
+        ConversationCatalog makeCatalog({
+          required String otherAlias,
+          String? bAlias,
+          String? cAlias,
+        }) => _catalog([
+          leadSession.json,
+          {
+            'id': 'w-unrel-a',
+            'agent': 'codex',
+            'availability': 'readable',
+            'title': '成员 A',
+            'orchestration': {
+              'role': 'worker',
+              'leadId': 'lead-unrel-alias',
+            },
+          },
+          {
+            'id': 'w-unrel-b',
+            'indexedSessionId': ?bAlias,
+            'agent': 'codex',
+            'availability': 'readable',
+            'title': '成员 B',
+            // Catalog has not caught up to B's orchestration yet while B is readable.
+          },
+          {
+            'id': 'w-unrel-c',
+            'indexedSessionId': ?cAlias,
+            'agent': 'codex',
+            'availability': 'readable',
+            'title': '其他会话 C',
+          },
+          {
+            'id': 'other-non-member',
+            'indexedSessionId': otherAlias,
+            'agent': 'codex',
+            'availability': 'readable',
+            'title': '无关会话',
+          },
+        ]);
+
+        ProjectAgentStatus makeRoster(String bId) => ProjectAgentStatus.fromJson({
+          'capable': true,
+          'lead': {
+            'sessionId': 'lead-unrel-alias',
+            'paused': false,
+            'scope': {
+              'workspaceIds': ['w1'],
+              'policies': ['workspace-write-on-request'],
+              'maxLanes': 10,
+              'maxAutoTurns': 25,
+              'approvals': <String>[],
+              'answers': false,
+            },
+            'pendingReports': 0,
+            'workers': [
+              {
+                'name': 'worker-1',
+                'sessionId': 'w-unrel-a',
+                'status': 'idle',
+              },
+              {
+                'name': 'worker-2',
+                'sessionId': bId,
+                'status': 'idle',
+              },
+            ],
+            'reviews': const [],
+            'roleChanges': const [],
+          },
+        });
+
+        final confirmedCanonicalAB = makeRoster('w-unrel-b');
+        final confirmedAliasAB = makeRoster('legacy-rel-b');
+
+        late _ProductionFlowClient fakeClient;
+        final realHost = HostRepository(
+          MemorySecrets(),
+          clientFactory: (connection, _, _) => fakeClient =
+              _ProductionFlowClient(
+                connection,
+                catalogResponse: makeCatalog(
+                  otherAlias: 'other-alias-v1',
+                  bAlias: 'legacy-rel-b',
+                ),
+                pagesBySession: const {},
+                leadResponse: confirmedCanonicalAB,
+              ),
+        );
+        addTearDown(realHost.dispose);
+        await realHost.connect('https://unrelated-alias.example.test', name: 'Mac');
+
+        final controller = ConversationController(
+          realHost,
+          leadSession,
+          loadHistory: false,
+          watch: false,
+        );
+        addTearDown(controller.dispose);
+
+        // 1. Seed confirmed roster A+B ahead of catalog (catalog only marks A).
+        expect(controller.updateProjectAgentStatus(confirmedCanonicalAB), isTrue);
+        expect(realHost.cachedProjectAgentStatus('lead-unrel-alias'), isNotNull);
+
+        // Snapshot evidence at GET start, then change ONLY an unrelated session's alias.
+        final evidenceBeforeOtherAlias = realHost.visibleLeadCatalogEvidence(
+          'lead-unrel-alias',
+        );
+        final identity = realHost.verifiedHostIdentity;
+        fakeClient.catalogResponse = makeCatalog(
+          otherAlias: 'other-alias-v2',
+          bAlias: 'legacy-rel-b',
+        );
+        await realHost.refresh();
+
+        // Unrelated non-member alias change MUST NOT reject or evict confirmed A+B!
+        expect(
+          controller.updateProjectAgentStatus(
+            confirmedCanonicalAB,
+            expectedIdentity: identity,
+            requestCatalogEvidence: evidenceBeforeOtherAlias,
+          ),
+          isTrue,
+        );
+        expect(realHost.cachedProjectAgentStatus('lead-unrel-alias'), isNotNull);
+        expect(controller.projectAgentTeamMembers, hasLength(2));
+
+        // 2. Relevant alias revocation during GET STILL rejects and invalidates cache.
+        final evidenceBeforeRevoke = realHost.visibleLeadCatalogEvidence(
+          'lead-unrel-alias',
+        );
+        fakeClient.catalogResponse = makeCatalog(
+          otherAlias: 'other-alias-v2',
+          bAlias: null,
+        );
+        await realHost.refresh();
+        expect(
+          controller.updateProjectAgentStatus(
+            confirmedAliasAB,
+            expectedIdentity: identity,
+            requestCatalogEvidence: evidenceBeforeRevoke,
+          ),
+          isFalse,
+        );
+        expect(realHost.cachedProjectAgentStatus('lead-unrel-alias'), isNull);
+
+        // 3. Relevant alias rebind (legacy-rel-b moved from B to C) during GET
+        //    STILL rejects and invalidates cache.
+        fakeClient.catalogResponse = makeCatalog(
+          otherAlias: 'other-alias-v2',
+          bAlias: 'legacy-rel-b',
+        );
+        await realHost.refresh();
+        final evidenceBeforeRebind = realHost.visibleLeadCatalogEvidence(
+          'lead-unrel-alias',
+        );
+        fakeClient.catalogResponse = makeCatalog(
+          otherAlias: 'other-alias-v2',
+          bAlias: null,
+          cAlias: 'legacy-rel-b',
+        );
+        await realHost.refresh();
+        expect(
+          controller.updateProjectAgentStatus(
+            confirmedAliasAB,
+            expectedIdentity: identity,
+            requestCatalogEvidence: evidenceBeforeRebind,
+          ),
+          isFalse,
+        );
+        expect(realHost.cachedProjectAgentStatus('lead-unrel-alias'), isNull);
+      },
+    );
   });
 }
 

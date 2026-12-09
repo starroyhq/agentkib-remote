@@ -902,19 +902,25 @@ class ConversationController extends ChangeNotifier {
     final membershipChanged =
         effectiveRequestWorkers != null &&
         !setEquals(liveWorkers, effectiveRequestWorkers);
-    final panelHasUnresolvedRevokedAlias =
-        requestCatalogEvidence != null &&
-        members.any(
-          (member) =>
-              requestCatalogEvidence.aliasTargets.containsKey(
-                member.sessionId,
-              ) &&
-              currentMemberResolutions[member.sessionId] !=
-                  requestCatalogEvidence.aliasTargets[member.sessionId],
-        );
-    if ((membershipChanged || panelHasUnresolvedRevokedAlias) &&
-        (!setEquals(panelVisibleWorkers, liveWorkers) ||
-            panelHasUnresolvedRevokedAlias)) {
+    var relevantAliasChanged = false;
+    if (requestCatalogEvidence != null) {
+      final usedIds = <String>{
+        session.id.trim(),
+        for (final member in members) ?member.sessionId,
+      }..remove('');
+      for (final rawId in usedIds) {
+        final resolved = sessionIndex.resolve(rawId);
+        final currentAliasTarget = resolved != null && resolved.id != rawId
+            ? resolved.id
+            : null;
+        if (requestCatalogEvidence.aliasTargets[rawId] != currentAliasTarget) {
+          relevantAliasChanged = true;
+          break;
+        }
+      }
+    }
+    if (relevantAliasChanged ||
+        (membershipChanged && !setEquals(panelVisibleWorkers, liveWorkers))) {
       _projectAgentTeam = null;
       host.rememberProjectAgentStatus(
         session.id,

@@ -834,6 +834,40 @@ class HostRepository extends ChangeNotifier {
     };
   }
 
+  bool _relevantAliasesChanged(
+    String leadSessionId,
+    List<ProjectAgentCachedMember> members,
+    ProjectAgentCatalogEvidence requestEvidence,
+    ({Map<String, SessionSummary> byId, Map<String, SessionSummary> byAlias})
+    lookup,
+  ) {
+    final usedIds = <String>{
+      leadSessionId.trim(),
+      for (final member in members) member.sessionId,
+    }..remove('');
+    for (final rawId in usedIds) {
+      if (requestEvidence.aliasTargets[rawId] != lookup.byAlias[rawId]?.id) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Whether canonical lead membership or any alias actually referenced by
+  /// [sessionId] or [status] changed since [requestEvidence] was captured.
+  bool didProjectAgentCatalogDrift(
+    String sessionId,
+    ProjectAgentStatus status,
+    ProjectAgentCatalogEvidence requestEvidence,
+  ) {
+    final members = extractValidProjectAgentMembers(status);
+    if (members == null) return false;
+    final lookup = _visibleCatalogLookup();
+    final liveWorkers = _visibleLeadWorkerIds(sessionId, lookup: lookup);
+    if (!setEquals(liveWorkers, requestEvidence.workerIds)) return true;
+    return _relevantAliasesChanged(sessionId, members, requestEvidence, lookup);
+  }
+
   static bool _cachedMemberIdentityBroken(
     _CachedProjectAgentStatus cached,
     String? currentLeadCanonicalId,
@@ -1027,28 +1061,16 @@ class HostRepository extends ChangeNotifier {
     final membershipChanged =
         effectiveRequestWorkers != null &&
         !setEquals(liveWorkers, effectiveRequestWorkers);
-    final currentAliasTargets = requestCatalogEvidence == null
-        ? null
-        : {
-            for (final entry in lookup.byAlias.entries)
-              entry.key: entry.value.id,
-          };
-    final aliasChanged =
+    final relevantAliasChanged =
         requestCatalogEvidence != null &&
-        !mapEquals(currentAliasTargets, requestCatalogEvidence.aliasTargets);
-    final panelHasUnresolvedRevokedAlias =
-        requestCatalogEvidence != null &&
-        members.any(
-          (member) =>
-              requestCatalogEvidence.aliasTargets.containsKey(
-                member.sessionId,
-              ) &&
-              currentMemberResolutions[member.sessionId] !=
-                  requestCatalogEvidence.aliasTargets[member.sessionId],
+        _relevantAliasesChanged(
+          sessionId,
+          members,
+          requestCatalogEvidence,
+          lookup,
         );
-    if ((membershipChanged || aliasChanged) &&
-        (!setEquals(panelVisibleWorkers, liveWorkers) ||
-            panelHasUnresolvedRevokedAlias)) {
+    if (relevantAliasChanged ||
+        (membershipChanged && !setEquals(panelVisibleWorkers, liveWorkers))) {
       _projectAgentStatuses.remove(key);
       return false;
     }

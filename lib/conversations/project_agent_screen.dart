@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:agentkib_client/agentkib_client.dart';
-import 'package:flutter/foundation.dart' show mapEquals, setEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:go_router/go_router.dart';
@@ -53,6 +52,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
   Timer? _retryTimer;
   int _readToken = 0;
   int _latestAcceptedReadToken = 0;
+  String? _latestAcceptedIdentity;
   Future<ProjectAgentStatus?>? _latestReadFlight;
   static const int _maxDriftRetries = 2;
   final ValueNotifier<ProjectAgentStatus?> _statusNotifier =
@@ -90,9 +90,23 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
     super.dispose();
   }
 
+  bool _acceptedStatusStillCurrent(ProjectAgentStatus? candidate) {
+    if (candidate == null || !identical(_status, candidate)) return false;
+    final currentIdentity = c.host.verifiedHostIdentity;
+    if (_latestAcceptedIdentity != null || currentIdentity != null) {
+      if (currentIdentity == null ||
+          currentIdentity != _latestAcceptedIdentity) {
+        return false;
+      }
+      return identical(c.projectAgentStatus, candidate);
+    }
+    return true;
+  }
+
   Future<ProjectAgentStatus?> _awaitSupersededRead(int token) async {
     while (mounted) {
-      if (_latestAcceptedReadToken > token && _status != null) {
+      if (_latestAcceptedReadToken > token &&
+          _acceptedStatusStillCurrent(_status)) {
         return _status;
       }
       final newer = _latestReadFlight;
@@ -105,15 +119,19 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
       try {
         final result = await newer;
         if (!mounted) return null;
-        if (_latestAcceptedReadToken > token && _status != null) {
+        if (_latestAcceptedReadToken > token &&
+            _acceptedStatusStillCurrent(_status)) {
           return _status;
         }
-        if (result != null && _latestAcceptedReadToken > token) {
+        if (result != null &&
+            _latestAcceptedReadToken > token &&
+            _acceptedStatusStillCurrent(result)) {
           return result;
         }
       } catch (_) {
         if (!mounted) return null;
-        if (_latestAcceptedReadToken > token && _status != null) {
+        if (_latestAcceptedReadToken > token &&
+            _acceptedStatusStillCurrent(_status)) {
           return _status;
         }
         if (_latestReadFlight == null || identical(_latestReadFlight, newer)) {
@@ -172,7 +190,8 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
       final status = await c.client.projectAgent(c.session.id);
       if (!mounted) return null;
       if (token != _readToken) {
-        if (_latestAcceptedReadToken > token && _status != null) {
+        if (_latestAcceptedReadToken > token &&
+            _acceptedStatusStillCurrent(_status)) {
           return _status;
         }
         if (rethrowErrors) {
@@ -187,23 +206,16 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
         expectedIdentity: requestIdentity,
         requestCatalogEvidence: requestCatalogEvidence,
       );
-      final currentEvidence =
-          requestIdentity != null &&
-              c.host.verifiedHostIdentity == requestIdentity
-          ? c.host.visibleLeadCatalogEvidence(c.session.id)
-          : null;
       final catalogDriftedDuringRead =
           acceptedForCache == false &&
+          requestIdentity != null &&
           requestCatalogEvidence != null &&
-          currentEvidence != null &&
-          (!setEquals(
-                currentEvidence.workerIds,
-                requestCatalogEvidence.workerIds,
-              ) ||
-              !mapEquals(
-                currentEvidence.aliasTargets,
-                requestCatalogEvidence.aliasTargets,
-              ));
+          c.host.verifiedHostIdentity == requestIdentity &&
+          c.host.didProjectAgentCatalogDrift(
+            c.session.id,
+            status,
+            requestCatalogEvidence,
+          );
       if (catalogDriftedDuringRead) {
         // Catalog membership or alias identity changed while this GET was in
         // flight and the late response contradicts it: do not return stale
@@ -244,6 +256,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
         return null;
       }
       _latestAcceptedReadToken = token;
+      _latestAcceptedIdentity = c.host.verifiedHostIdentity;
       _statusNotifier.value = status;
       setState(() {
         _status = status;
@@ -261,7 +274,8 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
     } catch (error) {
       if (!mounted) return null;
       if (rethrowErrors) {
-        if (_latestAcceptedReadToken > token && _status != null) {
+        if (_latestAcceptedReadToken > token &&
+            _acceptedStatusStillCurrent(_status)) {
           return _status;
         }
         if (token != _readToken && _latestReadFlight != null) {
@@ -312,6 +326,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
   void _applyAuthoritativeStatus(ProjectAgentStatus next) {
     final token = ++_readToken;
     _latestAcceptedReadToken = token;
+    _latestAcceptedIdentity = c.host.verifiedHostIdentity;
     _latestReadFlight = null;
     _loadingTimer?.cancel();
     _retryTimer?.cancel();
