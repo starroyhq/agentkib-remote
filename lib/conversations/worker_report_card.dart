@@ -11,6 +11,7 @@ import 'conversation_controller.dart';
 import 'conversation_screen.dart' show ConversationScreen, SafeMarkdown;
 import 'file_references.dart';
 import 'turn_summary.dart';
+import 'worker_display_name.dart';
 
 /// U56 #4 threshold: Worker replies with at most 6 lines AND at most 320
 /// Unicode scalar characters render in full directly without folding.
@@ -40,23 +41,178 @@ class WorkerReportCard extends StatelessWidget {
     required this.item,
     required this.report,
     this.controller,
+    this.catalog,
+    this.teamMembers,
     this.onOpenWorker,
   });
 
   final ConversationItem item;
   final WorkerReportView report;
   final ConversationController? controller;
+  final ConversationCatalog? catalog;
+  final List<WorkerDisplayEntry>? teamMembers;
   final ValueChanged<SessionSummary>? onOpenWorker;
 
-  SessionSummary? _resolveWorkerSession(String workerSessionId) {
-    final sessions = controller?.host.catalog?.sessions;
-    if (sessions == null) return null;
-    for (final session in sessions) {
-      if (session.id == workerSessionId && session.readable) {
-        return session;
+  ConversationCatalog? get _effectiveCatalog =>
+      catalog ?? controller?.host.catalog;
+
+  /// Resolves the navigation target for "查看会话" / "立即处理".
+  ///
+  /// Title lookup intentionally includes metadata-only visible rows, whereas
+  /// opening a conversation requires `session.readable`, matching the sidebar
+  /// and [ConversationConnectionGate].
+  SessionSummary? _resolveWorkerSession(
+    String workerSessionId,
+    VisibleCatalogSessionIndex sessionIndex,
+  ) {
+    final session = sessionIndex.resolve(workerSessionId);
+    return session != null && session.readable ? session : null;
+  }
+
+  /// Collects same-source disambiguation roles and current-team peers for a
+  /// single-part report card.
+  ///
+  /// - Batch cards compare only within their own parts and never call this.
+  /// - Unresolved or non-team reporters (e.g. historical cards from removed
+  ///   workers) do not participate in team disambiguation.
+  /// - When panel [teamMembers] (or [ConversationController.projectAgentTeamMembers])
+  ///   are loaded, both this card's member and every peer compare using the
+  ///   panel's authoritative roster and current roles.
+  /// - Otherwise, the roster comes from visible catalog rows whose canonicalized
+  ///   `orchestration.leadId` matches this Lead, and BOTH sides' roles come
+  ///   strictly from each member's latest report on this page. Members without
+  ///   role evidence on this page do not participate.
+  ({
+    bool participate,
+    String? subjectRoleLabel,
+    List<WorkerDisplayEntry> peers,
+  })
+  _singleCardDisambiguationContext(
+    WorkerReportPart part,
+    VisibleCatalogSessionIndex sessionIndex,
+  ) {
+    final partSession = sessionIndex.resolve(part.workerSessionId);
+    if (partSession == null) {
+      return (
+        participate: false,
+        subjectRoleLabel: part.workerRoleLabel,
+        peers: const [],
+      );
+    }
+
+    final loadedTeam = teamMembers ?? controller?.projectAgentTeamMembers;
+    if (loadedTeam != null) {
+      WorkerDisplayEntry? subjectMember;
+      final peers = <WorkerDisplayEntry>[];
+      for (final member in loadedTeam) {
+        final memberSession = sessionIndex.resolve(member.sessionId);
+        if (memberSession == null) continue;
+        if (memberSession.id == partSession.id) {
+          subjectMember ??= member;
+        } else {
+          peers.add(member);
+        }
+      }
+      if (subjectMember == null) {
+        return (
+          participate: false,
+          subjectRoleLabel: part.workerRoleLabel,
+          peers: const [],
+        );
+      }
+      return (
+        participate: true,
+        subjectRoleLabel: subjectMember.roleLabel,
+        peers: peers,
+      );
+    }
+
+    final rawLeadId = controller?.session.id;
+    final canonicalLeadId =
+        (rawLeadId != null && rawLeadId.isNotEmpty
+            ? sessionIndex.canonicalId(rawLeadId)
+            : null) ??
+        (partSession.orchestration?.isWorker == true
+            ? sessionIndex.canonicalId(partSession.orchestration!.leadId)
+            : null);
+    if (canonicalLeadId == null || canonicalLeadId.isEmpty) {
+      return (
+        participate: false,
+        subjectRoleLabel: part.workerRoleLabel,
+        peers: const [],
+      );
+    }
+
+    final teamSessions = <SessionSummary>[
+      for (final session in sessionIndex.sessions)
+        if (session.orchestration?.isWorker == true &&
+            sessionIndex.canonicalId(session.orchestration?.leadId) ==
+                canonicalLeadId)
+          session,
+    ];
+    final inCurrentTeam = teamSessions.any((s) => s.id == partSession.id);
+    if (!inCurrentTeam) {
+      return (
+        participate: false,
+        subjectRoleLabel: part.workerRoleLabel,
+        peers: const [],
+      );
+    }
+
+    final latestRoleByCanonicalId =
+        <String, ({DateTime? time, String? roleLabel})>{};
+    final transcriptItems = controller?.items;
+    if (transcriptItems != null) {
+      for (final transcriptItem in transcriptItems) {
+        final siblingReport = transcriptItem.workerReports;
+        if (siblingReport == null) continue;
+        for (final siblingPart in siblingReport.parts) {
+          final siblingSession = sessionIndex.resolve(
+            siblingPart.workerSessionId,
+          );
+          if (siblingSession == null) continue;
+          final candidateTime =
+              siblingPart.occurredAt ?? transcriptItem.timestamp;
+          final existing = latestRoleByCanonicalId[siblingSession.id];
+          final shouldReplace = switch ((existing?.time, candidateTime)) {
+            _ when existing == null => true,
+            (final prev?, final next?) => !next.isBefore(prev),
+            (null, _?) => true,
+            (_?, null) => false,
+            (null, null) => true,
+          };
+          if (shouldReplace) {
+            latestRoleByCanonicalId[siblingSession.id] = (
+              time: candidateTime,
+              roleLabel: siblingPart.workerRoleLabel,
+            );
+          }
+        }
       }
     }
-    return null;
+
+    if (!latestRoleByCanonicalId.containsKey(partSession.id)) {
+      return (
+        participate: false,
+        subjectRoleLabel: part.workerRoleLabel,
+        peers: const [],
+      );
+    }
+
+    return (
+      participate: true,
+      subjectRoleLabel: latestRoleByCanonicalId[partSession.id]?.roleLabel,
+      peers: [
+        for (final member in teamSessions)
+          if (member.id != partSession.id &&
+              latestRoleByCanonicalId.containsKey(member.id))
+            (
+              sessionId: member.id,
+              fallbackName: member.orchestration?.name ?? '',
+              roleLabel: latestRoleByCanonicalId[member.id]?.roleLabel,
+            ),
+      ],
+    );
   }
 
   void _openWorker(BuildContext context, SessionSummary session) {
@@ -92,22 +248,92 @@ class WorkerReportCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = controller;
+    if (c == null) return _buildCard(context);
+    return ListenableBuilder(
+      listenable: Listenable.merge([c.host, c]),
+      builder: (context, _) => _buildCard(context),
+    );
+  }
+
+  Widget _buildCard(BuildContext context) {
     final parts = report.parts;
     if (parts.isEmpty) return const SizedBox.shrink();
+    final sessionIndex = VisibleCatalogSessionIndex.fromCatalog(
+      catalog: _effectiveCatalog,
+      host: controller?.host,
+    );
+    final List<WorkerDisplayInfo> displays;
+    if (parts.length == 1) {
+      final part = parts.single;
+      final disambiguation = _singleCardDisambiguationContext(
+        part,
+        sessionIndex,
+      );
+      final rawDisplay = resolveWorkerDisplayGroup(
+        [
+          (
+            sessionId: part.workerSessionId,
+            fallbackName: part.workerName,
+            roleLabel: disambiguation.participate
+                ? disambiguation.subjectRoleLabel
+                : part.workerRoleLabel,
+          ),
+        ],
+        contextEntries: disambiguation.participate
+            ? disambiguation.peers
+            : const <WorkerDisplayEntry>[],
+        strings: context.strings,
+        sessionIndex: sessionIndex,
+      ).single;
+      displays = [
+        (
+          displayName: rawDisplay.displayName,
+          baseName: rawDisplay.baseName,
+          disambiguator: rawDisplay.disambiguator,
+          visibleRoleLabel: deduplicateWorkerRoleLabel(
+            part.workerRoleLabel,
+            rawDisplay.baseName,
+          ),
+        ),
+      ];
+    } else {
+      displays = resolveWorkerDisplayGroup(
+        [
+          for (final part in parts)
+            (
+              sessionId: part.workerSessionId,
+              fallbackName: part.workerName,
+              roleLabel: part.workerRoleLabel,
+            ),
+        ],
+        strings: context.strings,
+        sessionIndex: sessionIndex,
+      );
+    }
+    final resolved = [
+      for (var i = 0; i < parts.length; i++)
+        (part: parts[i], display: displays[i]),
+    ];
     return Padding(
       key: ValueKey('worker-report:${item.id}'),
       padding: const EdgeInsets.symmetric(vertical: 8),
-      child: parts.length == 1
+      child: resolved.length == 1
           ? _SingleWorkerReportCard(
-              part: parts.single,
+              part: resolved.single.part,
+              display: resolved.single.display,
               omittedDetails: report.omittedDetails,
-              targetSession: _resolveWorkerSession(parts.single.workerSessionId),
+              targetSession: _resolveWorkerSession(
+                resolved.single.part.workerSessionId,
+                sessionIndex,
+              ),
               onOpenSession: (session) => _openWorker(context, session),
               markdownBuilder: (text) => _buildMarkdown(context, text),
             )
           : _BatchWorkerReportCard(
-              report: report,
-              resolveSession: _resolveWorkerSession,
+              parts: resolved,
+              omittedDetails: report.omittedDetails,
+              resolveSession: (id) => _resolveWorkerSession(id, sessionIndex),
               onOpenSession: (session) => _openWorker(context, session),
               markdownBuilder: (text) => _buildMarkdown(context, text),
             ),
@@ -384,9 +610,15 @@ String? _compactSummary(
   return presentation.detail ?? presentation.hint;
 }
 
+typedef _ResolvedReportPart = ({
+  WorkerReportPart part,
+  WorkerDisplayInfo display,
+});
+
 class _SingleWorkerReportCard extends StatelessWidget {
   const _SingleWorkerReportCard({
     required this.part,
+    required this.display,
     required this.omittedDetails,
     required this.targetSession,
     required this.onOpenSession,
@@ -394,6 +626,7 @@ class _SingleWorkerReportCard extends StatelessWidget {
   });
 
   final WorkerReportPart part;
+  final WorkerDisplayInfo display;
   final bool omittedDetails;
   final SessionSummary? targetSession;
   final ValueChanged<SessionSummary> onOpenSession;
@@ -419,7 +652,12 @@ class _SingleWorkerReportCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _PartHeaderRow(part: part, status: info.status, badge: info.badge),
+            _PartHeaderRow(
+              part: part,
+              display: display,
+              status: info.status,
+              badge: info.badge,
+            ),
             _PartDetailBody(
               part: part,
               presentation: info,
@@ -453,13 +691,15 @@ class _SingleWorkerReportCard extends StatelessWidget {
 
 class _BatchWorkerReportCard extends StatefulWidget {
   const _BatchWorkerReportCard({
-    required this.report,
+    required this.parts,
+    required this.omittedDetails,
     required this.resolveSession,
     required this.onOpenSession,
     required this.markdownBuilder,
   });
 
-  final WorkerReportView report;
+  final List<_ResolvedReportPart> parts;
+  final bool omittedDetails;
   final SessionSummary? Function(String workerSessionId) resolveSession;
   final ValueChanged<SessionSummary> onOpenSession;
   final Widget Function(String text) markdownBuilder;
@@ -472,9 +712,9 @@ class _BatchWorkerReportCardState extends State<_BatchWorkerReportCard> {
   final _expandedNormal = <int>{};
   bool _showAllNormal = false;
 
-  static int _compareTime(WorkerReportPart a, WorkerReportPart b) {
-    final ta = a.occurredAt;
-    final tb = b.occurredAt;
+  static int _compareTime(_ResolvedReportPart a, _ResolvedReportPart b) {
+    final ta = a.part.occurredAt;
+    final tb = b.part.occurredAt;
     if (ta == null && tb == null) return 0;
     if (ta == null) return 1;
     if (tb == null) return -1;
@@ -485,20 +725,23 @@ class _BatchWorkerReportCardState extends State<_BatchWorkerReportCard> {
   Widget build(BuildContext context) {
     final s = context.strings;
     final colors = AppColors.of(context);
-    final all = widget.report.parts;
-    final urgent = [for (final p in all) if (p.requiresUser) p]
+    final all = widget.parts;
+    final urgent = [for (final p in all) if (p.part.requiresUser) p]
       ..sort(_compareTime);
-    final normal = [for (final p in all) if (!p.requiresUser) p]
+    final normal = [for (final p in all) if (!p.part.requiresUser) p]
       ..sort(_compareTime);
     final completedCount = normal
-        .where((p) => p.kind == 'turn-ended' && p.outcome == 'completed')
+        .where(
+          (p) => p.part.kind == 'turn-ended' && p.part.outcome == 'completed',
+        )
         .length;
     final failedCount = normal
         .where(
           (p) =>
-              (p.kind == 'turn-ended' && p.outcome == 'failed') ||
-              (p.kind == 'deferred-send' && p.outcome == 'refused') ||
-              (p.kind == 'restart-result' && p.outcome == 'not-dispatched'),
+              (p.part.kind == 'turn-ended' && p.part.outcome == 'failed') ||
+              (p.part.kind == 'deferred-send' && p.part.outcome == 'refused') ||
+              (p.part.kind == 'restart-result' &&
+                  p.part.outcome == 'not-dispatched'),
         )
         .length;
     final otherCount = normal.length - completedCount - failedCount;
@@ -576,11 +819,14 @@ class _BatchWorkerReportCardState extends State<_BatchWorkerReportCard> {
                 ],
               ),
             ],
-            for (final part in urgent) ...[
+            for (final entry in urgent) ...[
               const SizedBox(height: 10),
               _UrgentBatchPart(
-                part: part,
-                targetSession: widget.resolveSession(part.workerSessionId),
+                part: entry.part,
+                display: entry.display,
+                targetSession: widget.resolveSession(
+                  entry.part.workerSessionId,
+                ),
                 onOpenSession: widget.onOpenSession,
                 markdownBuilder: widget.markdownBuilder,
               ),
@@ -588,17 +834,20 @@ class _BatchWorkerReportCardState extends State<_BatchWorkerReportCard> {
             if (visibleNormal.isNotEmpty) ...[
               const SizedBox(height: 10),
               Divider(height: 1, color: colors.separator),
-              for (final (index, part) in visibleNormal.indexed) ...[
+              for (final (index, entry) in visibleNormal.indexed) ...[
                 if (index > 0) Divider(height: 1, color: colors.separator),
                 _CompactBatchRow(
-                  part: part,
+                  part: entry.part,
+                  display: entry.display,
                   expanded: _expandedNormal.contains(index),
                   onToggle: () => setState(() {
                     if (!_expandedNormal.add(index)) {
                       _expandedNormal.remove(index);
                     }
                   }),
-                  targetSession: widget.resolveSession(part.workerSessionId),
+                  targetSession: widget.resolveSession(
+                    entry.part.workerSessionId,
+                  ),
                   onOpenSession: widget.onOpenSession,
                   markdownBuilder: widget.markdownBuilder,
                 ),
@@ -630,7 +879,7 @@ class _BatchWorkerReportCardState extends State<_BatchWorkerReportCard> {
                 ),
               ),
             ],
-            if (widget.report.omittedDetails) ...[
+            if (widget.omittedDetails) ...[
               const SizedBox(height: 6),
               Text(
                 s.workerReportOmittedDetails,
@@ -647,12 +896,14 @@ class _BatchWorkerReportCardState extends State<_BatchWorkerReportCard> {
 class _UrgentBatchPart extends StatelessWidget {
   const _UrgentBatchPart({
     required this.part,
+    required this.display,
     required this.targetSession,
     required this.onOpenSession,
     required this.markdownBuilder,
   });
 
   final WorkerReportPart part;
+  final WorkerDisplayInfo display;
   final SessionSummary? targetSession;
   final ValueChanged<SessionSummary> onOpenSession;
   final Widget Function(String text) markdownBuilder;
@@ -679,7 +930,12 @@ class _UrgentBatchPart extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _PartHeaderRow(part: part, status: info.status, badge: info.badge),
+            _PartHeaderRow(
+              part: part,
+              display: display,
+              status: info.status,
+              badge: info.badge,
+            ),
             _PartDetailBody(
               part: part,
               presentation: info,
@@ -706,6 +962,7 @@ class _UrgentBatchPart extends StatelessWidget {
 class _CompactBatchRow extends StatelessWidget {
   const _CompactBatchRow({
     required this.part,
+    required this.display,
     required this.expanded,
     required this.onToggle,
     required this.targetSession,
@@ -714,6 +971,7 @@ class _CompactBatchRow extends StatelessWidget {
   });
 
   final WorkerReportPart part;
+  final WorkerDisplayInfo display;
   final bool expanded;
   final VoidCallback onToggle;
   final SessionSummary? targetSession;
@@ -755,18 +1013,15 @@ class _CompactBatchRow extends StatelessWidget {
                             child: Row(
                               children: [
                                 Flexible(
-                                  child: Text(
-                                    part.workerName,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
+                                  child: WorkerDisplayNameText(
+                                    info: display,
                                     style: AppText.rowTitle.copyWith(
                                       fontSize: 14,
                                       color: colors.textPrimary,
                                     ),
                                   ),
                                 ),
-                                if (part.workerRoleLabel?.trim() case final role?
-                                    when role.isNotEmpty) ...[
+                                if (display.visibleRoleLabel case final role?) ...[
                                   const SizedBox(width: 6),
                                   _WorkerRoleChip(
                                     label: role,
@@ -858,11 +1113,13 @@ class _CompactBatchRow extends StatelessWidget {
 class _PartHeaderRow extends StatelessWidget {
   const _PartHeaderRow({
     required this.part,
+    required this.display,
     required this.status,
     required this.badge,
   });
 
   final WorkerReportPart part;
+  final WorkerDisplayInfo display;
   final AppStatus status;
   final String badge;
 
@@ -884,25 +1141,23 @@ class _PartHeaderRow extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
+                Row(
                   children: [
-                    Text(
-                      part.workerName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppText.rowTitle.copyWith(
-                        color: colors.textPrimary,
+                    Flexible(
+                      child: WorkerDisplayNameText(
+                        info: display,
+                        style: AppText.rowTitle.copyWith(
+                          color: colors.textPrimary,
+                        ),
                       ),
                     ),
-                    if (part.workerRoleLabel?.trim() case final role?
-                        when role.isNotEmpty)
+                    if (display.visibleRoleLabel case final role?) ...[
+                      const SizedBox(width: 6),
                       _WorkerRoleChip(
                         label: role,
                         workerSessionId: part.workerSessionId,
                       ),
+                    ],
                   ],
                 ),
                 if (meta.isNotEmpty)

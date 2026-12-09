@@ -6,6 +6,7 @@ import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart
 import 'package:go_router/go_router.dart';
 
 import '../core/strings.dart';
+import '../hosts/host_repository.dart';
 import '../ui/activity_indicator.dart';
 import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
@@ -18,6 +19,7 @@ import 'conversation_controller.dart';
 import 'project_agent_reasons.dart';
 import 'project_agent_review_panel.dart';
 import 'worker_assignment_sheet.dart';
+import 'worker_display_name.dart';
 import 'worker_role_editor.dart';
 
 /// A conversation as a Project Agent: its workers, roles, stopping one's turn
@@ -49,7 +51,10 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
   Timer? _loadingTimer;
   Timer? _retryTimer;
   int _readToken = 0;
-  int _latestCompletedReadToken = 0;
+  int _latestAcceptedReadToken = 0;
+  String? _latestAcceptedIdentity;
+  Future<ProjectAgentStatus?>? _latestReadFlight;
+  static const int _maxDriftRetries = 2;
   final ValueNotifier<ProjectAgentStatus?> _statusNotifier =
       ValueNotifier<ProjectAgentStatus?>(null);
 
@@ -77,6 +82,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
   @override
   void dispose() {
     _readToken++;
+    _latestReadFlight = null;
     _loadingTimer?.cancel();
     _retryTimer?.cancel();
     _timer?.cancel();
@@ -84,22 +90,173 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
     super.dispose();
   }
 
+  bool _acceptedStatusStillCurrent(ProjectAgentStatus? candidate) {
+    if (candidate == null || !identical(_status, candidate)) return false;
+    final currentIdentity = c.host.verifiedHostIdentity;
+    if (_latestAcceptedIdentity != null || currentIdentity != null) {
+      if (currentIdentity == null ||
+          currentIdentity != _latestAcceptedIdentity) {
+        return false;
+      }
+      return identical(c.projectAgentStatus, candidate);
+    }
+    return true;
+  }
+
+  Future<ProjectAgentStatus?> _awaitSupersededRead(int token) async {
+    while (mounted) {
+      if (_latestAcceptedReadToken > token &&
+          _acceptedStatusStillCurrent(_status)) {
+        return _status;
+      }
+      final newer = _latestReadFlight;
+      if (newer == null) {
+        throw const ApiException(
+          'control_outcome_unconfirmed',
+          controlOutcome: 'unknown',
+        );
+      }
+      try {
+        final result = await newer;
+        if (!mounted) return null;
+        if (_latestAcceptedReadToken > token &&
+            _acceptedStatusStillCurrent(_status)) {
+          return _status;
+        }
+        if (result != null &&
+            _latestAcceptedReadToken > token &&
+            _acceptedStatusStillCurrent(result)) {
+          return result;
+        }
+      } catch (_) {
+        if (!mounted) return null;
+        if (_latestAcceptedReadToken > token &&
+            _acceptedStatusStillCurrent(_status)) {
+          return _status;
+        }
+        if (_latestReadFlight == null || identical(_latestReadFlight, newer)) {
+          rethrow;
+        }
+        continue;
+      }
+      if (identical(_latestReadFlight, newer)) {
+        throw const ApiException(
+          'control_outcome_unconfirmed',
+          controlOutcome: 'unknown',
+        );
+      }
+    }
+    return null;
+  }
+
   Future<ProjectAgentStatus?> _read({
     bool allowBackoff = false,
     int attempt = 0,
     bool rethrowErrors = false,
-  }) async {
+    int driftRetry = 0,
+  }) {
     final token = attempt == 0 ? ++_readToken : _readToken;
     if (attempt == 0) _retryTimer?.cancel();
+    late final Future<ProjectAgentStatus?> flight;
+    flight = _performRead(
+      token: token,
+      allowBackoff: allowBackoff,
+      attempt: attempt,
+      rethrowErrors: rethrowErrors,
+      driftRetry: driftRetry,
+      onFinished: () {
+        if (identical(_latestReadFlight, flight)) {
+          _latestReadFlight = null;
+        }
+      },
+    );
+    _latestReadFlight = flight;
+    return flight;
+  }
+
+  Future<ProjectAgentStatus?> _performRead({
+    required int token,
+    required bool allowBackoff,
+    required int attempt,
+    required bool rethrowErrors,
+    required int driftRetry,
+    required VoidCallback onFinished,
+  }) async {
+    final requestIdentity = c.host.verifiedHostIdentity;
+    final requestCatalogEvidence = requestIdentity == null
+        ? null
+        : c.host.visibleLeadCatalogEvidence(c.session.id);
     try {
       final status = await c.client.projectAgent(c.session.id);
       if (!mounted) return null;
       if (token != _readToken) {
-        return _latestCompletedReadToken > token ? _status : status;
+        if (_latestAcceptedReadToken > token &&
+            _acceptedStatusStillCurrent(_status)) {
+          return _status;
+        }
+        if (rethrowErrors) {
+          return await _awaitSupersededRead(token);
+        }
+        return null;
       }
-      _latestCompletedReadToken = token;
       _loadingTimer?.cancel();
       _retryTimer?.cancel();
+      final acceptedForCache = c.updateProjectAgentStatus(
+        status,
+        expectedIdentity: requestIdentity,
+        requestCatalogEvidence: requestCatalogEvidence,
+      );
+      final catalogDriftedDuringRead =
+          acceptedForCache == false &&
+          requestIdentity != null &&
+          requestCatalogEvidence != null &&
+          c.host.verifiedHostIdentity == requestIdentity &&
+          c.host.didProjectAgentCatalogDrift(
+            c.session.id,
+            status,
+            requestCatalogEvidence,
+          );
+      if (catalogDriftedDuringRead) {
+        // Catalog membership or alias identity changed while this GET was in
+        // flight and the late response contradicts it: do not return stale
+        // _status; wait for a verified follow-up GET (or fail explicitly once
+        // retries are exhausted so callers keep outcome-unknown intact).
+        if (driftRetry < _maxDriftRetries) {
+          if (rethrowErrors) {
+            return await _read(
+              rethrowErrors: true,
+              driftRetry: driftRetry + 1,
+            );
+          }
+          unawaited(_read(driftRetry: driftRetry + 1));
+          return null;
+        }
+        if (rethrowErrors) {
+          throw const ApiException(
+            'control_outcome_unconfirmed',
+            controlOutcome: 'unknown',
+          );
+        }
+        return null;
+      }
+      if (acceptedForCache == false) {
+        if (rethrowErrors) {
+          throw const ApiException(
+            'control_outcome_unconfirmed',
+            controlOutcome: 'unknown',
+          );
+        }
+        if (_status == null &&
+            HostRepository.extractValidProjectAgentMembers(status) == null) {
+          setState(() {
+            _error = const FormatException('Invalid project agent status');
+            _showLoading = false;
+          });
+        }
+        return null;
+      }
+      _latestAcceptedReadToken = token;
+      _latestAcceptedIdentity = c.host.verifiedHostIdentity;
       _statusNotifier.value = status;
       setState(() {
         _status = status;
@@ -117,8 +274,12 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
     } catch (error) {
       if (!mounted) return null;
       if (rethrowErrors) {
-        if (_latestCompletedReadToken > token && _status != null) {
+        if (_latestAcceptedReadToken > token &&
+            _acceptedStatusStillCurrent(_status)) {
           return _status;
+        }
+        if (token != _readToken && _latestReadFlight != null) {
+          return await _awaitSupersededRead(token);
         }
         rethrow;
       }
@@ -157,15 +318,20 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
         });
       }
       return null;
+    } finally {
+      onFinished();
     }
   }
 
   void _applyAuthoritativeStatus(ProjectAgentStatus next) {
     final token = ++_readToken;
-    _latestCompletedReadToken = token;
+    _latestAcceptedReadToken = token;
+    _latestAcceptedIdentity = c.host.verifiedHostIdentity;
+    _latestReadFlight = null;
     _loadingTimer?.cancel();
     _retryTimer?.cancel();
     _statusNotifier.value = next;
+    c.updateProjectAgentStatus(next);
     setState(() {
       _busy = false;
       _status = next;
@@ -320,10 +486,24 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: c.host,
+    builder: (context, _) => _buildPage(context),
+  );
+
+  Widget _buildPage(BuildContext context) {
     final s = context.strings;
     final status = _status;
     final lead = status?.lead;
+    final catalog = c.host.catalog;
+    final workerDisplay = lead == null
+        ? const <String, WorkerDisplayInfo>{}
+        : resolveProjectAgentWorkerDisplayMap(
+            lead,
+            strings: s,
+            catalog: catalog,
+            host: c.host,
+          );
     ProjectAgentWorker? editingRoleWorker;
     if (lead != null && _editingRoleWorkerId != null) {
       for (final worker in lead.workers) {
@@ -333,8 +513,12 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
         }
       }
     }
-    final title = editingRoleWorker != null
-        ? s.projectAgentRoleEditTitle(editingRoleWorker.name)
+    final editingWorkerName = editingRoleWorker == null
+        ? null
+        : (workerDisplay[editingRoleWorker.sessionId]?.displayName ??
+              editingRoleWorker.name);
+    final title = editingWorkerName != null
+        ? s.projectAgentRoleEditTitle(editingWorkerName)
         : s.projectAgent;
     final activeForm = editingRoleWorker == null ? _form : null;
     Future<void> submitForm(_Form form) async {
@@ -393,7 +577,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
                 ? [
                     WorkerRoleEditor(
                       workerSessionId: editingRoleWorker.sessionId,
-                      workerName: editingRoleWorker.name,
+                      workerName: editingWorkerName!,
                       initialRole: editingRoleWorker.role,
                       busy: _busy,
                       editable: _mayEditLead(lead),
@@ -429,7 +613,13 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
                   ]
                 : _form != null
                 ? _formView(_form!, lead: lead)
-                : _lead(context, status, lead))
+                : _lead(
+                    context,
+                    status,
+                    lead,
+                    catalog: catalog,
+                    workerDisplay: workerDisplay,
+                  ))
           else
             ..._setUp(context, status),
         ],
@@ -584,8 +774,10 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
   List<Widget> _lead(
     BuildContext context,
     ProjectAgentStatus status,
-    ProjectAgent lead,
-  ) {
+    ProjectAgent lead, {
+    required ConversationCatalog? catalog,
+    required Map<String, WorkerDisplayInfo> workerDisplay,
+  }) {
     final s = context.strings, colors = AppColors.of(context);
     final decided = [
       if (lead.scope.approvals.contains('file-change'))
@@ -616,10 +808,13 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
     final showToggle = !lead.recovering && (lead.paused ? mayResume : mayPause);
     final supportsRoleEditing =
         lead.roleChanges != null || lead.workers.any((w) => w.role != null);
-    final workerNames = {
-      for (final worker in lead.workers) worker.sessionId: worker.name,
-    };
-    final reviews = ProjectAgentReviewProjection(lead);
+    final reviews = ProjectAgentReviewProjection(
+      lead,
+      strings: s,
+      catalog: catalog,
+      host: c.host,
+      workerDisplay: workerDisplay,
+    );
     final roleChanges = lead.roleChanges == null
         ? const <WorkerRoleChange>[]
         : lead.roleChanges!.reversed.toList();
@@ -705,6 +900,16 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
                 context,
                 s,
                 worker,
+                display:
+                    workerDisplay[worker.sessionId] ??
+                    (
+                      displayName: worker.name,
+                      baseName: worker.name,
+                      disambiguator: null,
+                      visibleRoleLabel: worker.role?.label.trim().isNotEmpty == true
+                          ? worker.role!.label.trim()
+                          : null,
+                    ),
                 // Stopping a turn is a stop like any other; letting a
                 // worker go is as ending the Project Agent is.
                 mayStop: mayPause,
@@ -723,7 +928,13 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
           header: s.projectAgentRoleChangesTitle,
           children: [
             for (final change in roleChanges)
-              _roleChangeRow(context, s, change, workerNames),
+              _roleChangeRow(
+                context,
+                s,
+                change,
+                workers: lead.workers,
+                catalog: catalog,
+              ),
           ],
         ),
       ],
@@ -809,6 +1020,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
     BuildContext context,
     AppLocalizations s,
     ProjectAgentWorker worker, {
+    required WorkerDisplayInfo display,
     required bool mayStop,
     required bool mayRemove,
     required bool supportsRoleEditing,
@@ -826,7 +1038,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
         displayTime(context, lastReportAt.toIso8601String()),
     ].join(' · ');
     final metaLine = meta.isEmpty ? null : meta;
-    final roleLabel = worker.role?.label.trim();
+    final roleLabel = display.visibleRoleLabel;
     final executionBadge = switch (worker.eligibility?.executionSide) {
       'terminal' => s.projectAgentExecutionTerminal,
       'external' => s.projectAgentExecutionExternal,
@@ -841,12 +1053,13 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
           )
         : null;
     final hasBadges =
-        (roleLabel != null && roleLabel.isNotEmpty) ||
+        roleLabel != null ||
         executionBadge != null ||
         unavailablePhrase != null ||
         reviewBadge != null;
     final trailingActions = _workerActions(
       worker,
+      displayName: display.displayName,
       mayStop: mayStop,
       mayRemove: mayRemove,
     );
@@ -885,10 +1098,8 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
                             StatusMark(statusTone, size: 7, spinning: false),
                             const SizedBox(width: 8),
                             Expanded(
-                              child: Text(
-                                worker.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
+                              child: WorkerDisplayNameText(
+                                info: display,
                                 style: AppText.rowTitle.copyWith(
                                   fontWeight: FontWeight.w500,
                                   color: colors.textPrimary,
@@ -916,7 +1127,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
                               spacing: 6,
                               runSpacing: 4,
                               children: [
-                                if (roleLabel != null && roleLabel.isNotEmpty)
+                                if (roleLabel != null)
                                   _BadgePill(
                                     key: ValueKey(
                                       'worker-role-badge-${worker.sessionId}',
@@ -1051,9 +1262,10 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
   Widget _roleChangeRow(
     BuildContext context,
     AppLocalizations s,
-    WorkerRoleChange change,
-    Map<String, String> workerNames,
-  ) {
+    WorkerRoleChange change, {
+    required List<ProjectAgentWorker> workers,
+    required ConversationCatalog? catalog,
+  }) {
     final colors = AppColors.of(context);
     final rawActor = change.updatedBy == 'project-agent'
         ? s.projectAgentRoleActorProjectAgent
@@ -1064,8 +1276,13 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
             RegExp(r'[A-Za-z0-9]$').hasMatch(rawActor)
         ? '$rawActor '
         : rawActor;
-    final workerName =
-        workerNames[change.workerSessionId] ?? change.workerSessionId;
+    final workerName = resolveRoleChangeWorkerName(
+      workerSessionId: change.workerSessionId,
+      workers: workers,
+      strings: s,
+      catalog: catalog,
+      host: c.host,
+    );
     final summary = change.roleLabel != null
         ? s.projectAgentRoleChangedSet(actor, workerName, change.roleLabel!)
         : s.projectAgentRoleChangedCleared(actor, workerName);
@@ -1102,6 +1319,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
   /// turn it runs, or let it go. Nothing when it may do neither.
   Widget? _workerActions(
     ProjectAgentWorker worker, {
+    required String displayName,
     required bool mayStop,
     required bool mayRemove,
   }) {
@@ -1126,7 +1344,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
                 final choice = await showLiquidGlassMenu<String>(
                   context: context,
                   anchorContext: anchor,
-                  semanticLabel: worker.name,
+                  semanticLabel: displayName,
                   fitContent: true,
                   items: [
                     if (showStop)
@@ -1153,7 +1371,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
                 } else if (await confirmAction(
                   context,
                   s.projectAgentRemoveWorker,
-                  s.projectAgentRemoveConfirm(worker.name),
+                  s.projectAgentRemoveConfirm(displayName),
                   destructive: true,
                   confirmLabel: s.projectAgentRemoveWorker,
                 )) {

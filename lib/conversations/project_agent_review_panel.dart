@@ -4,10 +4,12 @@ import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
 
 import '../core/strings.dart';
+import '../hosts/host_repository.dart';
 import '../ui/app_theme.dart';
 import '../ui/group.dart';
 import '../ui/status_tag.dart';
 import '../ui/tokens.dart';
+import 'worker_display_name.dart';
 
 enum ReviewBadge {
   reviewing,
@@ -31,68 +33,194 @@ enum ReviewBadge {
   };
 }
 
-typedef _Participant = ({String name, String? id, bool active});
+typedef _Participant = ({
+  WorkerDisplayInfo display,
+  String? id,
+  bool active,
+});
+
+WorkerDisplayInfo _plainParticipantDisplay(String name) => (
+  displayName: name,
+  baseName: name,
+  disambiguator: null,
+  visibleRoleLabel: null,
+);
 
 class ProjectAgentReviewRow {
-  ProjectAgentReviewRow(this.review, {String? authorId, String? reviewerId})
-    : badge = switch (review.status) {
-        'reviewing' => ReviewBadge.reviewing,
-        'fixing' => ReviewBadge.fixing,
-        'waiting-limit' => ReviewBadge.waiting,
-        _ => ReviewBadge.paused,
-      },
-      _author = (
-        name: review.author,
-        id: authorId,
-        active:
-            review.status == 'fixing' ||
-            (review.status == 'waiting-limit' &&
-                review.author != review.reviewer &&
-                review.waitingFor == review.author),
-      ),
-      _reviewer = (
-        name: review.reviewer,
-        id: reviewerId,
-        active:
-            review.status == 'reviewing' ||
-            (review.status == 'waiting-limit' &&
-                review.author != review.reviewer &&
-                review.waitingFor == review.reviewer),
-      );
+  ProjectAgentReviewRow(
+    this.review, {
+    String? authorId,
+    String? reviewerId,
+    WorkerDisplayInfo? authorDisplay,
+    WorkerDisplayInfo? reviewerDisplay,
+  }) : badge = switch (review.status) {
+         'reviewing' => ReviewBadge.reviewing,
+         'fixing' => ReviewBadge.fixing,
+         'waiting-limit' => ReviewBadge.waiting,
+         _ => ReviewBadge.paused,
+       },
+       _author = (
+         display: authorDisplay ?? _plainParticipantDisplay(review.author),
+         id: authorId,
+         active:
+             review.status == 'fixing' ||
+             (review.status == 'waiting-limit' &&
+                 review.author != review.reviewer &&
+                 review.waitingFor == review.author),
+       ),
+       _reviewer = (
+         display: reviewerDisplay ?? _plainParticipantDisplay(review.reviewer),
+         id: reviewerId,
+         active:
+             review.status == 'reviewing' ||
+             (review.status == 'waiting-limit' &&
+                 review.author != review.reviewer &&
+                 review.waitingFor == review.reviewer),
+       );
 
   final ProjectAgentReview review;
   final ReviewBadge badge;
   final _Participant _author;
   final _Participant _reviewer;
+
+  String get authorDisplayName => _author.display.displayName;
+  String get reviewerDisplayName => _reviewer.display.displayName;
+  String? get authorRoleLabel => _author.display.visibleRoleLabel;
+  String? get reviewerRoleLabel => _reviewer.display.visibleRoleLabel;
 }
 
 class ProjectAgentReviewProjection {
-  ProjectAgentReviewProjection(ProjectAgent lead) {
+  ProjectAgentReviewProjection(
+    ProjectAgent lead, {
+    AppLocalizations? strings,
+    ConversationCatalog? catalog,
+    HostRepository? host,
+    SessionVisibilityFilter? isVisible,
+    Map<String, WorkerDisplayInfo>? workerDisplay,
+  }) {
+    final sessionIndex = VisibleCatalogSessionIndex.fromCatalog(
+      catalog: catalog,
+      host: host,
+      isVisible: isVisible,
+    );
     final ids = <String, String?>{};
+    final workerIdsByCanonical = <String, String>{};
     for (final worker in lead.workers) {
       ids[worker.name] = ids.containsKey(worker.name) ? null : worker.sessionId;
+      final resolved = sessionIndex.resolve(worker.sessionId);
+      if (resolved != null) {
+        workerIdsByCanonical.putIfAbsent(resolved.id, () => worker.sessionId);
+      }
     }
+
     final reviews = [...lead.reviews]
       ..sort((left, right) {
         final byTime = left.createdAt.compareTo(right.createdAt);
         return byTime != 0 ? byTime : left.exchange.compareTo(right.exchange);
       });
+
+    // Review chips display each participant's deduplicated visible role label,
+    // so disambiguation compares both resolved name and visible role across
+    // active team members and review participants, appending a 4-char canonical
+    // tail only when both name and role collide.
+    final resolvedByKey = <String, WorkerDisplayInfo>{};
+    if (strings != null) {
+      final entries = <WorkerDisplayEntry>[];
+      final entryKeys = <String>[];
+      final seenKeys = <String>{};
+      final roleByKey = <String, String?>{};
+      for (final worker in lead.workers) {
+        final workerId = worker.sessionId.trim();
+        if (workerId.isNotEmpty) {
+          roleByKey[workerId] = worker.role?.label;
+        }
+        final canonical = sessionIndex.resolve(workerId)?.id;
+        if (canonical != null) {
+          roleByKey[canonical] = worker.role?.label;
+        }
+      }
+      void addEntry(
+        String? sessionId,
+        String fallbackName, {
+        String? roleLabel,
+      }) {
+        final id = sessionId?.trim();
+        if (id == null || id.isEmpty) return;
+        final canonical = sessionIndex.resolve(id)?.id;
+        final key = canonical ?? id;
+        if (!seenKeys.add(key)) return;
+        entries.add((
+          sessionId: id,
+          fallbackName: fallbackName,
+          roleLabel: roleLabel ?? roleByKey[key] ?? roleByKey[id],
+        ));
+        entryKeys.add(key);
+      }
+
+      for (final worker in lead.workers) {
+        addEntry(worker.sessionId, worker.name, roleLabel: worker.role?.label);
+      }
+      for (final review in reviews) {
+        addEntry(review.authorSessionId ?? ids[review.author], review.author);
+        addEntry(
+          review.reviewerSessionId ?? ids[review.reviewer],
+          review.reviewer,
+        );
+      }
+      final resolved = resolveWorkerDisplayGroup(
+        entries,
+        strings: strings,
+        sessionIndex: sessionIndex,
+      );
+      for (var i = 0; i < entries.length; i++) {
+        resolvedByKey[entryKeys[i]] = resolved[i];
+      }
+    } else if (workerDisplay != null) {
+      for (final entry in workerDisplay.entries) {
+        resolvedByKey[entry.key] = entry.value;
+      }
+    }
+
+    WorkerDisplayInfo participantDisplay(String? id, String fallbackName) {
+      final cleanId = id?.trim();
+      if (cleanId != null && cleanId.isNotEmpty) {
+        final canonical = sessionIndex.resolve(cleanId)?.id;
+        final info =
+            (canonical == null ? null : resolvedByKey[canonical]) ??
+            resolvedByKey[cleanId];
+        if (info != null) return info;
+      }
+      return _plainParticipantDisplay(fallbackName);
+    }
+
     for (final review in reviews) {
+      final authorId = review.authorSessionId ?? ids[review.author];
+      final reviewerId = review.reviewerSessionId ?? ids[review.reviewer];
       final row = ProjectAgentReviewRow(
         review,
-        authorId: review.authorSessionId ?? ids[review.author],
-        reviewerId: review.reviewerSessionId ?? ids[review.reviewer],
+        authorId: authorId,
+        reviewerId: reviewerId,
+        authorDisplay: participantDisplay(authorId, review.author),
+        reviewerDisplay: participantDisplay(reviewerId, review.reviewer),
       );
       rows.add(row);
       for (final participant in [row._author, row._reviewer]) {
         final id = participant.id;
         if (id == null || id.isEmpty) continue;
-        if (participant.active &&
-            (row.badge == ReviewBadge.reviewing ||
-                row.badge == ReviewBadge.fixing)) {
-          workerBadges[id] = row.badge;
-        } else {
-          workerBadges.putIfAbsent(id, () => ReviewBadge.participating);
+        final canonical = sessionIndex.resolve(id)?.id;
+        final targetIds = <String>{
+          id,
+          if (canonical != null && workerIdsByCanonical[canonical] != null)
+            workerIdsByCanonical[canonical]!,
+        };
+        for (final targetId in targetIds) {
+          if (participant.active &&
+              (row.badge == ReviewBadge.reviewing ||
+                  row.badge == ReviewBadge.fixing)) {
+            workerBadges[targetId] = row.badge;
+          } else {
+            workerBadges.putIfAbsent(targetId, () => ReviewBadge.participating);
+          }
         }
       }
     }
@@ -146,6 +274,7 @@ class _ProjectAgentReviewsState extends State<ProjectAgentReviews> {
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 9, 14, 5),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           LayoutBuilder(
             builder: (context, limits) => Row(
@@ -200,18 +329,18 @@ class _ProjectAgentReviewsState extends State<ProjectAgentReviews> {
               ],
             ),
           ),
-          Row(
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 6,
+            runSpacing: 4,
             children: [
-              Flexible(child: _participant(context, row._author, badge)),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                child: Icon(
-                  Icons.swap_horiz,
-                  size: 15,
-                  color: colors.textSecondary,
-                ),
+              _participant(context, row._author, badge),
+              Icon(
+                Icons.swap_horiz,
+                size: 15,
+                color: colors.textSecondary,
               ),
-              Flexible(child: _participant(context, row._reviewer, badge)),
+              _participant(context, row._reviewer, badge),
             ],
           ),
         ],
@@ -224,7 +353,8 @@ class _ProjectAgentReviewsState extends State<ProjectAgentReviews> {
     final tone = colors.status(p.active ? badge.tone : StatusTone.neutral);
     final id = p.id;
     final canOpen = id != null && id.isNotEmpty;
-    final label = Row(
+    final roleLabel = p.display.visibleRoleLabel;
+    final nameRow = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         if (p.active) ...[
@@ -232,14 +362,54 @@ class _ProjectAgentReviewsState extends State<ProjectAgentReviews> {
           const SizedBox(width: 4),
         ],
         Flexible(
-          child: Text(
-            p.name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+          child: WorkerDisplayNameText(
+            info: p.display,
             style: AppText.rowSubtitle.copyWith(color: tone.text),
+            disambiguatorColor: tone.text.withValues(alpha: 0.72),
           ),
         ),
-        if (canOpen) Icon(Icons.chevron_right, size: 14, color: tone.text),
+      ],
+    );
+    final content = roleLabel == null
+        ? nameRow
+        : Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 5,
+            runSpacing: 3,
+            children: [
+              nameRow,
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: colors.surface.withValues(alpha: 0.75),
+                  borderRadius: BorderRadius.circular(AppRadius.sm),
+                  border: Border.all(color: tone.main.withValues(alpha: 0.25)),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 5,
+                    vertical: 1,
+                  ),
+                  child: Text(
+                    roleLabel,
+                    softWrap: true,
+                    style: AppText.meta.copyWith(
+                      fontSize: 11,
+                      color: tone.text,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          );
+    final label = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(child: content),
+        if (canOpen) ...[
+          const SizedBox(width: 2),
+          Icon(Icons.chevron_right, size: 14, color: tone.text),
+        ],
       ],
     );
     if (!canOpen) return label;
@@ -255,7 +425,7 @@ class _ProjectAgentReviewsState extends State<ProjectAgentReviews> {
           child: Container(
             constraints: const BoxConstraints(minHeight: 30),
             decoration: BoxDecoration(color: tone.soft, borderRadius: radius),
-            padding: const EdgeInsets.symmetric(horizontal: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
             child: label,
           ),
         ),

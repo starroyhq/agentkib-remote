@@ -89,6 +89,28 @@ class AccountLogin {
   int get hashCode => Object.hash(accountId, sessionId);
 }
 
+/// Pre-validated, immutable projection of one Project Agent Worker entry kept
+/// in memory so cache reads and catalog refreshes never re-decode raw wire JSON.
+typedef ProjectAgentCachedMember = ({
+  String sessionId,
+  String fallbackName,
+  String? roleLabel,
+});
+
+typedef ProjectAgentCatalogEvidence = ({
+  Set<String> workerIds,
+  Map<String, String> aliasTargets,
+});
+
+typedef _CachedProjectAgentStatus = ({
+  String leadSessionId,
+  String? recordedLeadCanonicalId,
+  ProjectAgentStatus status,
+  List<ProjectAgentCachedMember> members,
+  Set<String> recordedCatalogWorkerIds,
+  Map<String, String?> recordedMemberResolutions,
+});
+
 class SavedHost {
   const SavedHost({
     required this.address,
@@ -261,6 +283,7 @@ class HostRepository extends ChangeNotifier {
     };
     _catalog = _catalogReadSnapshot = value;
     _catalogRequestOrder = null;
+    _reconcileProjectAgentCacheWithCatalog();
   }
 
   /// [id] 不能列出或打开：目录把它标为隐藏，或者在这里删掉了。
@@ -639,10 +662,286 @@ class HostRepository extends ChangeNotifier {
   // 时先显示它们，同时在后台重读；电脑仍会在执行前按实时目录核对。
   final _managedOptions = <String, ManagedOptions>{};
   final _sessionSettings = <String, SessionSettings>{};
+  final _projectAgentStatuses = <String, _CachedProjectAgentStatus>{};
+
+  /// Verified host + boot + device identity scoping in-memory Project Agent
+  /// caches. Returns `null` until access is approved with non-empty boot and
+  /// device IDs.
+  String? get verifiedHostIdentity {
+    final address = current?.address;
+    final identity = access;
+    final bootId = identity?.bootId;
+    final deviceId = identity?.device?.id;
+    if (address == null ||
+        address.isEmpty ||
+        identity == null ||
+        !identity.approved ||
+        bootId == null ||
+        bootId.isEmpty ||
+        deviceId == null ||
+        deviceId.isEmpty) {
+      return null;
+    }
+    return '$address\n$bootId\n$deviceId';
+  }
 
   String? _cacheKey(String part) {
     final address = current?.address;
     return address == null ? null : '$address\n$part';
+  }
+
+  String? _projectAgentCacheKey(String sessionId) {
+    final identity = verifiedHostIdentity;
+    if (identity == null || sessionId.isEmpty) return null;
+    return '$identity\n$sessionId';
+  }
+
+  /// Eagerly validates and projects every Worker member field on [status]
+  /// before publishing to cache.
+  ///
+  /// - Confirmed non-lead (`status.lead == null`) or empty worker list returns
+  ///   a non-null empty list `const []` to preserve confirmed-empty semantics.
+  /// - Any malformed wire field (e.g. non-String or empty `sessionId`) returns
+  ///   `null` so invalid payloads never enter cache or throw during later reads
+  ///   and catalog refreshes.
+  static List<ProjectAgentCachedMember>? extractValidProjectAgentMembers(
+    ProjectAgentStatus status,
+  ) {
+    try {
+      final lead = status.lead;
+      if (lead == null) return const <ProjectAgentCachedMember>[];
+      final projected = <ProjectAgentCachedMember>[];
+      for (final worker in lead.workers) {
+        final sessionId = worker.sessionId.trim();
+        if (sessionId.isEmpty) return null;
+        final fallbackName = worker.name;
+        final roleLabel = worker.role?.label;
+        projected.add((
+          sessionId: sessionId,
+          fallbackName: fallbackName,
+          roleLabel: roleLabel,
+        ));
+      }
+      return List<ProjectAgentCachedMember>.unmodifiable(projected);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Visible catalog lookup for the current host, matching canonical IDs first
+  /// and then unique non-colliding singular/plural aliases.
+  ({
+    Map<String, SessionSummary> byId,
+    Map<String, SessionSummary> byAlias,
+  })
+  _visibleCatalogLookup() {
+    final sessions = _catalog?.sessions;
+    if (sessions == null || sessions.isEmpty) {
+      return (byId: const {}, byAlias: const {});
+    }
+    final byId = <String, SessionSummary>{};
+    for (final session in sessions) {
+      if (!isSessionVisible(session) || isSessionExcluded(session.id)) {
+        continue;
+      }
+      final id = session.id.trim();
+      if (id.isNotEmpty) byId[id] = session;
+    }
+    final aliasOwners = <String, Set<String>>{};
+    for (final entry in byId.entries) {
+      final aliases = <String>{
+        if (entry.value.indexedSessionId != null)
+          entry.value.indexedSessionId!.trim(),
+        for (final raw in entry.value.indexedSessionIds) raw.trim(),
+      };
+      for (final alias in aliases) {
+        if (alias.isEmpty || byId.containsKey(alias)) continue;
+        aliasOwners.putIfAbsent(alias, () => <String>{}).add(entry.key);
+      }
+    }
+    final byAlias = <String, SessionSummary>{
+      for (final entry in aliasOwners.entries)
+        if (entry.value.length == 1) entry.key: byId[entry.value.single]!,
+    };
+    return (byId: byId, byAlias: byAlias);
+  }
+
+  /// Canonical IDs of visible catalog rows whose orchestration points to
+  /// [leadSessionId]. Used to snapshot membership evidence at request start and
+  /// detect membership drift without evicting on unrelated title/activity edits.
+  Set<String> visibleLeadWorkerIds(String leadSessionId) =>
+      _visibleLeadWorkerIds(leadSessionId);
+
+  /// Snapshots canonical lead membership and unambiguous visible alias
+  /// mappings at request start so late panel responses with drifted membership
+  /// or revoked aliases can be distinguished from ordinary title/activity edits.
+  ProjectAgentCatalogEvidence visibleLeadCatalogEvidence(String leadSessionId) {
+    final lookup = _visibleCatalogLookup();
+    return (
+      workerIds: _visibleLeadWorkerIds(leadSessionId, lookup: lookup),
+      aliasTargets: {
+        for (final entry in lookup.byAlias.entries) entry.key: entry.value.id,
+      },
+    );
+  }
+
+  Set<String> _visibleLeadWorkerIds(
+    String leadSessionId, {
+    ({Map<String, SessionSummary> byId, Map<String, SessionSummary> byAlias})?
+    lookup,
+  }) {
+    final resolved = lookup ?? _visibleCatalogLookup();
+    if (resolved.byId.isEmpty) return const {};
+    String canonical(String? raw) {
+      final clean = raw?.trim() ?? '';
+      if (clean.isEmpty) return '';
+      return (resolved.byId[clean] ?? resolved.byAlias[clean])?.id ?? clean;
+    }
+
+    final canonicalLead = canonical(leadSessionId);
+    if (canonicalLead.isEmpty) return const {};
+    return {
+      for (final session in resolved.byId.values)
+        if (session.orchestration?.isWorker == true &&
+            canonical(session.orchestration?.leadId) == canonicalLead)
+          session.id,
+    };
+  }
+
+  String? _resolveVisibleCanonicalId(
+    String sessionId, {
+    ({Map<String, SessionSummary> byId, Map<String, SessionSummary> byAlias})?
+    lookup,
+  }) {
+    final clean = sessionId.trim();
+    if (clean.isEmpty) return null;
+    final resolved = lookup ?? _visibleCatalogLookup();
+    return (resolved.byId[clean] ?? resolved.byAlias[clean])?.id;
+  }
+
+  Map<String, String?> _resolvePanelMemberIdentities(
+    List<ProjectAgentCachedMember> members, {
+    ({Map<String, SessionSummary> byId, Map<String, SessionSummary> byAlias})?
+    lookup,
+  }) {
+    final resolved = lookup ?? _visibleCatalogLookup();
+    return {
+      for (final member in members)
+        member.sessionId:
+            (resolved.byId[member.sessionId] ??
+                    resolved.byAlias[member.sessionId])
+                ?.id,
+    };
+  }
+
+  bool _relevantAliasesChanged(
+    String leadSessionId,
+    List<ProjectAgentCachedMember> members,
+    ProjectAgentCatalogEvidence requestEvidence,
+    ({Map<String, SessionSummary> byId, Map<String, SessionSummary> byAlias})
+    lookup,
+  ) {
+    final usedIds = <String>{
+      leadSessionId.trim(),
+      for (final member in members) member.sessionId,
+    }..remove('');
+    for (final rawId in usedIds) {
+      if (requestEvidence.aliasTargets[rawId] != lookup.byAlias[rawId]?.id) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Whether canonical lead membership or any alias actually referenced by
+  /// [sessionId] or [status] changed since [requestEvidence] was captured.
+  bool didProjectAgentCatalogDrift(
+    String sessionId,
+    ProjectAgentStatus status,
+    ProjectAgentCatalogEvidence requestEvidence,
+  ) {
+    final members = extractValidProjectAgentMembers(status);
+    if (members == null) return false;
+    final lookup = _visibleCatalogLookup();
+    final liveWorkers = _visibleLeadWorkerIds(sessionId, lookup: lookup);
+    if (!setEquals(liveWorkers, requestEvidence.workerIds)) return true;
+    return _relevantAliasesChanged(sessionId, members, requestEvidence, lookup);
+  }
+
+  static bool _cachedMemberIdentityBroken(
+    _CachedProjectAgentStatus cached,
+    String? currentLeadCanonicalId,
+    Map<String, String?> currentMemberResolutions,
+  ) {
+    if (cached.recordedLeadCanonicalId != null &&
+        currentLeadCanonicalId != cached.recordedLeadCanonicalId) {
+      return true;
+    }
+    return cached.recordedMemberResolutions.entries.any(
+      (entry) =>
+          entry.value != null &&
+          currentMemberResolutions[entry.key] != entry.value,
+    );
+  }
+
+  void _reconcileProjectAgentCacheWithCatalog() {
+    if (_projectAgentStatuses.isEmpty) return;
+    final identity = verifiedHostIdentity;
+    if (identity == null) {
+      _projectAgentStatuses.clear();
+      return;
+    }
+    final lookup = _visibleCatalogLookup();
+    final prefix = '$identity\n';
+    for (final entry in _projectAgentStatuses.entries.toList()) {
+      if (!entry.key.startsWith(prefix)) {
+        _projectAgentStatuses.remove(entry.key);
+        continue;
+      }
+      final cached = entry.value;
+      final liveWorkers = _visibleLeadWorkerIds(
+        cached.leadSessionId,
+        lookup: lookup,
+      );
+      final currentLeadCanonicalId = _resolveVisibleCanonicalId(
+        cached.leadSessionId,
+        lookup: lookup,
+      );
+      final currentMemberResolutions = _resolvePanelMemberIdentities(
+        cached.members,
+        lookup: lookup,
+      );
+      if (_cachedMemberIdentityBroken(
+        cached,
+        currentLeadCanonicalId,
+        currentMemberResolutions,
+      )) {
+        _projectAgentStatuses.remove(entry.key);
+        continue;
+      }
+      final panelVisibleWorkers = {
+        for (final id in currentMemberResolutions.values) ?id,
+      };
+      final identityChanged =
+          currentLeadCanonicalId != cached.recordedLeadCanonicalId ||
+          !mapEquals(
+            currentMemberResolutions,
+            cached.recordedMemberResolutions,
+          );
+      if (setEquals(liveWorkers, panelVisibleWorkers)) {
+        _projectAgentStatuses[entry.key] = (
+          leadSessionId: cached.leadSessionId,
+          recordedLeadCanonicalId: currentLeadCanonicalId,
+          status: cached.status,
+          members: cached.members,
+          recordedCatalogWorkerIds: liveWorkers,
+          recordedMemberResolutions: currentMemberResolutions,
+        );
+      } else if (identityChanged ||
+          !setEquals(liveWorkers, cached.recordedCatalogWorkerIds)) {
+        _projectAgentStatuses.remove(entry.key);
+      }
+    }
   }
 
   ManagedOptions? cachedManagedOptions(String agent) {
@@ -671,10 +970,131 @@ class HostRepository extends ChangeNotifier {
     }
   }
 
+  _CachedProjectAgentStatus? _validatedCachedProjectAgent(String sessionId) {
+    final key = _projectAgentCacheKey(sessionId);
+    if (key == null) return null;
+    final cached = _projectAgentStatuses[key];
+    if (cached == null) return null;
+    final lookup = _visibleCatalogLookup();
+    final liveWorkers = _visibleLeadWorkerIds(
+      cached.leadSessionId,
+      lookup: lookup,
+    );
+    final currentLeadCanonicalId = _resolveVisibleCanonicalId(
+      cached.leadSessionId,
+      lookup: lookup,
+    );
+    final currentMemberResolutions = _resolvePanelMemberIdentities(
+      cached.members,
+      lookup: lookup,
+    );
+    if (_cachedMemberIdentityBroken(
+      cached,
+      currentLeadCanonicalId,
+      currentMemberResolutions,
+    )) {
+      _projectAgentStatuses.remove(key);
+      return null;
+    }
+    final panelVisibleWorkers = {
+      for (final id in currentMemberResolutions.values) ?id,
+    };
+    final identityChanged =
+        currentLeadCanonicalId != cached.recordedLeadCanonicalId ||
+        !mapEquals(currentMemberResolutions, cached.recordedMemberResolutions);
+    if (!setEquals(liveWorkers, panelVisibleWorkers) &&
+        (identityChanged ||
+            !setEquals(liveWorkers, cached.recordedCatalogWorkerIds))) {
+      _projectAgentStatuses.remove(key);
+      return null;
+    }
+    return cached;
+  }
+
+  ProjectAgentStatus? cachedProjectAgentStatus(String sessionId) =>
+      _validatedCachedProjectAgent(sessionId)?.status;
+
+  List<ProjectAgentCachedMember>? cachedProjectAgentMembers(String sessionId) =>
+      _validatedCachedProjectAgent(sessionId)?.members;
+
+  /// Validates [status] and records its projected members under the verified
+  /// host/boot/device identity.
+  ///
+  /// Returns `false` (and does not publish to cache) if [status] contains
+  /// malformed member fields, if [expectedIdentity] no longer matches the
+  /// current verified host identity, or if [requestCatalogWorkerIds] /
+  /// [requestCatalogEvidence] was supplied and this Lead's catalog membership
+  /// or alias resolution changed while the request was in flight in a way that
+  /// contradicts [status].
+  bool? rememberProjectAgentStatus(
+    String sessionId,
+    ProjectAgentStatus status, {
+    String? expectedIdentity,
+    Set<String>? requestCatalogWorkerIds,
+    ProjectAgentCatalogEvidence? requestCatalogEvidence,
+  }) {
+    final key = _projectAgentCacheKey(sessionId);
+    if (key == null) return false;
+    if (expectedIdentity != null && verifiedHostIdentity != expectedIdentity) {
+      return false;
+    }
+    final members = extractValidProjectAgentMembers(status);
+    if (members == null) {
+      _projectAgentStatuses.remove(key);
+      return false;
+    }
+    final lookup = _visibleCatalogLookup();
+    final liveWorkers = _visibleLeadWorkerIds(sessionId, lookup: lookup);
+    final currentLeadCanonicalId = _resolveVisibleCanonicalId(
+      sessionId,
+      lookup: lookup,
+    );
+    final currentMemberResolutions = _resolvePanelMemberIdentities(
+      members,
+      lookup: lookup,
+    );
+    final panelVisibleWorkers = {
+      for (final id in currentMemberResolutions.values) ?id,
+    };
+    final effectiveRequestWorkers =
+        requestCatalogEvidence?.workerIds ?? requestCatalogWorkerIds;
+    final membershipChanged =
+        effectiveRequestWorkers != null &&
+        !setEquals(liveWorkers, effectiveRequestWorkers);
+    final relevantAliasChanged =
+        requestCatalogEvidence != null &&
+        _relevantAliasesChanged(
+          sessionId,
+          members,
+          requestCatalogEvidence,
+          lookup,
+        );
+    if (relevantAliasChanged ||
+        (membershipChanged && !setEquals(panelVisibleWorkers, liveWorkers))) {
+      _projectAgentStatuses.remove(key);
+      return false;
+    }
+    _projectAgentStatuses
+      ..remove(key)
+      ..[key] = (
+        leadSessionId: sessionId,
+        recordedLeadCanonicalId: currentLeadCanonicalId,
+        status: status,
+        members: members,
+        recordedCatalogWorkerIds: liveWorkers,
+        recordedMemberResolutions: currentMemberResolutions,
+      );
+    while (_projectAgentStatuses.length > 64) {
+      _projectAgentStatuses.remove(_projectAgentStatuses.keys.first);
+    }
+    return true;
+  }
+
   void _forgetCachedOptions(String address) {
     bool owned(String key) => key.startsWith('$address\n');
     _managedOptions.removeWhere((key, _) => owned(key));
     _sessionSettings.removeWhere((key, _) => owned(key));
+    _projectAgentStatuses.removeWhere((key, _) => owned(key));
   }
 
   Timer? _pairTimer;
@@ -1115,6 +1535,7 @@ class HostRepository extends ChangeNotifier {
     replay?.add(patch);
     if (!identical(result.catalog, before)) {
       _catalog = result.catalog;
+      _reconcileProjectAgentCacheWithCatalog();
       _changed();
     }
     return !result.needsReadState;
@@ -1927,6 +2348,7 @@ class HostRepository extends ChangeNotifier {
         final applied = applyCatalogSessionPatch(_catalog!, patch);
         if (applied != null) {
           _catalog = applied.catalog;
+          _reconcileProjectAgentCacheWithCatalog();
         } else {
           _catalogDirty = true;
         }
@@ -1954,6 +2376,7 @@ class HostRepository extends ChangeNotifier {
   }
 
   void _invalidateSnapshot() {
+    _projectAgentStatuses.clear();
     _resetCatalog();
     if (_snapshotInvalidated || current == null) return;
     _snapshotInvalidated = true;
@@ -2435,6 +2858,7 @@ class HostRepository extends ChangeNotifier {
       _managedOptions.clear();
       _sessionSettings.clear();
     }
+    _projectAgentStatuses.clear();
     ++generation;
     _connectFlight = null;
     restoringSelection = false;

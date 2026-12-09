@@ -12,7 +12,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
-class _Host extends Mock implements HostRepository {}
+class _Host extends Mock implements HostRepository {
+  @override
+  bool isSessionExcluded(String id) => false;
+}
 
 class _Client extends Mock implements AgentKibClient {}
 
@@ -632,7 +635,13 @@ void main() {
 
       expect(find.byKey(const ValueKey('worker-assignment-sheet')), findsNothing);
       expect(find.text('3 个 Worker'), findsOneWidget);
-      expect(find.text('title-worker'), findsOneWidget);
+      expect(
+        find.text(
+          '超长标题测试：在窄屏和放大字号下依然应当在末尾稳定省略而不会撑破整行卡片布局导致溢出异常',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('title-worker'), findsNothing);
     },
   );
 

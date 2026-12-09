@@ -8,6 +8,7 @@ import '../core/diagnostics.dart';
 import '../core/reason_codes.dart';
 import 'composer_attachments.dart';
 import 'photo_copies.dart';
+import 'worker_display_name.dart';
 
 enum DraftUploadStatus { uploading, failed }
 
@@ -695,6 +696,275 @@ class ConversationController extends ChangeNotifier {
   bool _initialized = false;
   bool _controlsInitialized = false;
   int _liveDelivery = 0;
+
+  ({
+    String identity,
+    String? recordedLeadCanonicalId,
+    ProjectAgentStatus status,
+    List<WorkerDisplayEntry> members,
+    Set<String> recordedCatalogWorkerIds,
+    Map<String, String?> recordedMemberResolutions,
+  })? _projectAgentTeam;
+
+  String? _currentVerifiedHostIdentity() {
+    final fromHost = host.verifiedHostIdentity;
+    if (fromHost != null) return fromHost;
+    final identity = host.access;
+    final bootId = identity?.bootId;
+    final deviceId = identity?.device?.id;
+    if (identity == null ||
+        !identity.approved ||
+        bootId == null ||
+        bootId.isEmpty ||
+        deviceId == null ||
+        deviceId.isEmpty) {
+      return null;
+    }
+    return '${host.current?.address ?? ''}\n$bootId\n$deviceId';
+  }
+
+  static List<WorkerDisplayEntry>? _extractValidTeamMembers(
+    ProjectAgentStatus status,
+  ) => HostRepository.extractValidProjectAgentMembers(status);
+
+  Set<String> _visibleCatalogLeadWorkerIds(
+    VisibleCatalogSessionIndex sessionIndex,
+  ) {
+    final canonicalLead = sessionIndex.canonicalId(session.id);
+    if (canonicalLead == null || canonicalLead.isEmpty) return const {};
+    return {
+      for (final row in sessionIndex.sessions)
+        if (row.orchestration?.isWorker == true &&
+            sessionIndex.canonicalId(row.orchestration?.leadId) ==
+                canonicalLead)
+          row.id,
+    };
+  }
+
+  static Map<String, String?> _resolveLocalMemberIdentities(
+    List<WorkerDisplayEntry> members,
+    VisibleCatalogSessionIndex sessionIndex,
+  ) => {
+    for (final member in members)
+      ?member.sessionId: sessionIndex.resolve(member.sessionId)?.id,
+  };
+
+  /// Most recently loaded Project Agent status for this conversation (populated
+  /// when the Project Agent panel reads or mutates lead state), or `null` when
+  /// the panel has not been loaded yet or its host/boot/device identity,
+  /// catalog membership, or alias resolution has since changed.
+  ProjectAgentStatus? get projectAgentStatus {
+    if (!valid) return null;
+    final identity = _currentVerifiedHostIdentity();
+    if (identity == null) {
+      _projectAgentTeam = null;
+      return null;
+    }
+    if (host.verifiedHostIdentity != null) {
+      final cached = host.cachedProjectAgentStatus(session.id);
+      if (cached == null) {
+        _projectAgentTeam = null;
+        return null;
+      }
+      return cached;
+    }
+    final local = _projectAgentTeam;
+    if (local == null || local.identity != identity) {
+      _projectAgentTeam = null;
+      return null;
+    }
+    final sessionIndex = VisibleCatalogSessionIndex.fromCatalog(host: host);
+    final liveWorkers = _visibleCatalogLeadWorkerIds(sessionIndex);
+    final currentLeadCanonicalId = sessionIndex.resolve(session.id)?.id;
+    final currentMemberResolutions = _resolveLocalMemberIdentities(
+      local.members,
+      sessionIndex,
+    );
+    final identityBroken =
+        (local.recordedLeadCanonicalId != null &&
+            currentLeadCanonicalId != local.recordedLeadCanonicalId) ||
+        local.recordedMemberResolutions.entries.any(
+          (entry) =>
+              entry.value != null &&
+              currentMemberResolutions[entry.key] != entry.value,
+        );
+    if (identityBroken) {
+      _projectAgentTeam = null;
+      return null;
+    }
+    final panelVisibleWorkers = {
+      for (final id in currentMemberResolutions.values) ?id,
+    };
+    final identityChanged =
+        currentLeadCanonicalId != local.recordedLeadCanonicalId ||
+        !mapEquals(currentMemberResolutions, local.recordedMemberResolutions);
+    if (!setEquals(liveWorkers, panelVisibleWorkers) &&
+        (identityChanged ||
+            !setEquals(liveWorkers, local.recordedCatalogWorkerIds))) {
+      _projectAgentTeam = null;
+      return null;
+    }
+    return local.status;
+  }
+
+  /// Loaded team members from the Project Agent panel for single-card
+  /// disambiguation, or `null` when panel data has not been loaded yet (or was
+  /// malformed or invalidated by host reboot, device identity change,
+  /// membership drift, or alias revocation). Confirmed empty rosters return
+  /// `const []`.
+  List<WorkerDisplayEntry>? get projectAgentTeamMembers {
+    if (!valid) return null;
+    final identity = _currentVerifiedHostIdentity();
+    if (identity == null) {
+      _projectAgentTeam = null;
+      return null;
+    }
+    if (host.verifiedHostIdentity != null) {
+      final members = host.cachedProjectAgentMembers(session.id);
+      if (members == null) {
+        _projectAgentTeam = null;
+        return null;
+      }
+      return members;
+    }
+    final status = projectAgentStatus;
+    if (status == null) return null;
+    final local = _projectAgentTeam;
+    if (local != null && identical(local.status, status)) {
+      return local.members;
+    }
+    final members = _extractValidTeamMembers(status);
+    if (members == null) {
+      _projectAgentTeam = null;
+      return null;
+    }
+    final sessionIndex = VisibleCatalogSessionIndex.fromCatalog(host: host);
+    _projectAgentTeam = (
+      identity: identity,
+      recordedLeadCanonicalId: sessionIndex.resolve(session.id)?.id,
+      status: status,
+      members: members,
+      recordedCatalogWorkerIds: _visibleCatalogLeadWorkerIds(sessionIndex),
+      recordedMemberResolutions: _resolveLocalMemberIdentities(
+        members,
+        sessionIndex,
+      ),
+    );
+    return members;
+  }
+
+  /// Validates and stores the latest loaded Project Agent status for this
+  /// conversation and notifies transcript listeners so report cards stay
+  /// aligned with the panel. Returns `false` if rejected (malformed payload,
+  /// stale host identity, or superseded by a newer catalog membership or alias
+  /// change).
+  bool? updateProjectAgentStatus(
+    ProjectAgentStatus status, {
+    String? expectedIdentity,
+    Set<String>? requestCatalogWorkerIds,
+    ProjectAgentCatalogEvidence? requestCatalogEvidence,
+  }) {
+    if (!valid) return false;
+    final identity = _currentVerifiedHostIdentity();
+    if (identity == null ||
+        (expectedIdentity != null && identity != expectedIdentity)) {
+      if (identity == null) {
+        _projectAgentTeam = null;
+        _changed();
+      }
+      return false;
+    }
+    final members = _extractValidTeamMembers(status);
+    if (members == null) {
+      _projectAgentTeam = null;
+      host.rememberProjectAgentStatus(
+        session.id,
+        status,
+        expectedIdentity: expectedIdentity,
+        requestCatalogWorkerIds: requestCatalogWorkerIds,
+        requestCatalogEvidence: requestCatalogEvidence,
+      );
+      _changed();
+      return false;
+    }
+    final sessionIndex = VisibleCatalogSessionIndex.fromCatalog(host: host);
+    final liveWorkers = _visibleCatalogLeadWorkerIds(sessionIndex);
+    final currentLeadCanonicalId = sessionIndex.resolve(session.id)?.id;
+    final currentMemberResolutions = _resolveLocalMemberIdentities(
+      members,
+      sessionIndex,
+    );
+    final panelVisibleWorkers = {
+      for (final id in currentMemberResolutions.values) ?id,
+    };
+    final effectiveRequestWorkers =
+        requestCatalogEvidence?.workerIds ?? requestCatalogWorkerIds;
+    final membershipChanged =
+        effectiveRequestWorkers != null &&
+        !setEquals(liveWorkers, effectiveRequestWorkers);
+    var relevantAliasChanged = false;
+    if (requestCatalogEvidence != null) {
+      final usedIds = <String>{
+        session.id.trim(),
+        for (final member in members) ?member.sessionId,
+      }..remove('');
+      for (final rawId in usedIds) {
+        final resolved = sessionIndex.resolve(rawId);
+        final currentAliasTarget = resolved != null && resolved.id != rawId
+            ? resolved.id
+            : null;
+        if (requestCatalogEvidence.aliasTargets[rawId] != currentAliasTarget) {
+          relevantAliasChanged = true;
+          break;
+        }
+      }
+    }
+    if (relevantAliasChanged ||
+        (membershipChanged && !setEquals(panelVisibleWorkers, liveWorkers))) {
+      _projectAgentTeam = null;
+      host.rememberProjectAgentStatus(
+        session.id,
+        status,
+        expectedIdentity: expectedIdentity,
+        requestCatalogWorkerIds: requestCatalogWorkerIds,
+        requestCatalogEvidence: requestCatalogEvidence,
+      );
+      _changed();
+      return false;
+    }
+    if (host.verifiedHostIdentity != null) {
+      final accepted = host.rememberProjectAgentStatus(
+        session.id,
+        status,
+        expectedIdentity: expectedIdentity,
+        requestCatalogWorkerIds: requestCatalogWorkerIds,
+        requestCatalogEvidence: requestCatalogEvidence,
+      );
+      if (accepted == false) {
+        _projectAgentTeam = null;
+        _changed();
+        return false;
+      }
+    } else {
+      host.rememberProjectAgentStatus(
+        session.id,
+        status,
+        expectedIdentity: expectedIdentity,
+        requestCatalogWorkerIds: requestCatalogWorkerIds,
+        requestCatalogEvidence: requestCatalogEvidence,
+      );
+    }
+    _projectAgentTeam = (
+      identity: identity,
+      recordedLeadCanonicalId: currentLeadCanonicalId,
+      status: status,
+      members: members,
+      recordedCatalogWorkerIds: liveWorkers,
+      recordedMemberResolutions: currentMemberResolutions,
+    );
+    _changed();
+    return true;
+  }
 
   /// How many times the computer said this conversation's queue changed.
   int queueChanges = 0;

@@ -1302,6 +1302,7 @@ void main() {
         addTearDown(tester.view.resetDevicePixelRatio);
         const computer = 'Work Mac';
         const name = 'mobile-review-w1';
+        const workerPrefix = 'Worker · Delegated by Project Agent';
         final session = SessionSummary.fromJson({
           ...testSession().json,
           if (worker) 'orchestration': {'role': 'worker', 'name': name},
@@ -1332,17 +1333,18 @@ void main() {
           ),
         );
         final subtitle = find.text(
-          worker ? '$name · synthetic-workspace' : 'agentkib · $computer',
+          worker ? '$workerPrefix · synthetic-workspace' : 'agentkib · $computer',
         );
+        expect(find.textContaining(name), findsNothing);
         final paragraph = tester.renderObject<RenderParagraph>(
           find.descendant(of: subtitle, matching: find.byType(RichText)),
         );
         if (worker) {
-          final nameBoxes = paragraph.getBoxesForSelection(
-            const TextSelection(baseOffset: 0, extentOffset: name.length),
+          final prefixBoxes = paragraph.getBoxesForSelection(
+            const TextSelection(baseOffset: 0, extentOffset: workerPrefix.length),
           );
-          expect(nameBoxes.single.right, greaterThan(100));
-          expect(nameBoxes.single.right, lessThan(paragraph.size.width));
+          expect(prefixBoxes.single.right, greaterThan(100));
+          expect(prefixBoxes.single.right, lessThanOrEqualTo(paragraph.size.width));
         } else {
           expect(paragraph.didExceedMaxLines, isFalse);
         }
@@ -1488,11 +1490,10 @@ void main() {
         expect(openLead, showLead ? findsOneWidget : findsNothing);
         if (showLead) {
           expect(
-            find.textContaining(
-              'synthetic-worker · Delegated by Synthetic lead',
-            ),
-            findsOneWidget,
+            find.textContaining('Worker · Delegated by Synthetic lead'),
+            findsWidgets,
           );
+          expect(find.textContaining('synthetic-worker'), findsNothing);
           await tester.tap(openLead);
           await tester.pumpAndSettle();
           expect(find.text('Synthetic lead'), findsOneWidget);
