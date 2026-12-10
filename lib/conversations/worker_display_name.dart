@@ -30,12 +30,15 @@ String workerSessionShortId(String sessionId) {
   return clean.length <= 4 ? clean : clean.substring(clean.length - 4);
 }
 
-/// Returns [roleLabel] trimmed when non-empty and distinct from [baseName]
-/// (case-insensitively), or `null` when absent or identical to [baseName].
+/// Returns [roleLabel] trimmed when non-empty and not contained in [baseName]
+/// (trimmed, case-insensitively), or `null` when absent or already contained
+/// in [baseName].
 String? deduplicateWorkerRoleLabel(String? roleLabel, String baseName) {
   final trimmed = roleLabel?.trim();
   if (trimmed == null || trimmed.isEmpty) return null;
-  if (trimmed.toLowerCase() == baseName.trim().toLowerCase()) return null;
+  if (baseName.trim().toLowerCase().contains(trimmed.toLowerCase())) {
+    return null;
+  }
   return trimmed;
 }
 

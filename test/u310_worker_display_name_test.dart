@@ -226,6 +226,89 @@ void main() {
       expect(resolved[3].displayName, '架构 · 7a8b');
       expect(resolved[3].visibleRoleLabel, isNull);
     });
+
+    test(
+      'deduplicateWorkerRoleLabel omits role when contained in trimmed case-insensitive displayName',
+      () {
+        expect(deduplicateWorkerRoleLabel('前端', '前端工程师'), isNull);
+        expect(deduplicateWorkerRoleLabel(' qa ', '  Mobile QA Review  '), isNull);
+        expect(deduplicateWorkerRoleLabel('架构', '架构'), isNull);
+        expect(deduplicateWorkerRoleLabel('   ', '前端工程师'), isNull);
+        expect(deduplicateWorkerRoleLabel(null, '前端工程师'), isNull);
+        expect(deduplicateWorkerRoleLabel(' 测试 ', '前端工程师'), '测试');
+        expect(deduplicateWorkerRoleLabel('前端', '   '), '前端');
+      },
+    );
+
+    test(
+      'resolveWorkerDisplayGroup compares deduplicated visible roles and appends 4-char short ID when containment-deduped peers collide',
+      () {
+        final s = lookupAppLocalizations(const Locale('zh'));
+        final catalog = _catalog([
+          {'id': 'sess-fe-1111', 'title': '前端架构评审'},
+          {'id': 'sess-fe-2222', 'title': '前端架构评审'},
+          {'id': 'sess-fe-3333', 'title': '前端架构评审'},
+          {'id': 'sess-qa-4444', 'title': 'Mobile QA Review'},
+          {'id': 'sess-qa-5555', 'title': 'Mobile QA Review'},
+        ]);
+        final resolved = resolveWorkerDisplayGroup(
+          [
+            // Both roles ('前端', '架构') are contained in '前端架构评审' ->
+            // both deduplicate to null visible role -> collide & get 4-char IDs.
+            (
+              sessionId: 'sess-fe-1111',
+              fallbackName: 'worker-1',
+              roleLabel: '前端',
+            ),
+            (
+              sessionId: 'sess-fe-2222',
+              fallbackName: 'worker-2',
+              roleLabel: '架构',
+            ),
+            // Same title, distinct visible role ('测试' not in '前端架构评审') ->
+            // no collision, keeps visible role and no short ID.
+            (
+              sessionId: 'sess-fe-3333',
+              fallbackName: 'worker-3',
+              roleLabel: ' 测试 ',
+            ),
+            // Case-insensitive + trimmed containment collision with no-role peer.
+            (
+              sessionId: 'sess-qa-4444',
+              fallbackName: 'worker-4',
+              roleLabel: ' qa ',
+            ),
+            (
+              sessionId: 'sess-qa-5555',
+              fallbackName: 'worker-5',
+              roleLabel: null,
+            ),
+          ],
+          strings: s,
+          catalog: catalog,
+        );
+
+        expect(resolved[0].displayName, '前端架构评审 · 1111');
+        expect(resolved[0].disambiguator, '1111');
+        expect(resolved[0].visibleRoleLabel, isNull);
+
+        expect(resolved[1].displayName, '前端架构评审 · 2222');
+        expect(resolved[1].disambiguator, '2222');
+        expect(resolved[1].visibleRoleLabel, isNull);
+
+        expect(resolved[2].displayName, '前端架构评审');
+        expect(resolved[2].disambiguator, isNull);
+        expect(resolved[2].visibleRoleLabel, '测试');
+
+        expect(resolved[3].displayName, 'Mobile QA Review · 4444');
+        expect(resolved[3].disambiguator, '4444');
+        expect(resolved[3].visibleRoleLabel, isNull);
+
+        expect(resolved[4].displayName, 'Mobile QA Review · 5555');
+        expect(resolved[4].disambiguator, '5555');
+        expect(resolved[4].visibleRoleLabel, isNull);
+      },
+    );
   });
 
   group('U310 / P30 Worker display name — WorkerReportCard', () {
