@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/chat_composer.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
+import 'package:agentkib_remote/core/preferences.dart';
+import 'package:agentkib_remote/core/providers.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/l10n/app_localizations.dart';
 import 'package:agentkib_remote/ui/app_theme.dart';
@@ -11,6 +13,7 @@ import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/fakes.dart';
 
@@ -23,6 +26,8 @@ class _P31Client extends FakeHostClient {
     this.queueOffersResume = true,
     this.queueOffersPause = true,
     this.queueResumeAvailable = true,
+    this.steerAvailable,
+    this.queueAddAvailable = true,
     this.queueActions,
     this.queuePaused = false,
     this.queueReason,
@@ -55,6 +60,8 @@ class _P31Client extends FakeHostClient {
   bool queueOffersResume;
   bool queueOffersPause;
   bool queueResumeAvailable;
+  bool? steerAvailable;
+  bool? queueAddAvailable;
   List<String>? queueActions;
   bool queuePaused;
   String? queueReason;
@@ -105,6 +112,7 @@ class _P31Client extends FakeHostClient {
         queueActions ??
         [
           'list',
+          if (queueAddAvailable == true) 'add',
           if (queueOffersPause) 'pause',
           if (queueOffersResume) 'resume',
           'delete',
@@ -130,7 +138,9 @@ class _P31Client extends FakeHostClient {
         'queue-delete': {'available': true},
         'queue-update': {'available': true},
         'queue-steer': {'available': true},
-        'queue-add': {'available': true},
+        if (steerAvailable != null) 'steer': {'available': steerAvailable},
+        if (queueAddAvailable != null)
+          'queue-add': {'available': queueAddAvailable},
         'attachments': {
           'available': true,
           'attachmentKinds': {'image': true, 'files': true},
@@ -273,7 +283,11 @@ void main() {
     bool queueOffersResume = true,
     bool queueOffersPause = true,
     bool queueResumeAvailable = true,
+    bool? steerAvailable,
+    bool? queueAddAvailable = true,
     List<String>? queueActions,
+    String? sendWhileRunning,
+    Preferences? preferences,
     LiveState? live,
     bool queuePaused = false,
     String? queueReason,
@@ -313,6 +327,8 @@ void main() {
           queueOffersResume: queueOffersResume,
           queueOffersPause: queueOffersPause,
           queueResumeAvailable: queueResumeAvailable,
+          steerAvailable: steerAvailable,
+          queueAddAvailable: queueAddAvailable,
           queueActions: queueActions,
           queuePaused: queuePaused,
           queueReason: queueReason,
@@ -343,7 +359,15 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         key: UniqueKey(),
-        overrides: [hostProvider.overrideWith((_) => host)],
+        overrides: [
+          hostProvider.overrideWith((_) => host),
+          if (preferences != null)
+            preferencesProvider.overrideWith((_) => preferences)
+          else if (sendWhileRunning != null)
+            preferencesProvider.overrideWith(
+              (_) => Preferences()..sendWhileRunning = sendWhileRunning,
+            ),
+        ],
         child: MaterialApp(
           locale: locale,
           localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -1541,111 +1565,316 @@ void main() {
     );
 
     testWidgets(
-      'running ↑ button tooltip uses localized sendLabel (queue/steer) while keeping long-press triggerMode',
+      'real ConversationScreen running ↑ aligns tooltip, semantics, and tap action across all four locales',
       (tester) async {
-        final text = TextEditingController(text: 'queued follow-up');
-        addTearDown(text.dispose);
+        final runningLive = LiveState.fromJson({
+          ...idleLive(12).json,
+          'executionMode': 'claude-managed',
+          'status': 'running',
+          'turnId': 'turn-running',
+          'sendEnabled': false,
+          'stopEnabled': true,
+        });
 
-        for (final (locale, queueLabel, steerLabel, sendLabel) in const [
-          (Locale('zh'), '加入队列', '插话', '发送'),
-          (
-            Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
-            '加入佇列',
-            '插話',
-            '傳送',
-          ),
-          (Locale('en'), 'Queue', 'Steer', 'Send'),
-          (Locale('ja'), 'キューに追加', '割り込み', '送信'),
-        ]) {
-          // 1) Queue action with long-press menu -> tooltip uses queueLabel & manual triggerMode.
-          await tester.pumpWidget(
-            MaterialApp(
-              locale: locale,
-              localizationsDelegates: AppLocalizations.localizationsDelegates,
-              supportedLocales: AppLocalizations.supportedLocales,
-              theme: buildAppTheme(Brightness.light),
-              home: Scaffold(
-                body: ChatComposer(
-                  text: text,
-                  hint: 'Message',
-                  enabled: true,
-                  attachments: const [],
-                  onChanged: (_) {},
-                  sendLabel: queueLabel,
-                  onSend: (_) {},
-                  onSendLongPress: (_) {},
-                ),
+        for (final (
+              locale,
+              expectedQueue,
+              expectedSteer,
+              expectedSend,
+            ) in const [
+              (Locale('zh'), '加入队列', '追加到当前轮次', '发送'),
+              (
+                Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'),
+                '加入佇列',
+                '追加到目前輪次',
+                '傳送',
               ),
-            ),
+              (Locale('ja'), 'キューに追加', '現在のターンに追加', '送信'),
+              (Locale('en'), 'Queue', 'Steer', 'Send'),
+            ]) {
+          // 1) Running with preference = steer -> tooltip, semantics, and tap all steer.
+          final steerEnv = await openSession(
+            tester,
+            locale: locale,
+            steerAvailable: true,
+            queueAddAvailable: true,
+            sendWhileRunning: 'steer',
+            live: runningLive,
           );
+          await tester.enterText(find.byType(TextField), 'Steer draft');
           await tester.pump();
-          final queueTooltip = tester.widget<Tooltip>(
-            find.ancestor(
-              of: find.byKey(const ValueKey('composer-send')),
-              matching: find.byType(Tooltip),
-            ),
-          );
-          expect(queueTooltip.message, queueLabel);
-          expect(queueTooltip.triggerMode, TooltipTriggerMode.manual);
-
-          // 2) Steer action without long-press -> tooltip uses steerLabel & default triggerMode.
-          await tester.pumpWidget(
-            MaterialApp(
-              locale: locale,
-              localizationsDelegates: AppLocalizations.localizationsDelegates,
-              supportedLocales: AppLocalizations.supportedLocales,
-              theme: buildAppTheme(Brightness.light),
-              home: Scaffold(
-                body: ChatComposer(
-                  text: text,
-                  hint: 'Message',
-                  enabled: true,
-                  attachments: const [],
-                  onChanged: (_) {},
-                  sendLabel: steerLabel,
-                  onSend: (_) {},
-                ),
-              ),
-            ),
-          );
-          await tester.pump();
+          final steerSend = find.byKey(const ValueKey('composer-send'));
           final steerTooltip = tester.widget<Tooltip>(
-            find.ancestor(
-              of: find.byKey(const ValueKey('composer-send')),
-              matching: find.byType(Tooltip),
-            ),
+            find.ancestor(of: steerSend, matching: find.byType(Tooltip)),
           );
-          expect(steerTooltip.message, steerLabel);
-          expect(steerTooltip.triggerMode, isNull);
-
-          // 3) Default sendLabel == null -> falls back to localized s.send.
-          await tester.pumpWidget(
-            MaterialApp(
-              locale: locale,
-              localizationsDelegates: AppLocalizations.localizationsDelegates,
-              supportedLocales: AppLocalizations.supportedLocales,
-              theme: buildAppTheme(Brightness.light),
-              home: Scaffold(
-                body: ChatComposer(
-                  text: text,
-                  hint: 'Message',
-                  enabled: true,
-                  attachments: const [],
-                  onChanged: (_) {},
-                  onSend: (_) {},
-                ),
-              ),
-            ),
+          final steerButton = tester.widget<ComposerCircleButton>(steerSend);
+          expect(steerTooltip.message, expectedSteer, reason: '$locale steer');
+          expect(
+            steerTooltip.triggerMode,
+            TooltipTriggerMode.manual,
+            reason: '$locale steer keeps long-press menu',
           );
+          expect(
+            steerButton.semanticLabel,
+            expectedSteer,
+            reason: '$locale steer semantics',
+          );
+          final steerSemantics = tester.ensureSemantics();
+          try {
+            expect(
+              tester.getSemantics(steerSend).label,
+              expectedSteer,
+              reason: '$locale steer SemanticsNode label',
+            );
+          } finally {
+            steerSemantics.dispose();
+          }
+          await tester.tap(steerSend);
           await tester.pump();
-          final defaultTooltip = tester.widget<Tooltip>(
-            find.ancestor(
-              of: find.byKey(const ValueKey('composer-send')),
-              matching: find.byType(Tooltip),
-            ),
+          await tester.pump(const Duration(milliseconds: 50));
+          expect(
+            steerEnv.client.dispatched.map((e) => e.$1).toList(),
+            ['steer'],
+            reason: '$locale steer tap dispatches steer',
           );
-          expect(defaultTooltip.message, sendLabel);
+
+          // 2) Running with preference = queue -> tooltip, semantics, and tap all queue-add.
+          final queueEnv = await openSession(
+            tester,
+            locale: locale,
+            steerAvailable: true,
+            queueAddAvailable: true,
+            sendWhileRunning: 'queue',
+            live: runningLive,
+          );
+          await tester.enterText(find.byType(TextField), 'Queue draft');
+          await tester.pump();
+          final queueSend = find.byKey(const ValueKey('composer-send'));
+          final queueTooltip = tester.widget<Tooltip>(
+            find.ancestor(of: queueSend, matching: find.byType(Tooltip)),
+          );
+          final queueButton = tester.widget<ComposerCircleButton>(queueSend);
+          expect(queueTooltip.message, expectedQueue, reason: '$locale queue');
+          expect(
+            queueTooltip.triggerMode,
+            TooltipTriggerMode.manual,
+            reason: '$locale queue keeps long-press menu',
+          );
+          expect(
+            queueButton.semanticLabel,
+            expectedQueue,
+            reason: '$locale queue semantics',
+          );
+          final queueSemantics = tester.ensureSemantics();
+          try {
+            expect(
+              tester.getSemantics(queueSend).label,
+              expectedQueue,
+              reason: '$locale queue SemanticsNode label',
+            );
+          } finally {
+            queueSemantics.dispose();
+          }
+          await tester.tap(queueSend);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 50));
+          expect(
+            queueEnv.client.dispatched.map((e) => e.$1).toList(),
+            ['queue-add'],
+            reason: '$locale queue tap dispatches queue-add',
+          );
+
+          // 3) Idle with draft -> tooltip and semantics fall back to localized s.send.
+          await openSession(
+            tester,
+            locale: locale,
+            steerAvailable: true,
+            queueAddAvailable: true,
+            sendWhileRunning: 'steer',
+          );
+          await tester.enterText(find.byType(TextField), 'Idle draft');
+          await tester.pump();
+          final idleSend = find.byKey(const ValueKey('composer-send'));
+          final idleTooltip = tester.widget<Tooltip>(
+            find.ancestor(of: idleSend, matching: find.byType(Tooltip)),
+          );
+          expect(idleTooltip.message, expectedSend, reason: '$locale idle');
+          expect(
+            tester.widget<ComposerCircleButton>(idleSend).semanticLabel,
+            expectedSend,
+            reason: '$locale idle semantics',
+          );
         }
+      },
+    );
+
+    testWidgets(
+      'real ConversationScreen menu fallback matches tooltip, semantics, and tap action when preferred running action is unavailable',
+      (tester) async {
+        final runningLive = LiveState.fromJson({
+          ...idleLive(12).json,
+          'executionMode': 'claude-managed',
+          'status': 'running',
+          'turnId': 'turn-running',
+          'sendEnabled': false,
+          'stopEnabled': true,
+        });
+
+        // 1) Device prefers steer, host only offers queue-add (steer absent):
+        //    tapping opens the draft actions menu instead of directly queuing,
+        //    so tooltip and semantics must advertise draftActions, not Queue.
+        for (final (locale, expectedDraftActions) in const [
+          (Locale('zh'), '消息操作'),
+          (Locale.fromSubtags(languageCode: 'zh', scriptCode: 'Hant'), '訊息操作'),
+          (Locale('ja'), 'メッセージ操作'),
+          (Locale('en'), 'Message actions'),
+        ]) {
+          final s = lookupAppLocalizations(locale);
+          final env = await openSession(
+            tester,
+            locale: locale,
+            steerAvailable: null,
+            queueAddAvailable: true,
+            sendWhileRunning: 'steer',
+            live: runningLive,
+          );
+          await tester.enterText(find.byType(TextField), 'Needs fallback menu');
+          await tester.pump();
+
+          final send = find.byKey(const ValueKey('composer-send'));
+          final tooltip = tester.widget<Tooltip>(
+            find.ancestor(of: send, matching: find.byType(Tooltip)),
+          );
+          final button = tester.widget<ComposerCircleButton>(send);
+          expect(
+            tooltip.message,
+            expectedDraftActions,
+            reason: '$locale prefer steer + queue-only tooltip',
+          );
+          expect(
+            button.semanticLabel,
+            expectedDraftActions,
+            reason: '$locale prefer steer + queue-only semantics',
+          );
+          final semantics = tester.ensureSemantics();
+          try {
+            expect(
+              tester.getSemantics(send).label,
+              expectedDraftActions,
+              reason: '$locale prefer steer + queue-only SemanticsNode label',
+            );
+          } finally {
+            semantics.dispose();
+          }
+
+          await tester.tap(send);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 250));
+          expect(
+            env.client.dispatched,
+            isEmpty,
+            reason: '$locale tap opens menu before queuing',
+          );
+          expect(find.text(s.queueAdd), findsOneWidget);
+
+          await tester.tap(find.text(s.queueAdd));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 50));
+          expect(
+            env.client.dispatched.map((e) => e.$1).toList(),
+            ['queue-add'],
+            reason: '$locale choosing queue in menu dispatches queue-add',
+          );
+        }
+
+        // 2) Device prefers queue, host only offers steer (queue-add absent):
+        //    tapping also opens the draft actions menu, so tooltip and semantics
+        //    must advertise draftActions, not Send.
+        final en = lookupAppLocalizations(const Locale('en'));
+        final reverseEnv = await openSession(
+          tester,
+          locale: const Locale('en'),
+          steerAvailable: true,
+          queueAddAvailable: null,
+          sendWhileRunning: 'queue',
+          live: runningLive,
+        );
+        await tester.enterText(find.byType(TextField), 'Steer-only fallback');
+        await tester.pump();
+
+        final reverseSend = find.byKey(const ValueKey('composer-send'));
+        final reverseTooltip = tester.widget<Tooltip>(
+          find.ancestor(of: reverseSend, matching: find.byType(Tooltip)),
+        );
+        expect(reverseTooltip.message, en.draftActions);
+        expect(
+          tester.widget<ComposerCircleButton>(reverseSend).semanticLabel,
+          en.draftActions,
+        );
+
+        await tester.tap(reverseSend);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(reverseEnv.client.dispatched, isEmpty);
+        expect(find.text(en.steer), findsOneWidget);
+
+        await tester.tap(find.text(en.steer));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(reverseEnv.client.dispatched.map((e) => e.$1).toList(), [
+          'steer',
+        ]);
+
+        // 3) Declared-unavailable steer (`steer: {available: false}`) with
+        //    queue-add available behaves identically to absent steer when
+        //    device prefers steer, and flipping preference live to queue
+        //    updates tooltip/semantics/action immediately without remounting.
+        SharedPreferences.setMockInitialValues({});
+        final livePrefs = Preferences()..sendWhileRunning = 'steer';
+        final toggleEnv = await openSession(
+          tester,
+          locale: const Locale('zh'),
+          steerAvailable: false,
+          queueAddAvailable: true,
+          preferences: livePrefs,
+          live: runningLive,
+        );
+        await tester.enterText(find.byType(TextField), 'Toggle pref live');
+        await tester.pump();
+        final toggleSend = find.byKey(const ValueKey('composer-send'));
+        expect(
+          tester
+              .widget<Tooltip>(
+                find.ancestor(of: toggleSend, matching: find.byType(Tooltip)),
+              )
+              .message,
+          '消息操作',
+        );
+        expect(
+          tester.widget<ComposerCircleButton>(toggleSend).semanticLabel,
+          '消息操作',
+        );
+
+        await livePrefs.update(sendWhileRunning: 'queue');
+        await tester.pump();
+        expect(
+          tester
+              .widget<Tooltip>(
+                find.ancestor(of: toggleSend, matching: find.byType(Tooltip)),
+              )
+              .message,
+          '加入队列',
+        );
+        expect(
+          tester.widget<ComposerCircleButton>(toggleSend).semanticLabel,
+          '加入队列',
+        );
+        await tester.tap(toggleSend);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(toggleEnv.client.dispatched.map((e) => e.$1).toList(), [
+          'queue-add',
+        ]);
       },
     );
   });

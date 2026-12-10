@@ -2564,14 +2564,13 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       onResume: !waitingForConnection && controls.isQueueResumable
           ? () => unawaited(controls.resumeSchedule(context))
           : null,
-      sendLabel: running && sendable && !controller.canSend
-          ? (ref.read(preferencesProvider).sendWhileRunning == 'steer' &&
-                    _draftReady('steer')
-                ? s.steer
-                : _draftReady('queue-add')
-                ? s.queueAdd
-                : s.send)
-          : null,
+      sendLabel: _composerSendLabel(
+        s,
+        sendable: sendable,
+        sendWhileRunning: ref.watch(
+          preferencesProvider.select((p) => p.sendWhileRunning),
+        ),
+      ),
       onSend: sendable ? (anchor) => _sendingWhile(_sendPressed(anchor)) : null,
       onSendLongPress: sendable
           ? (anchor) => _sendingWhile(_sendLongPressed(anchor))
@@ -2686,6 +2685,27 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     }
   }
 
+  /// The direct alternative action performed when tapping the primary `↑`
+  /// button while direct send is unavailable, or `null` when tapping falls back
+  /// to the draft actions menu ([_sendOptions]).
+  String? _primaryRunningDraftAction(String sendWhileRunning) {
+    final preferred = sendWhileRunning == 'steer' ? 'steer' : 'queue-add';
+    return _draftReady(preferred) ? preferred : null;
+  }
+
+  String? _composerSendLabel(
+    AppLocalizations s, {
+    required bool sendable,
+    required String sendWhileRunning,
+  }) {
+    if (!sendable || controller.canSend) return null;
+    return switch (_primaryRunningDraftAction(sendWhileRunning)) {
+      'steer' => s.composerSteerAction,
+      'queue-add' => s.composerQueueAction,
+      _ => s.draftActions,
+    };
+  }
+
   /// Sends now, or, while the agent is running, does what the person chose
   /// in preferences: queue the message for after the turn, or insert it into
   /// the current turn. When that cannot be done now, offers both.
@@ -2694,16 +2714,16 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     // admission path is only for ordinary messages.
     if (controller.canSend && _dispatchSlashCommand(anchor)) return;
     if (controller.canSend) return _send();
-    final preferred = ref.read(preferencesProvider).sendWhileRunning == 'steer'
-        ? 'steer'
-        : 'queue-add';
-    if (_draftReady(preferred)) {
+    final action = _primaryRunningDraftAction(
+      ref.read(preferencesProvider).sendWhileRunning,
+    );
+    if (action != null) {
       _draftMenuSnapshot = (
         controller.host.generation,
         controller.live?.revision,
         controller.live?.turnId,
       );
-      return _submitAlternative(preferred);
+      return _submitAlternative(action);
     }
     return _sendOptions(anchor);
   }
