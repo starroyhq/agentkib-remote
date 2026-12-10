@@ -226,6 +226,212 @@ void main() {
       expect(resolved[3].displayName, '架构 · 7a8b');
       expect(resolved[3].visibleRoleLabel, isNull);
     });
+
+    test(
+      'deduplicateWorkerRoleLabel omits role when contained in trimmed case-insensitive displayName',
+      () {
+        expect(deduplicateWorkerRoleLabel('前端', '前端工程师'), isNull);
+        expect(deduplicateWorkerRoleLabel(' qa ', '  Mobile QA Review  '), isNull);
+        expect(deduplicateWorkerRoleLabel('架构', '架构'), isNull);
+        expect(deduplicateWorkerRoleLabel('   ', '前端工程师'), isNull);
+        expect(deduplicateWorkerRoleLabel(null, '前端工程师'), isNull);
+        expect(deduplicateWorkerRoleLabel(' 测试 ', '前端工程师'), '测试');
+        expect(deduplicateWorkerRoleLabel('前端', '   '), '前端');
+      },
+    );
+
+    test(
+      'resolveWorkerDisplayGroup compares deduplicated visible roles and appends 4-char short ID when containment-deduped peers collide',
+      () {
+        final s = lookupAppLocalizations(const Locale('zh'));
+        final catalog = _catalog([
+          {'id': 'sess-fe-1111', 'title': '前端架构评审'},
+          {'id': 'sess-fe-2222', 'title': '前端架构评审'},
+          {'id': 'sess-fe-3333', 'title': '前端架构评审'},
+          {'id': 'sess-qa-4444', 'title': 'Mobile QA Review'},
+          {'id': 'sess-qa-5555', 'title': 'Mobile QA Review'},
+        ]);
+        final resolved = resolveWorkerDisplayGroup(
+          [
+            // Both roles ('前端', '架构') are contained in '前端架构评审' ->
+            // both deduplicate to null visible role -> collide & get 4-char IDs.
+            (
+              sessionId: 'sess-fe-1111',
+              fallbackName: 'worker-1',
+              roleLabel: '前端',
+            ),
+            (
+              sessionId: 'sess-fe-2222',
+              fallbackName: 'worker-2',
+              roleLabel: '架构',
+            ),
+            // Same title, distinct visible role ('测试' not in '前端架构评审') ->
+            // no collision, keeps visible role and no short ID.
+            (
+              sessionId: 'sess-fe-3333',
+              fallbackName: 'worker-3',
+              roleLabel: ' 测试 ',
+            ),
+            // Case-insensitive + trimmed containment collision with no-role peer.
+            (
+              sessionId: 'sess-qa-4444',
+              fallbackName: 'worker-4',
+              roleLabel: ' qa ',
+            ),
+            (
+              sessionId: 'sess-qa-5555',
+              fallbackName: 'worker-5',
+              roleLabel: null,
+            ),
+          ],
+          strings: s,
+          catalog: catalog,
+        );
+
+        expect(resolved[0].displayName, '前端架构评审 · 1111');
+        expect(resolved[0].disambiguator, '1111');
+        expect(resolved[0].visibleRoleLabel, isNull);
+
+        expect(resolved[1].displayName, '前端架构评审 · 2222');
+        expect(resolved[1].disambiguator, '2222');
+        expect(resolved[1].visibleRoleLabel, isNull);
+
+        expect(resolved[2].displayName, '前端架构评审');
+        expect(resolved[2].disambiguator, isNull);
+        expect(resolved[2].visibleRoleLabel, '测试');
+
+        expect(resolved[3].displayName, 'Mobile QA Review · 4444');
+        expect(resolved[3].disambiguator, '4444');
+        expect(resolved[3].visibleRoleLabel, isNull);
+
+        expect(resolved[4].displayName, 'Mobile QA Review · 5555');
+        expect(resolved[4].disambiguator, '5555');
+        expect(resolved[4].visibleRoleLabel, isNull);
+      },
+    );
+
+    test(
+      'deduplicateWorkerRoleLabel and resolveWorkerDisplayGroup match JS Unicode normalization for Final_Sigma, dotted İ, and grouping',
+      () {
+        final s = lookupAppLocalizations(const Locale('zh'));
+
+        // 1) Greek Final_Sigma: 'ΟΣΑ Review' lowers to 'οσα review', while
+        //    'ΟΣ' lowers to 'ος' (final sigma U+03C2) -> NOT contained!
+        expect(deduplicateWorkerRoleLabel('ΟΣ', 'ΟΣΑ Review'), 'ΟΣ');
+        //    When 'ΟΣ' is word-final in the title, both end in 'ος' -> omitted.
+        expect(deduplicateWorkerRoleLabel('ΟΣ', 'Review ΟΣ'), isNull);
+        //    Contextual Case_Ignorable characters around Σ:
+        expect(deduplicateWorkerRoleLabel('Σ', 'Α\u2019Σ'), 'Σ'); // 'σ' not in 'α\u2019ς'
+        expect(deduplicateWorkerRoleLabel('Α\u2019Σ', 'α\u2019ς task'), isNull);
+        expect(deduplicateWorkerRoleLabel('ΑΣ\u2019Β', 'ασ\u2019β task'), isNull);
+        expect(deduplicateWorkerRoleLabel('ΣΣ', 'σς task'), isNull);
+
+        // 2) Turkish dotted İ (U+0130): lowers to 'i\u0307' (U+0069 U+0307),
+        //    so 'Inceleme raporu' does NOT contain 'İnceleme'.
+        expect(
+          deduplicateWorkerRoleLabel('İnceleme', 'Inceleme raporu'),
+          'İnceleme',
+        );
+        expect(
+          deduplicateWorkerRoleLabel('İnceleme', 'İnceleme raporu'),
+          isNull,
+        );
+        expect(
+          deduplicateWorkerRoleLabel('İnceleme', 'i\u0307nceleme raporu'),
+          isNull,
+        );
+
+        // 3) Extended Unicode & supplementary-plane casing + ECMA trim (U+0085 not trimmed).
+        expect(deduplicateWorkerRoleLabel('ԥ', 'Ԥ Task'), isNull);
+        expect(deduplicateWorkerRoleLabel('ꭰ', 'Ꭰ Task'), isNull);
+        expect(deduplicateWorkerRoleLabel('𐐨', '𐐀 Flow'), isNull);
+        expect(deduplicateWorkerRoleLabel('\u0085QA\u0085', 'QA'), '\u0085QA\u0085');
+
+        // 4) Collision grouping on real catalog rows:
+        //    - 'ΟΣΑ Review' + 'ΟΣ' keeps role and does NOT collide with no-role 'ΟΣΑ Review'.
+        //    - 'Inceleme raporu' + 'İnceleme' keeps role and does NOT collide with no-role 'Inceleme raporu'.
+        //    - 'İnceleme' vs 'Inceleme' (distinct JS lowercase keys) do NOT collide.
+        //    - 'ΟΣ' vs 'οσ' do NOT collide, while 'ΟΣ' vs 'ος' DO collide.
+        //    - 'Review ΟΣ' + 'ΟΣ' is deduped and collides with no-role 'Review ΟΣ'.
+        //    - 'İnceleme raporu' + 'İnceleme' is deduped and collides with no-role 'İnceleme raporu'.
+        final catalog = _catalog([
+          {'id': 'sess-gr-1111', 'title': 'ΟΣΑ Review'},
+          {'id': 'sess-gr-2222', 'title': 'ΟΣΑ Review'},
+          {'id': 'sess-tr-3333', 'title': 'Inceleme raporu'},
+          {'id': 'sess-tr-4444', 'title': 'Inceleme raporu'},
+          {'id': 'sess-tr-5555', 'title': 'İnceleme'},
+          {'id': 'sess-tr-6666', 'title': 'Inceleme'},
+          {'id': 'sess-gr-7777', 'title': 'ΟΣ'},
+          {'id': 'sess-gr-8888', 'title': 'οσ'},
+          {'id': 'sess-gr-9999', 'title': 'ος'},
+          {'id': 'sess-gr-aaaa', 'title': 'Review ΟΣ'},
+          {'id': 'sess-gr-bbbb', 'title': 'Review ΟΣ'},
+          {'id': 'sess-tr-cccc', 'title': 'İnceleme raporu'},
+          {'id': 'sess-tr-dddd', 'title': 'İnceleme raporu'},
+        ]);
+        final resolved = resolveWorkerDisplayGroup(
+          [
+            (sessionId: 'sess-gr-1111', fallbackName: 'worker-1', roleLabel: 'ΟΣ'),
+            (sessionId: 'sess-gr-2222', fallbackName: 'worker-2', roleLabel: null),
+            (sessionId: 'sess-tr-3333', fallbackName: 'worker-3', roleLabel: 'İnceleme'),
+            (sessionId: 'sess-tr-4444', fallbackName: 'worker-4', roleLabel: null),
+            (sessionId: 'sess-tr-5555', fallbackName: 'worker-5', roleLabel: null),
+            (sessionId: 'sess-tr-6666', fallbackName: 'worker-6', roleLabel: null),
+            (sessionId: 'sess-gr-7777', fallbackName: 'worker-7', roleLabel: null),
+            (sessionId: 'sess-gr-8888', fallbackName: 'worker-8', roleLabel: null),
+            (sessionId: 'sess-gr-9999', fallbackName: 'worker-9', roleLabel: null),
+            (sessionId: 'sess-gr-aaaa', fallbackName: 'worker-10', roleLabel: 'ΟΣ'),
+            (sessionId: 'sess-gr-bbbb', fallbackName: 'worker-11', roleLabel: null),
+            (sessionId: 'sess-tr-cccc', fallbackName: 'worker-12', roleLabel: 'İnceleme'),
+            (sessionId: 'sess-tr-dddd', fallbackName: 'worker-13', roleLabel: null),
+          ],
+          strings: s,
+          catalog: catalog,
+        );
+
+        // 'ΟΣΑ Review' + 'ΟΣ' keeps role; neither gets a short ID.
+        expect(resolved[0].displayName, 'ΟΣΑ Review');
+        expect(resolved[0].disambiguator, isNull);
+        expect(resolved[0].visibleRoleLabel, 'ΟΣ');
+        expect(resolved[1].displayName, 'ΟΣΑ Review');
+        expect(resolved[1].disambiguator, isNull);
+        expect(resolved[1].visibleRoleLabel, isNull);
+
+        // 'Inceleme raporu' + 'İnceleme' keeps role; neither gets a short ID.
+        expect(resolved[2].displayName, 'Inceleme raporu');
+        expect(resolved[2].disambiguator, isNull);
+        expect(resolved[2].visibleRoleLabel, 'İnceleme');
+        expect(resolved[3].displayName, 'Inceleme raporu');
+        expect(resolved[3].disambiguator, isNull);
+        expect(resolved[3].visibleRoleLabel, isNull);
+
+        // 'İnceleme' vs 'Inceleme' do NOT collide under JS normalization.
+        expect(resolved[4].displayName, 'İnceleme');
+        expect(resolved[4].disambiguator, isNull);
+        expect(resolved[5].displayName, 'Inceleme');
+        expect(resolved[5].disambiguator, isNull);
+
+        // 'ΟΣ' ('ος') collides with 'ος', NOT with 'οσ'.
+        expect(resolved[6].displayName, 'ΟΣ · 7777');
+        expect(resolved[6].disambiguator, '7777');
+        expect(resolved[7].displayName, 'οσ');
+        expect(resolved[7].disambiguator, isNull);
+        expect(resolved[8].displayName, 'ος · 9999');
+        expect(resolved[8].disambiguator, '9999');
+
+        // 'Review ΟΣ' + 'ΟΣ' dedupes to null and collides with no-role 'Review ΟΣ'.
+        expect(resolved[9].displayName, 'Review ΟΣ · aaaa');
+        expect(resolved[9].visibleRoleLabel, isNull);
+        expect(resolved[10].displayName, 'Review ΟΣ · bbbb');
+        expect(resolved[10].visibleRoleLabel, isNull);
+
+        // 'İnceleme raporu' + 'İnceleme' dedupes to null and collides with no-role 'İnceleme raporu'.
+        expect(resolved[11].displayName, 'İnceleme raporu · cccc');
+        expect(resolved[11].visibleRoleLabel, isNull);
+        expect(resolved[12].displayName, 'İnceleme raporu · dddd');
+        expect(resolved[12].visibleRoleLabel, isNull);
+      },
+    );
   });
 
   group('U310 / P30 Worker display name — WorkerReportCard', () {

@@ -4,6 +4,9 @@ import 'package:flutter/material.dart';
 import '../core/strings.dart';
 import '../hosts/host_repository.dart';
 import '../ui/app_theme.dart';
+import 'worker_identity_case.dart';
+
+export 'worker_identity_case.dart' show normalizeWorkerIdentityKey;
 
 /// Filter determining whether a catalog session is currently visible in the UI.
 typedef SessionVisibilityFilter = bool Function(SessionSummary session);
@@ -30,13 +33,18 @@ String workerSessionShortId(String sessionId) {
   return clean.length <= 4 ? clean : clean.substring(clean.length - 4);
 }
 
-/// Returns [roleLabel] trimmed when non-empty and distinct from [baseName]
-/// (case-insensitively), or `null` when absent or identical to [baseName].
+/// Returns [roleLabel] trimmed when non-empty and not contained in [baseName]
+/// under deterministic ECMAScript-compatible Unicode normalization
+/// ([normalizeWorkerIdentityKey]), or `null` when absent or already contained
+/// in [baseName].
 String? deduplicateWorkerRoleLabel(String? roleLabel, String baseName) {
-  final trimmed = roleLabel?.trim();
-  if (trimmed == null || trimmed.isEmpty) return null;
-  if (trimmed.toLowerCase() == baseName.trim().toLowerCase()) return null;
-  return trimmed;
+  if (roleLabel == null) return null;
+  final trimmed = trimEcmaWhitespace(roleLabel);
+  if (trimmed.isEmpty) return null;
+  final nameKey = normalizeWorkerIdentityKey(baseName);
+  final roleKey = normalizeWorkerIdentityKey(trimmed);
+  if (roleKey.isEmpty) return null;
+  return nameKey.contains(roleKey) ? null : trimmed;
 }
 
 bool _sessionIncluded(
@@ -224,8 +232,10 @@ List<WorkerDisplayInfo> resolveWorkerDisplayGroup(
     final canonicalId = session.id;
     final baseName = displaySessionTitle(session.title, strings.untitledSession);
     final visibleRole = deduplicateWorkerRoleLabel(entry.roleLabel, baseName);
-    final keyRole = visibleRole ?? '';
-    final key = (baseName.trim().toLowerCase(), keyRole.toLowerCase());
+    final key = (
+      normalizeWorkerIdentityKey(baseName),
+      normalizeWorkerIdentityKey(visibleRole),
+    );
     preliminary.add((
       canonicalId: canonicalId,
       baseName: baseName,
@@ -243,8 +253,10 @@ List<WorkerDisplayInfo> resolveWorkerDisplayGroup(
     if (entryCanonicalIds.contains(canonicalId)) continue;
     final baseName = displaySessionTitle(session.title, strings.untitledSession);
     final visibleRole = deduplicateWorkerRoleLabel(peer.roleLabel, baseName);
-    final keyRole = visibleRole ?? '';
-    final key = (baseName.trim().toLowerCase(), keyRole.toLowerCase());
+    final key = (
+      normalizeWorkerIdentityKey(baseName),
+      normalizeWorkerIdentityKey(visibleRole),
+    );
     canonicalIdsByKey.putIfAbsent(key, () => <String>{}).add(canonicalId);
   }
 
