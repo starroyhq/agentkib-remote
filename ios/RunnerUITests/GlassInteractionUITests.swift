@@ -529,7 +529,10 @@ final class GlassInteractionUITests: XCTestCase {
     reveal(target)
     let colorDescription = expectColorBusinessLabel()
     tapVisible(target, useMeasuredCenter: true)
-    _ = try nativeColorPalette(firstPresentation: firstPresentation)
+    let palette = try nativeColorPalette(firstPresentation: firstPresentation)
+    // UIKit can expose the title before the floating sheet has settled. Verify
+    // its geometry before starting the hit-test deadline for the first control.
+    waitForStableFrame(palette)
     return colorDescription
   }
 
