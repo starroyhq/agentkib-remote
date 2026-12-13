@@ -119,6 +119,18 @@ jobs:
           -collect-test-diagnostics never
           FLUTTER_TARGET=tool/glass_acceptance_app.dart
           ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO test
+      - name: Surface isolated native tests
+        if: always() && steps.simulator.outputs.device_id != ''
+        run: |
+          result=build/glass-native.xcresult
+          if [[ -f "$result/Info.plist" ]]; then
+            xcrun xcresulttool get test-results tests --path "$result" |
+              jq -r '.. | objects | select(.nodeType == "Test Case" and .result == "Skipped") | .name' |
+              while IFS= read -r name; do
+                echo "::warning::Skipped native test $name. See xcresult for evidence."
+                echo "Skipped native test: $name. See xcresult for evidence." >> "$GITHUB_STEP_SUMMARY"
+              done
+          fi
       - name: Preserve native interaction results
         if: always()
         uses: actions/upload-artifact@v4
