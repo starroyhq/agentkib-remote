@@ -116,7 +116,7 @@ App 不在前台时，电脑把审批、提问、本轮完成和本轮失败推�
     "risk": "high",
     "reasons": ["delete-files"],
     "preview": "rm -rf build && flutter build ios --release",
-    "cwd": "~/dev/agentkib-flutter"
+    "cwd": "~/dev/agentkib-remote"
   },
   "actions": ["open", "deny"]
 }

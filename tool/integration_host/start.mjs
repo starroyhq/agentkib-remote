@@ -21,7 +21,7 @@ const directTest = process.env.AGENTKIB_TEST_DIRECT === '1';
 const readStateTest = process.env.AGENTKIB_TEST_READ_STATE === '1';
 const longMessageTest = process.env.AGENTKIB_TEST_LONG_MESSAGE === '1';
 let realBackend, nativeFixture;
-const dir = await mkdtemp(join(tmpdir(), 'agentkib-flutter-integration-'));
+const dir = await mkdtemp(join(tmpdir(), 'agentkib-remote-integration-'));
 // Also clean up if source loading, certificate or listener setup fails.
 process.once('exit', () => {
   rmSync(dir, { recursive: true, force: true });
@@ -163,7 +163,7 @@ async function nativeReadOperation(type) {
   });
   child.on('error', error => peer.fail(error));
   try {
-    await peer.initialize('agentkib_flutter_native_reader');
+    await peer.initialize('agentkib_remote_native_reader');
     const state = (await peer.request('thread/read', { threadId: nativeFixture.threadId, includeTurns: false })).readState;
     await peer.request('thread/readState/update', { threadId: nativeFixture.threadId,
       expectedRevision: state.revision, operation: { type } });
