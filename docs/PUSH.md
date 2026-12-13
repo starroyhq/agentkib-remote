@@ -26,7 +26,7 @@
 
 1. 给 `ai.agentkib.remote` 和 `ai.agentkib.remote.dev` 的 App ID 打开 Push Notifications。分发时用自动签名登记两个扩展的 App ID：`<App ID>.NotificationService`、`<App ID>.LiveActivity`。
 2. 钥匙串共享组：App 和通知服务扩展都声明 `$(AppIdentifierPrefix)<App ID>.push`（`Runner.entitlements`、`NotificationService.entitlements`），自动签名会写进描述文件。
-3. 在中继核对已有的 APNs 认证密钥（.p8）、签名团队和生产主题（见后端仓库 `docs/ACCOUNT-OPERATIONS.md` 的推送通知一节）。App 按描述文件里的 `aps-environment` 报告用沙盒还是生产网关；App Store 和 TestFlight 版本没有描述文件，按生产处理。
+3. 在中继侧核对 APNs 认证密钥（`.p8`）、签名团队和生产主题配置。App 按描述文件里的 `aps-environment` 报告用沙盒还是生产网关；App Store 和 TestFlight 版本没有描述文件，按生产处理。
 4. `Runner.entitlements` 写的是 `aps-environment = development`，导出 App Store 版本时由分发描述文件改为生产。
 
 ## 已验证与待验收

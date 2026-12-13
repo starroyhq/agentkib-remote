@@ -1,6 +1,8 @@
 # 隔离本地内测环境
 
-该工具运行真实账号后端、真实四语言账号网页、真实 WebAccessService / ConversationHub 和合成 Agent runtime。它不连接生产数据库、生产 relay 或模型服务，不读取真实工作区，不改写后端源码。账号 API、账号网页、电脑入口各自使用独立 HTTPS 端口。
+该工具运行隔离的本地账号后端、四语言账号网页、桌面 `WebAccessService` / `ConversationHub` 和合成 Agent runtime。它不连接生产数据库、生产 relay 或模型服务，不读取真实工作区，不改写后端源码。账号 API、账号网页、电脑入口各自使用独立 HTTPS 端口。
+
+> 注意：本指南面向同时持有私有账号后端仓库（`agentkib-backend`）与开源桌面仓库（[`agentkib`](https://github.com/starroyhq/agentkib)）的维护者联调。开源贡献者无需私有后端即可直接运行 `flutter analyze`、`flutter test`、`packages/agentkib_client` 单测，以及配合开源桌面端做局域网/独立配对开发。
 
 需要本机已有 Node、OpenSSL，以及相邻 `agentkib-backend`、`agentkib` 源码和后者现有 Node 依赖。Flutter / Dart 版本沿用 App，不安装或升级全局工具链。
 
