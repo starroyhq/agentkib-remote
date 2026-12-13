@@ -64,11 +64,15 @@ final class GlassInteractionUITests: XCTestCase {
       let draft = app.textFields["Layer 1 draft"]
       requireHittable(draft)
       draft.tap()
-      XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+      let keyboard = app.keyboards.firstMatch
+      XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
+      waitForStableFrame(keyboard)
       // System keyboard input is exercised here. This does not establish
       // Chinese IME candidate selection or physical keyboard behavior.
       draft.typeText("Layer one draft")
+      expectText("Draft 1: Layer one draft")
       tap("Dismiss keyboard 1")
+      XCTAssertTrue(keyboard.waitForNonExistence(timeout: 10))
       expectText("Draft 1: Layer one draft")
       tap("Alert 1")
       tap("Accept layer")
@@ -876,11 +880,12 @@ final class RemoteEmptyTabUITests: XCTestCase {
   }
 
   private func selectTab(_ label: String) {
-    touch(app.tabBars.buttons[label].firstMatch)
+    let item = app.tabBars.buttons[label].firstMatch
+    touch(item, isTab: true)
     expectPage(label)
   }
 
-  private func touch(_ item: XCUIElement) {
+  private func touch(_ item: XCUIElement, isTab: Bool = false) {
     var previous = CGRect.null
     var stable = 0
     let ready = NSPredicate { [self] _, _ in
@@ -893,7 +898,9 @@ final class RemoteEmptyTabUITests: XCTestCase {
     }
     XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ready, object: nil)], timeout: 25), .completed,
                    "A visible stable system-input target is required: \(item)")
-    if item.isHittable {
+    if isTab {
+      item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1)
+    } else if item.isHittable {
       item.tap()
     } else {
       record("Empty App measured-center touch: \(item.label)")
@@ -928,7 +935,9 @@ private extension XCUIApplication {
       defer { lastFrame = frame }
       return !frame.isEmpty && frame == lastFrame && frameAboveKeyboard.contains(frame.insetBy(dx: 1, dy: 1))
     }
-    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: stable, object: nil)], timeout: 15), .completed)
+    // One cold simulator AX query can take 14s. Allow the same stable-frame
+    // budget as other controls, without extending the post-touch deadline.
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: stable, object: nil)], timeout: 45), .completed)
     target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1)
     if target.wait(for: \.isSelected, toEqual: true, timeout: 15) { return }
     if previous.exists && previous.isSelected && target.exists && !target.isSelected
