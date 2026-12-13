@@ -64,8 +64,7 @@ final class GlassInteractionUITests: XCTestCase {
       let draft = app.textFields["Layer 1 draft"]
       requireHittable(draft)
       draft.tap()
-      let keyboard = app.keyboards.firstMatch
-      XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
+      let keyboard = app.waitForInputKeyboard()
       waitForStableFrame(keyboard)
       // System keyboard input is exercised here. This does not establish
       // Chinese IME candidate selection or physical keyboard behavior.
@@ -112,6 +111,7 @@ final class GlassInteractionUITests: XCTestCase {
     let field = app.textFields["Session name"]
     requireHittable(field)
     field.tap()
+    app.waitForInputKeyboard()
     field.typeText("Acceptance session")
     // The solid sheet gives its action wrapper the identifier and its button the label.
     let action = app.descendants(matching: .any).matching(identifier: "input-confirm").firstMatch
@@ -362,6 +362,7 @@ final class GlassInteractionUITests: XCTestCase {
     let search = app.textFields["Search acceptance controls"]
     requireHittable(search)
     search.tap()
+    app.waitForInputKeyboard()
     search.typeText("draft query\n")
     expectText("Submitted: draft query")
     tap("Cancel")
@@ -660,7 +661,7 @@ final class RemotePageUITests: XCTestCase {
     let editor = app.textFields["继续补充要求…"].firstMatch
     ready(editor)
     editor.tap()
-    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+    app.waitForInputKeyboard()
     editor.typeText("Remote page draft")
     // Open/dismiss the real "+" menu with a draft and keyboard active.
     tap("添加附件")
@@ -921,6 +922,25 @@ final class RemoteEmptyTabUITests: XCTestCase {
 }
 
 private extension XCUIApplication {
+  @discardableResult
+  func waitForInputKeyboard() -> XCUIElement {
+    let keyboard = keyboards.firstMatch
+    XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
+    #if targetEnvironment(simulator)
+    // A fresh simulator can expose the keyboard and accept typeText while
+    // the system QuickPath tutorial still intercepts the next interaction.
+    let tutorial = otherElements.matching(identifier: "UIContinuousPathIntroductionView").firstMatch
+    if tutorial.waitForExistence(timeout: 3) {
+      let proceed = tutorial.buttons["Continue"].firstMatch
+      XCTAssertTrue(proceed.wait(for: \.isHittable, toEqual: true, timeout: 10))
+      proceed.tap()
+      XCTAssertTrue(tutorial.waitForNonExistence(timeout: 10))
+      XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
+    }
+    #endif
+    return keyboard
+  }
+
   // Only the very first gesture after launch is eligible. A changed tab with
   // stale Flutter content, a missing control or a later switch must still fail.
   func openFirstTab(_ title: String, from source: String, marker: XCUIElement, destination: XCUIElement) throws {
