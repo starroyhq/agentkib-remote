@@ -121,22 +121,45 @@ final class GlassInteractionUITests: XCTestCase {
                              "The pinned submit action must remain above the keyboard")
     tapVisible(confirm)
     expectText("Input: Acceptance session")
+    XCTAssertTrue(action.waitForNonExistence(timeout: 10))
+    XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10))
     for appearance in ["light", "dark"] {
       if appearance == "dark" { tap("Toggle theme") }
       expectText("Appearance: \(appearance)")
-      tap("Open action sheet")
-      // The cancel group may sit below the action list as a separate surface.
-      // Check its screen/keyboard bounds, not membership in the list's viewport.
+      openActionSheet()
       capture("Action sheet before cancel in \(appearance)")
-      tapVisible(button("Cancel action"))
-      expectText("Confirmation: canceled")
-      tap("Open action sheet")
-      tap("Delete sample")
-      expectText("Confirmation: deleted")
+      // The cancel group can be outside the list's scroll viewport.
+      pressSheetControl(button("Cancel action"))
+      expectSheetDismissed("canceled")
+      openActionSheet()
+      pressSheetControl(button("Delete sample"))
+      expectSheetDismissed("deleted")
     }
     selectTab("Pickers")
     expectText("Date edits: 0")
     capture("App helpers and action sheet")
+  }
+
+  private func openActionSheet() {
+    let opener = button("Open action sheet")
+    reveal(opener)
+    pressSheetControl(opener)
+    requireHittable(button("Cancel action"))
+    requireHittable(button("Delete sample"))
+  }
+
+  private func pressSheetControl(_ item: XCUIElement) {
+    requireHittable(item)
+    waitForStableFrame(item)
+    XCTAssertTrue(item.isEnabled && visibleAppFrame().contains(item.frame.insetBy(dx: 1, dy: 1)))
+    // One short system press at the measured center, including for UIKit/Flutter overlap.
+    item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1)
+  }
+
+  private func expectSheetDismissed(_ result: String) {
+    XCTAssertTrue(button("Cancel action").waitForNonExistence(timeout: 10))
+    XCTAssertFalse(button("Delete sample").exists)
+    expectText("Confirmation: \(result)")
   }
 
   func testNativeCompactAndInlineDateRoundTrip() throws {
