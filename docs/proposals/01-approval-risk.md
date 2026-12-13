@@ -25,7 +25,7 @@
   "turnId": "turn-1",
   "method": "item/commandExecution/requestApproval",
   "command": "rm -rf build && flutter build ios --release",
-  "cwd": "/Users/synthetic/dev/agentkib-flutter",
+  "cwd": "/Users/synthetic/dev/agentkib-remote",
   "assessment": {
     "version": 1,
     "level": "high",

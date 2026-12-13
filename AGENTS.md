@@ -1,4 +1,4 @@
-# AgentKib Flutter
+# AgentKib Remote (Flutter)
 
 Use Simplified Chinese for collaboration. Preserve existing work. App implementation lives in `lib`; the platform-independent protocol lives in `packages/agentkib_client`. Glass UI uses the published pub.dev package `flutter_adaptive_liquid_glass` (public types prefixed `LiquidGlass`), with its version and archive SHA-256 pinned by `pubspec.lock`. Its code is maintained by a separate task. Do not modify the sibling package; optional local overrides must not be used for delivery verification. Keep credentials, real conversations, signing keys and production configuration out of Git and logs.
 

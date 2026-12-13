@@ -6,6 +6,8 @@ AgentKib 的 Flutter iOS / Android 远程客户端，连接你自己的 AgentKib
 
 从旧 `com.agentkib.mobile` 内测版安装此版本，系统会将其视为独立 App；旧版可保留，新版需要重新登录与配对，不自动迁移旧版的安全存储。历史交付记录中的旧包名、产物及校验值仅代表当时构建。本版本使用 `agentkib-remote-ios` / `agentkib-remote-android` 账号客户端标识（开发版加 `-dev`）；后端同时保留旧 `agentkib-mobile-*` 标识，旧版仍可正常登录和刷新。新标识需部署对应后端白名单，App 原生登录不使用浏览器回调。
 
+[源代码](https://github.com/starroyhq/agentkib-remote) · [Apache License 2.0](LICENSE) · [第三方图标声明](assets/agents/NOTICE.txt)
+
 ## 开发
 
 固定 Flutter **3.41.9** / Dart **3.11.5**；iOS 16+、Android API 26+。不要求修改全局 Flutter SDK。

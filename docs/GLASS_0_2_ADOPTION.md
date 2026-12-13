@@ -15,10 +15,10 @@
 尚未完成：
 
 - **组件补丁：**`0.2.1` 未公开；公开 `0.2.0` 在 iOS 27 特定标签切换后颜色面板打开仍有问题。候选通过不能计作修复交付，需公开发布、固定锁文件、复验并重建最终产物。
-- **最新云端验收：**私有仓库 Actions 因付款失败或消费额度限制未启动全部作业。`f303ac0` / [38114473350](https://github.com/starroyhq/agentkib-flutter/actions/runs/38114473350) 的 quality、iOS 通过，Android 未启动；`d4c7704` / [38115497876](https://github.com/starroyhq/agentkib-flutter/actions/runs/38115497876) 及最新构建源码 `e16105a` / [38122054567](https://github.com/starroyhq/agentkib-flutter/actions/runs/38122054567) 未启动作业。check-run annotation 指向账单／额度，未分配 runner，**不是已执行测试失败**。未修改账单，也未将私有 App 源码上传到公开组件仓库。
+- **最新云端验收：**私有仓库 Actions 因付款失败或消费额度限制未启动全部作业。`f303ac0` / [38114473350](https://github.com/starroyhq/agentkib-remote/actions/runs/38114473350) 的 quality、iOS 通过，Android 未启动；`d4c7704` / [38115497876](https://github.com/starroyhq/agentkib-remote/actions/runs/38115497876) 及最新构建源码 `e16105a` / [38122054567](https://github.com/starroyhq/agentkib-remote/actions/runs/38122054567) 未启动作业。check-run annotation 指向账单／额度，未分配 runner，**不是已执行测试失败**。未修改账单，也未将私有 App 源码上传到公开组件仓库。
 - **真机：**iPhone／Android 实体设备均未验收，没有对应 `ai.agentkib.remote` 的本轮已安装签名 IPA。中文候选词、触感、声音、VoiceOver／TalkBack、帧率与稳定内存仍待实机验证。
 
-最后完整通过的常规云端检查为 **`1c0247c` / [38112863767](https://github.com/starroyhq/agentkib-flutter/actions/runs/38112863767)**；最后完整通过的公开基线 iOS 26 原生检查为 **`53456f1` / [38109213119](https://github.com/starroyhq/agentkib-flutter/actions/runs/38109213119)**。它们不代表后续未启动作业已通过。
+最后完整通过的常规云端检查为 **`1c0247c` / [38112863767](https://github.com/starroyhq/agentkib-remote/actions/runs/38112863767)**；最后完整通过的公开基线 iOS 26 原生检查为 **`53456f1` / [38109213119](https://github.com/starroyhq/agentkib-remote/actions/runs/38109213119)**。它们不代表后续未启动作业已通过。
 
 ## 版本与构建身份
 
@@ -95,7 +95,7 @@ Android 可选 `convertFlutterSurfaceToImage` 截图会改变合成，曾出现 
 
 旧 `02de2ae` 安装包和此前验收证据仍保留在 `build/glass-0.2-delivery/`，不覆盖、不作为最新下载入口；其中 `ios-device-release-baseline/` 是旧 `1c0247c` 编译记录。旧 `com.agentkib.mobile` IPA 不证明当前身份的签名或安装。
 
-正式入口模拟器包用 `CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-` 让 Xcode 写入应用／Keychain entitlement；关闭签名仅适合编译或内存测试宿主。CI 修正 `cdd4418` / [38110484350](https://github.com/starroyhq/agentkib-flutter/actions/runs/38110484350) 实际下载的 `Debug-dev` 包也已独立验签，核对 Mach-O 权限／DER 段，并在 iOS 18.6 冷启动通过，证据为 `ci-signed-simulator-*`。
+正式入口模拟器包用 `CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=-` 让 Xcode 写入应用／Keychain entitlement；关闭签名仅适合编译或内存测试宿主。CI 修正 `cdd4418` / [38110484350](https://github.com/starroyhq/agentkib-remote/actions/runs/38110484350) 实际下载的 `Debug-dev` 包也已独立验签，核对 Mach-O 权限／DER 段，并在 iOS 18.6 冷启动通过，证据为 `ci-signed-simulator-*`。
 
 ## 可复现命令
 

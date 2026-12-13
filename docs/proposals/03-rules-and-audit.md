@@ -31,7 +31,7 @@
 {
   "id": "rule-7",
   "scope": "workspace",
-  "workspace": { "id": "w1", "name": "agentkib-flutter" },
+  "workspace": { "id": "w1", "name": "agentkib-remote" },
   "agent": "codex",
   "matcher": { "kind": "command-prefix", "argv": ["flutter", "test"] },
   "display": "flutter test",
@@ -88,7 +88,7 @@ Agent 原生的「本会话」「始终」选项不再下发给远程设备，�
   "id": "log-31",
   "at": "2026-10-15T06:32:00Z",
   "session": { "id": "s1", "title": "重构导航与输入", "agent": "codex" },
-  "workspace": { "id": "w1", "name": "agentkib-flutter" },
+  "workspace": { "id": "w1", "name": "agentkib-remote" },
   "summary": "rm -rf build && flutter build ios --release",
   "risk": "high",
   "decision": "allowed-once",

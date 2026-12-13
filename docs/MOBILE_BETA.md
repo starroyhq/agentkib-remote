@@ -89,7 +89,7 @@ flutter test integration_test/development_tls_test.dart -d <dedicated-ios-simula
 
 手工操作已确认 iOS 27 上正式入口 `lib/main.dart` 可正常启动，真实 `ASWebAuthenticationSession` 可以加载隔离环境的本地 HTTPS 账号页面。这尚未覆盖完整的授权、回调和令牌兑换链路。测试期间与另一任务操作同一 App 的 UI 状态发生冲突，因此停止进一步 UI 操作，避免干扰对方状态。
 
-本轮 [CI 38034721477](https://github.com/starroyhq/agentkib-flutter/actions/runs/38034721477) 已全部通过：quality、iOS 模拟器、Android dev 和 Android prod。具体构建身份和产物仍以该运行记录及交付 manifest 为准。
+本轮 [CI 38034721477](https://github.com/starroyhq/agentkib-remote/actions/runs/38034721477) 已全部通过：quality、iOS 模拟器、Android dev 和 Android prod。具体构建身份和产物仍以该运行记录及交付 manifest 为准。
 
 ## 本地产物
 

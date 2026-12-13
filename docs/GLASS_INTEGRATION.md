@@ -22,7 +22,7 @@ iOS 锁文件同步到组件 pod `0.1.1`。本次变更不修改组件实现，�
 
 - 旧固定提交：`d5acda752f4ce291a8353e8a901c8e586004d035`。
 - 组件交付提交：`0dbd9cc99b86a8abdbb963700d8c335ae53f34df`。
-- 当时状态：组件 [CI 38035711296](https://github.com/starroyhq/flutter-adaptive-liquid-glass/actions/runs/38035711296) 与 App [CI 38036280047](https://github.com/starroyhq/agentkib-flutter/actions/runs/38036280047) 均成功；App 的 Git ref 与锁文件已更新，实际依赖缓存确认使用目标提交。
+- 当时状态：组件 [CI 38035711296](https://github.com/starroyhq/flutter-adaptive-liquid-glass/actions/runs/38035711296) 与 App [CI 38036280047](https://github.com/starroyhq/agentkib-remote/actions/runs/38036280047) 均成功；App 的 Git ref 与锁文件已更新，实际依赖缓存确认使用目标提交。
 - 使用已推送的 Git 提交，不使用 sibling path 或本地 dependency override 代替交付验证。
 - App 保持默认中性色和现有深浅主题设置，本轮不新增颜色选择或主题设置页。
 - 自定义颜色由组件公共 `LiquidGlassColors` 接口提供；测试单独向真实聊天页面注入蓝、绿配色，不表示 App 已有用户可选自定义颜色功能。

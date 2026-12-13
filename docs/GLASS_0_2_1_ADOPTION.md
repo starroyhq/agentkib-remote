@@ -34,7 +34,7 @@
 
 实体 iPhone／Android 的中文输入法候选、触感、声音、VoiceOver／TalkBack、帧率及稳定内存仍属于单独的真机验收。模拟器通过、包编译和静态签名校验均不能替代真机安装。
 
-本轮 `e6f0fc3` 的私有 App [Remote checks 38159391955](https://github.com/starroyhq/agentkib-flutter/actions/runs/38159391955) 与 [Remote native glass acceptance 38159392186](https://github.com/starroyhq/agentkib-flutter/actions/runs/38159392186) 均未启动作业。注解明确是近期付款失败／支出额度限制，属于云端运行环境阻塞，不能记作测试执行失败或云端通过。证据为本机 `build/glass-public-021-checks/ci-status.json`；本轮未改动账单，也未向公开组件仓库上传私有 App 源码。
+本轮 `e6f0fc3` 的私有 App [Remote checks 38159391955](https://github.com/starroyhq/agentkib-remote/actions/runs/38159391955) 与 [Remote native glass acceptance 38159392186](https://github.com/starroyhq/agentkib-remote/actions/runs/38159392186) 均未启动作业。注解明确是近期付款失败／支出额度限制，属于云端运行环境阻塞，不能记作测试执行失败或云端通过。证据为本机 `build/glass-public-021-checks/ci-status.json`；本轮未改动账单，也未向公开组件仓库上传私有 App 源码。
 
 ## 自动检查与平台回归
 

@@ -1,7 +1,7 @@
 # flutter_adaptive_liquid_glass 0.5.2 → 0.6.1 升级验证报告
 
 分支：`glass-0-6-1`（基于 `feat/redesign-p8`）
-工作区：`/Users/kouzen/Documents/data/agentkib-flutter/.worktrees/glass-0-6-1`
+工作区：`.worktrees/glass-0-6-1`
 应用：`agentkib_remote`（Flutter）
 
 > 说明：任务书把现约束写作 `^0.5.0`，仓库实际为 `^0.5.2`（`pubspec.lock` 锁定 0.5.2）。本次按实际从 `^0.5.2` 升到 `^0.6.1`。

@@ -103,7 +103,7 @@ APK 为 Release AOT，使用本机 Android 调试证书供内测安装；IPA 为
 
 主 IPA 已确认使用 Release-dev、arm64 AOT、正式 `main` 入口，实际二进制嵌入本轮 App／组件 SHA，签名与 embedded profile 匹配并通过深度严格验签。开发证书于 `2027-05-15T14:53:04Z` 到期，profile 于 `2027-06-16T04:00:38Z` 到期，签名材料需在较早的证书到期日前更新。旧 Debug IPA 已明确改名为 `AgentKib-0.2.0-dev-debug-signed.ipa`，仅供需要 Flutter tooling／Xcode 的调试，不作为主安装包。
 
-[CI 38034721477](https://github.com/starroyhq/agentkib-flutter/actions/runs/38034721477) 已全部成功，包括 quality、iOS、Android dev／prod；产物身份与校验值由交付 manifest 确认。生产移动登录仍需另行部署后端／账号网页适配，本轮没有部署、TestFlight 或商店发布。
+[CI 38034721477](https://github.com/starroyhq/agentkib-remote/actions/runs/38034721477) 已全部成功，包括 quality、iOS、Android dev／prod；产物身份与校验值由交付 manifest 确认。生产移动登录仍需另行部署后端／账号网页适配，本轮没有部署、TestFlight 或商店发布。
 
 ## 原 0.1.0 构建产物
 
