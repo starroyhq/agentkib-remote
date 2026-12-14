@@ -9,6 +9,7 @@ import '../ui/tokens.dart';
 import 'advanced_strings.dart';
 import 'conversation_controls.dart';
 import 'queue_item_preview.dart';
+import 'queue_pause_guard.dart';
 import 'session_status_slot.dart' show SessionStatusAction;
 
 const double _queueStateActionWidth = 40;
@@ -37,6 +38,7 @@ class QueueDock extends StatefulWidget {
 }
 
 class _QueueDockState extends State<QueueDock> {
+  final QueuePauseActionGuard _resumeGuard = QueuePauseActionGuard();
   bool _rebuildScheduled = false;
 
   ConversationControls get controls => widget.controls;
@@ -53,6 +55,7 @@ class _QueueDockState extends State<QueueDock> {
     if (oldWidget.controls != widget.controls) {
       oldWidget.controls.removeListener(_onControlsChanged);
       widget.controls.addListener(_onControlsChanged);
+      _resumeGuard.reset();
     }
   }
 
@@ -131,15 +134,49 @@ class _QueueDockState extends State<QueueDock> {
           onPressed: () => controls.load(capabilities: false),
         )
       else if (showResume)
-        _queueDockAction(
-          context,
-          key: const ValueKey('queue-dock-resume'),
-          icon: Icons.play_arrow,
-          tooltip: s.resumeQueue,
-          onPressed: scheduleResume != null
-              ? scheduleResume.onPressed
-              : () => controls.runQueue(context, q, 'queue-resume'),
-        )
+        scheduleResume != null
+            ? Listener(
+                behavior: HitTestBehavior.translucent,
+                onPointerDown: (event) => _resumeGuard.handlePointerDown(
+                  event,
+                  ready: scheduleResume.onPressed != null,
+                  displayedGeneration: scheduleResume.displayedGeneration,
+                  liveGeneration: scheduleResume.liveGeneration?.call(),
+                ),
+                onPointerUp: (event) => _resumeGuard.handlePointerUp(
+                  event,
+                  liveGeneration: scheduleResume.liveGeneration?.call(),
+                ),
+                onPointerCancel: _resumeGuard.handlePointerCancel,
+                child: _queueDockAction(
+                  context,
+                  key: const ValueKey('queue-dock-resume'),
+                  icon: Icons.play_arrow,
+                  tooltip: s.resumeQueue,
+                  onPressed: scheduleResume.onPressed == null
+                      ? null
+                      : () {
+                          if (!_resumeGuard.allowActivation(
+                            ready: true,
+                            displayedGeneration:
+                                scheduleResume.displayedGeneration,
+                            liveGeneration:
+                                scheduleResume.liveGeneration?.call(),
+                            fromPointer: true,
+                          )) {
+                            return;
+                          }
+                          scheduleResume.onPressed!();
+                        },
+                ),
+              )
+            : _queueDockAction(
+                context,
+                key: const ValueKey('queue-dock-resume'),
+                icon: Icons.play_arrow,
+                tooltip: s.resumeQueue,
+                onPressed: () => controls.runQueue(context, q, 'queue-resume'),
+              )
       else if (!hideWholeQueueToggle &&
           !paused &&
           controls.queueOffers('pause'))

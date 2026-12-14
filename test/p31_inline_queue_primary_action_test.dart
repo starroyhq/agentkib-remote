@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show Tristate;
 
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/chat_composer.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
+import 'package:agentkib_remote/conversations/queue_dock.dart';
 import 'package:agentkib_remote/core/preferences.dart';
 import 'package:agentkib_remote/core/providers.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
@@ -2540,6 +2542,467 @@ void main() {
         expect(toggleEnv.client.dispatched.map((e) => e.$1).toList(), [
           'queue-add',
         ]);
+      },
+    );
+  });
+
+  group('Slot B fallback queue-resume generation guard & semantics', () {
+    final slotResume = find.byKey(const ValueKey('slot-b-queue-resume'));
+
+    Future<_P31Client> openReplacedSlotSession(
+      WidgetTester tester, {
+      required String scenario,
+      Future<ControlResult> Function(String action, ControlContext context)?
+      onSessionAction,
+    }) async {
+      final isCodex = scenario == 'codex-readonly';
+      final isWriterLock = scenario == 'claude-writer-lock';
+      final env = await openSession(
+        tester,
+        agent: isCodex ? 'codex' : 'claude-code',
+        executionMode: isCodex ? 'codex-managed' : 'claude-managed',
+        stopPausesQueue: true,
+        queuePaused: true,
+        queueReason: 'cancelled',
+        deviceOverrides: isWriterLock
+            ? null
+            : const {'send': false, 'advancedControl': true},
+        onSessionAction: onSessionAction,
+        live: LiveState.fromJson({
+          ...idleLive(12).json,
+          'executionMode': isCodex ? 'codex-managed' : 'claude-managed',
+          if (isWriterLock) 'status': 'outcome-unknown',
+          'sendEnabled': false,
+          if (!isCodex)
+            'schedule': {'paused': true, 'reason': 'cancelled', 'revision': 3},
+        }),
+      );
+      expect(find.byType(ChatComposer), findsNothing);
+      expect(find.byKey(const ValueKey('queue-dock-resume')), findsNothing);
+      expect(slotResume, findsOneWidget);
+      return env.client;
+    }
+
+    void setBatch1Ended(_P31Client client, {required bool withSchedule}) {
+      client.queueItems = [];
+      client.queuePaused = false;
+      client.queueReason = null;
+      client.state = client.state.merge({
+        'revision': 13,
+        if (withSchedule)
+          'schedule': {'paused': false, 'reason': null, 'revision': 4},
+      });
+    }
+
+    void setBatch2Paused(_P31Client client, {required bool withSchedule}) {
+      client.queueItems = [
+        {'id': 'q-new', 'text': 'New item', 'status': 'pending'},
+      ];
+      client.queuePaused = true;
+      client.queueReason = 'cancelled';
+      client.state = client.state.merge({
+        'revision': 14,
+        if (withSchedule)
+          'schedule': {'paused': true, 'reason': 'cancelled', 'revision': 5},
+      });
+    }
+
+    for (final scenario in [
+      'claude-readonly',
+      'claude-writer-lock',
+      'codex-readonly',
+    ]) {
+      final isCodex = scenario == 'codex-readonly';
+      final withSchedule = !isCodex;
+      final expectedAgent = isCodex ? 'codex' : 'claude-code';
+
+      for (final useReady in [true, false]) {
+        final driver = useReady ? 'session-ready' : 'state + invalidate(queue)';
+        void pushUpdate(_P31Client client) {
+          if (useReady) {
+            client.ready();
+          } else {
+            client.emitState();
+            client.invalidateQueue();
+          }
+        }
+
+        for (final timing in ['held-at-12', 'down-after-13', 'down-after-14']) {
+          for (final paintBeforeUp in [false, true]) {
+            testWidgets(
+              'Slot B blocks stale pointer across pause batches '
+              '($scenario, $driver, $timing, paintBeforeUp: $paintBeforeUp)',
+              (tester) async {
+                final client = await openReplacedSlotSession(
+                  tester,
+                  scenario: scenario,
+                );
+                final pos = tester.getCenter(slotResume);
+                TestGesture? finger;
+
+                if (timing == 'held-at-12') {
+                  finger = await tester.startGesture(pos);
+                  await tester.pump(const Duration(milliseconds: 80));
+                }
+
+                // Revision 13 confirms batch 1 ended without painting a frame.
+                setBatch1Ended(client, withSchedule: withSchedule);
+                pushUpdate(client);
+                await tester.idle();
+
+                if (timing == 'down-after-13') {
+                  final controls = tester
+                      .widget<QueueDock>(find.byType(QueueDock))
+                      .controls;
+                  expect(controls.queuePauseEnded, isTrue);
+                  expect(controls.isQueueResumable, isFalse);
+                  expect(find.text('First queued item'), findsOneWidget);
+                  expect(find.text('New item'), findsNothing);
+                  finger = await tester.startGesture(pos);
+                }
+
+                // Revision 14 starts a brand-new pause batch with same reason.
+                setBatch2Paused(client, withSchedule: withSchedule);
+                pushUpdate(client);
+                await tester.idle();
+
+                if (timing == 'down-after-14') {
+                  expect(find.text('First queued item'), findsOneWidget);
+                  expect(find.text('New item'), findsNothing);
+                  finger = await tester.startGesture(pos);
+                }
+
+                if (paintBeforeUp) {
+                  await tester.pump(const Duration(milliseconds: 16));
+                  await tester.pump(const Duration(milliseconds: 120));
+                  expect(find.text('New item'), findsOneWidget);
+                  expect(find.text('First queued item'), findsNothing);
+                } else {
+                  expect(find.text('First queued item'), findsOneWidget);
+                  expect(find.text('New item'), findsNothing);
+                }
+
+                await finger!.up();
+                await tester.idle();
+                expect(client.dispatched, isEmpty);
+
+                // Once batch 2 is painted, a fresh tap resumes revision 14 once.
+                await tester.pump();
+                await tester.pump(const Duration(milliseconds: 50));
+                expect(find.text('New item'), findsOneWidget);
+                await tester.tap(slotResume);
+                await tester.pump();
+                await tester.pump(const Duration(milliseconds: 50));
+                expect(client.dispatched, [('queue-resume', 14, expectedAgent)]);
+              },
+            );
+          }
+        }
+
+        for (final mode in ['enter', 'numpadEnter', 'space', 'semantics']) {
+          testWidgets(
+            'Slot B blocks stale $mode activation before repaint and allows '
+            'fresh activation after repaint ($scenario, $driver)',
+            (tester) async {
+              final client = await openReplacedSlotSession(
+                tester,
+                scenario: scenario,
+              );
+              final focusNode = tester.widget<InkWell>(slotResume).focusNode;
+              expect(focusNode, isNotNull);
+              focusNode!.requestFocus();
+              await tester.pump();
+
+              setBatch1Ended(client, withSchedule: withSchedule);
+              pushUpdate(client);
+              await tester.idle();
+
+              setBatch2Paused(client, withSchedule: withSchedule);
+              pushUpdate(client);
+              await tester.idle();
+
+              expect(find.text('First queued item'), findsOneWidget);
+              expect(find.text('New item'), findsNothing);
+
+              Future<void> activate() async {
+                if (mode == 'enter') {
+                  await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+                  await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+                } else if (mode == 'numpadEnter') {
+                  await tester.sendKeyDownEvent(LogicalKeyboardKey.numpadEnter);
+                  await tester.sendKeyUpEvent(LogicalKeyboardKey.numpadEnter);
+                } else if (mode == 'space') {
+                  await tester.sendKeyDownEvent(LogicalKeyboardKey.space);
+                  await tester.sendKeyUpEvent(LogicalKeyboardKey.space);
+                } else {
+                  final handle = tester.ensureSemantics();
+                  try {
+                    final node = tester.getSemantics(slotResume);
+                    tester.semantics.tap(find.semantics.byLabel(node.label));
+                  } finally {
+                    handle.dispose();
+                  }
+                }
+              }
+
+              await activate();
+              await tester.idle();
+              expect(client.dispatched, isEmpty);
+
+              await tester.pump();
+              await tester.pump(const Duration(milliseconds: 50));
+              expect(find.text('New item'), findsOneWidget);
+              tester.widget<InkWell>(slotResume).focusNode!.requestFocus();
+              await tester.pump();
+
+              await activate();
+              await tester.idle();
+              await tester.pump(const Duration(milliseconds: 50));
+              expect(client.dispatched, [('queue-resume', 14, expectedAgent)]);
+            },
+          );
+        }
+
+        testWidgets(
+          'Slot B allows same-batch revision bump on held pointer and fresh '
+          'tap ($scenario, $driver)',
+          (tester) async {
+            final client = await openReplacedSlotSession(
+              tester,
+              scenario: scenario,
+            );
+            final finger = await tester.startGesture(
+              tester.getCenter(slotResume),
+            );
+            await tester.pump(const Duration(milliseconds: 80));
+
+            client.state = client.state.merge({'revision': 14});
+            pushUpdate(client);
+            await tester.idle();
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 50));
+
+            await finger.up();
+            await tester.idle();
+            await tester.pump(const Duration(milliseconds: 50));
+            expect(client.dispatched, [('queue-resume', 14, expectedAgent)]);
+          },
+        );
+      }
+    }
+
+    for (final scenario in ['claude-readonly', 'claude-writer-lock']) {
+      testWidgets(
+        'Slot B resume exposes an independent button SemanticsNode with tap '
+        'when enabled and removes tap while busy ($scenario)',
+        (tester) async {
+          final gate = Completer<ControlResult>();
+          final client = await openReplacedSlotSession(
+            tester,
+            scenario: scenario,
+            onSessionAction: (action, _) {
+              if (action == 'queue-resume') return gate.future;
+              throw StateError('unexpected action $action');
+            },
+          );
+          final semantics = tester.ensureSemantics();
+          try {
+            final node = tester.getSemantics(slotResume);
+            final data = node.getSemanticsData();
+            expect(node.label, '恢复');
+            expect(data.flagsCollection.isButton, isTrue);
+            expect(data.flagsCollection.isEnabled, Tristate.isTrue);
+            expect(data.flagsCollection.isLiveRegion, isFalse);
+            expect(data.hasAction(SemanticsAction.tap), isTrue);
+
+            tester.semantics.tap(find.semantics.byLabel(node.label));
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 50));
+            expect(client.dispatched, [('queue-resume', 12, 'claude-code')]);
+
+            // While resuming is in-flight, the button is disabled and exposes
+            // no SemanticsAction.tap.
+            final busyNode = tester.getSemantics(slotResume);
+            final busyData = busyNode.getSemanticsData();
+            expect(busyData.flagsCollection.isButton, isTrue);
+            expect(busyData.flagsCollection.isEnabled, Tristate.isFalse);
+            expect(busyData.hasAction(SemanticsAction.tap), isFalse);
+            expect(tester.widget<InkWell>(slotResume).onTap, isNull);
+            await tester.tap(slotResume);
+            await tester.pump();
+            expect(client.dispatched.length, 1);
+
+            // Clean up pending future before test teardown.
+            gate.complete(
+              ControlResult.fromJson({
+                'accepted': true,
+                'requestId': 'req-busy',
+                'live': client.state.merge({
+                  'status': 'running',
+                  'stopEnabled': true,
+                  'turnId': 'turn-resumed',
+                  'schedule': null,
+                  'revision': 13,
+                }).json,
+              }),
+            );
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 50));
+          } finally {
+            semantics.dispose();
+          }
+        },
+      );
+    }
+
+    testWidgets(
+      'standalone ChatComposer suppresses stale-generation keyboard and '
+      'semantics resume activations before calling onResume',
+      (tester) async {
+        final text = TextEditingController();
+        addTearDown(text.dispose);
+        var liveGeneration = 0;
+        var calls = 0;
+
+        await tester.pumpWidget(
+          MaterialApp(
+            locale: const Locale('zh'),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            theme: buildAppTheme(Brightness.light),
+            home: Scaffold(
+              body: ChatComposer(
+                text: text,
+                hint: 'Message',
+                enabled: true,
+                attachments: const [],
+                onChanged: (_) {},
+                showResume: true,
+                displayedResumeGeneration: 0,
+                resumeGeneration: () => liveGeneration,
+                onResume: () => calls++,
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        final resume = find.byKey(const ValueKey('composer-resume'));
+        tester.widget<ComposerCircleButton>(resume).focusNode!.requestFocus();
+        await tester.pump();
+
+        // Live generation advances without rebuilding ChatComposer.
+        liveGeneration = 1;
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.sendKeyEvent(LogicalKeyboardKey.numpadEnter);
+        await tester.sendKeyEvent(LogicalKeyboardKey.space);
+        final semantics = tester.ensureSemantics();
+        try {
+          final node = tester.getSemantics(resume);
+          tester.semantics.tap(find.semantics.byLabel(node.label));
+        } finally {
+          semantics.dispose();
+        }
+        await tester.pump();
+        expect(calls, 0);
+
+        // Matching generation activates normally.
+        liveGeneration = 0;
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+        expect(calls, 1);
+      },
+    );
+
+    testWidgets(
+      'ConversationControls.resumeSchedule rejects a stale '
+      'expectedPauseGeneration captured from an earlier pause batch',
+      (tester) async {
+        final client = await openReplacedSlotSession(
+          tester,
+          scenario: 'claude-readonly',
+        );
+        final dock = find.byType(QueueDock);
+        final controls = tester.widget<QueueDock>(dock).controls;
+        final batch1Generation = controls.queuePauseGeneration;
+
+        setBatch1Ended(client, withSchedule: true);
+        client.ready();
+        await tester.idle();
+        setBatch2Paused(client, withSchedule: true);
+        client.ready();
+        await tester.idle();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        expect(controls.queuePauseGeneration, isNot(batch1Generation));
+
+        final staleResult = await controls.resumeSchedule(
+          tester.element(dock),
+          expectedPauseGeneration: batch1Generation,
+        );
+        expect(staleResult, isNull);
+        expect(client.dispatched, isEmpty);
+
+        final currentResult = await controls.resumeSchedule(
+          tester.element(dock),
+          expectedPauseGeneration: controls.queuePauseGeneration,
+        );
+        expect(currentResult?.accepted, isTrue);
+        expect(client.dispatched, [('queue-resume', 14, 'claude-code')]);
+      },
+    );
+
+    testWidgets(
+      'Slot B ignores synthesized activation keys and clears retired pointers '
+      'after cancel',
+      (tester) async {
+        final client = await openReplacedSlotSession(
+          tester,
+          scenario: 'claude-readonly',
+        );
+        final focus = tester.widget<InkWell>(slotResume).focusNode!;
+        focus.requestFocus();
+        await tester.pump();
+
+        for (final (physical, logical) in const [
+          (PhysicalKeyboardKey.enter, LogicalKeyboardKey.enter),
+          (PhysicalKeyboardKey.space, LogicalKeyboardKey.space),
+        ]) {
+          final result = focus.onKeyEvent!(
+            focus,
+            KeyDownEvent(
+              physicalKey: physical,
+              logicalKey: logical,
+              timeStamp: Duration.zero,
+              synthesized: true,
+            ),
+          );
+          expect(result, KeyEventResult.handled);
+        }
+        await tester.pump();
+        expect(client.dispatched, isEmpty);
+
+        // Hold pointer on batch 1, retire into batch 2, cancel pointer ->
+        // next fresh tap on painted batch 2 resumes normally.
+        final pos = tester.getCenter(slotResume);
+        final finger = await tester.startGesture(pos);
+        setBatch1Ended(client, withSchedule: true);
+        client.ready();
+        await tester.idle();
+        setBatch2Paused(client, withSchedule: true);
+        client.ready();
+        await tester.idle();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        await finger.cancel();
+        await tester.idle();
+        expect(client.dispatched, isEmpty);
+
+        await tester.tap(slotResume);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(client.dispatched, [('queue-resume', 14, 'claude-code')]);
       },
     );
   });

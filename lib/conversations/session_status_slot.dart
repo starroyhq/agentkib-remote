@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/strings.dart';
 import '../ui/activity_indicator.dart';
@@ -9,6 +10,7 @@ import '../ui/app_theme.dart';
 import '../ui/tokens.dart';
 import 'conversation_controller.dart';
 import 'conversation_controls.dart';
+import 'queue_pause_guard.dart';
 import 'usage_limit_notice.dart';
 
 const _queueResumeActionKey = ValueKey('slot-b-queue-resume');
@@ -40,6 +42,9 @@ class SessionStatusAction {
     this.onPressed,
     this.style = SessionStatusActionStyle.primary,
     this.destructive = false,
+    this.guardScope,
+    this.displayedGeneration,
+    this.liveGeneration,
   });
 
   final Key? key;
@@ -47,6 +52,16 @@ class SessionStatusAction {
   final VoidCallback? onPressed;
   final SessionStatusActionStyle style;
   final bool destructive;
+
+  /// Optional scope identifier for [QueuePauseActionGuard]; changing it clears
+  /// any tracked pointer state so protection never leaks across sessions.
+  final String? guardScope;
+
+  /// Pause-batch generation represented by the painted action button.
+  final int? displayedGeneration;
+
+  /// Live getter returning the current pause-batch generation.
+  final int Function()? liveGeneration;
 }
 
 /// Immutable display model for one single-line status slot.
@@ -335,9 +350,29 @@ class _SessionStatusSlotState extends State<SessionStatusSlot> {
       ],
     );
 
+    final semantic =
+        data.semanticLabel ??
+        [
+          displayTitle,
+          if (data.pill != null && data.pill!.isNotEmpty) data.pill!,
+        ].join(', ');
+
+    final semanticTitleBlock = Semantics(
+      container: true,
+      liveRegion: true,
+      label: semantic,
+      excludeSemantics: true,
+      child: titleBlock,
+    );
+
     final actionWidgets = [
       for (final action in data.actions)
-        _SlotActionButton(action: action, palette: palette, compact: isTop),
+        _SlotActionButton(
+          key: action.key == null ? null : ObjectKey(action.key),
+          action: action,
+          palette: palette,
+          compact: isTop,
+        ),
     ];
 
     final content = LayoutBuilder(
@@ -360,7 +395,7 @@ class _SessionStatusSlotState extends State<SessionStatusSlot> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  titleBlock,
+                  semanticTitleBlock,
                   const SizedBox(height: 2),
                   Align(
                     alignment: AlignmentDirectional.centerEnd,
@@ -407,11 +442,11 @@ class _SessionStatusSlotState extends State<SessionStatusSlot> {
                                 ),
                                 child: Align(
                                   alignment: AlignmentDirectional.centerStart,
-                                  child: titleBlock,
+                                  child: semanticTitleBlock,
                                 ),
                               ),
                             )
-                          : titleBlock,
+                          : semanticTitleBlock,
                     ),
                     if (actionWidgets.isNotEmpty) const SizedBox(width: 6),
                     for (var i = 0; i < actionWidgets.length; i++) ...[
@@ -427,17 +462,9 @@ class _SessionStatusSlotState extends State<SessionStatusSlot> {
       },
     );
 
-    final semantic =
-        data.semanticLabel ??
-        [
-          displayTitle,
-          if (data.pill != null && data.pill!.isNotEmpty) data.pill!,
-        ].join(', ');
-
     return Semantics(
       container: true,
-      liveRegion: true,
-      label: semantic,
+      explicitChildNodes: true,
       child: KeyedSubtree(
         key: data.slotKey,
         child: Material(type: MaterialType.transparency, child: content),
@@ -446,8 +473,9 @@ class _SessionStatusSlotState extends State<SessionStatusSlot> {
   }
 }
 
-class _SlotActionButton extends StatelessWidget {
+class _SlotActionButton extends StatefulWidget {
   const _SlotActionButton({
+    super.key,
     required this.action,
     required this.palette,
     required this.compact,
@@ -458,7 +486,65 @@ class _SlotActionButton extends StatelessWidget {
   final bool compact;
 
   @override
+  State<_SlotActionButton> createState() => _SlotActionButtonState();
+}
+
+class _SlotActionButtonState extends State<_SlotActionButton> {
+  final QueuePauseActionGuard _guard = QueuePauseActionGuard();
+  late final FocusNode _focusNode;
+
+  @override
+  void initState() {
+    super.initState();
+    _focusNode = FocusNode(onKeyEvent: _handleKeyEvent);
+  }
+
+  @override
+  void didUpdateWidget(_SlotActionButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.action.key != widget.action.key ||
+        oldWidget.action.guardScope != widget.action.guardScope) {
+      _guard.reset();
+    }
+  }
+
+  @override
+  void dispose() {
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  void _activate({required bool fromPointer}) {
+    final onPressed = widget.action.onPressed;
+    if (onPressed == null) return;
+    if (!_guard.allowActivation(
+      ready: true,
+      displayedGeneration: widget.action.displayedGeneration,
+      liveGeneration: widget.action.liveGeneration?.call(),
+      fromPointer: fromPointer,
+    )) {
+      return;
+    }
+    onPressed();
+  }
+
+  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
+    if (!isQueueResumeActivationKey(event.logicalKey)) {
+      return KeyEventResult.ignored;
+    }
+    if (event is KeyRepeatEvent || event.synthesized) {
+      return KeyEventResult.handled;
+    }
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    _activate(fromPointer: false);
+    return KeyEventResult.handled;
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final action = widget.action;
+    final palette = widget.palette;
+    final compact = widget.compact;
     final enabled = action.onPressed != null;
     final isPrimary = action.style == SessionStatusActionStyle.primary;
     final colors = AppColors.of(context);
@@ -513,15 +599,32 @@ class _SlotActionButton extends StatelessWidget {
     );
 
     return Semantics(
+      container: true,
       button: true,
       enabled: enabled,
       label: action.label,
+      onTap: enabled ? () => _activate(fromPointer: false) : null,
       excludeSemantics: true,
-      child: InkWell(
-        key: action.key,
-        onTap: action.onPressed,
-        borderRadius: BorderRadius.circular(AppRadius.xl),
-        child: hitArea,
+      child: Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: (event) => _guard.handlePointerDown(
+          event,
+          ready: enabled,
+          displayedGeneration: action.displayedGeneration,
+          liveGeneration: action.liveGeneration?.call(),
+        ),
+        onPointerUp: (event) => _guard.handlePointerUp(
+          event,
+          liveGeneration: action.liveGeneration?.call(),
+        ),
+        onPointerCancel: _guard.handlePointerCancel,
+        child: InkWell(
+          key: action.key,
+          focusNode: _focusNode,
+          onTap: enabled ? () => _activate(fromPointer: true) : null,
+          borderRadius: BorderRadius.circular(AppRadius.xl),
+          child: hitArea,
+        ),
       ),
     );
   }
@@ -643,7 +746,7 @@ SessionStatusSlotData? resolveComposerStatusSlot({
   bool composerReplaced = false,
   bool writerRestart = false,
   Locale? locale,
-  required VoidCallback onResumeSchedule,
+  required ValueChanged<int> onResumeSchedule,
   required VoidCallback onTakeOver,
   required ValueChanged<int> onEndProcess,
   required ValueChanged<int> onRecoveryFork,
@@ -790,6 +893,7 @@ SessionStatusSlotData? resolveComposerStatusSlot({
     if (!canResume && !resuming) return null;
     final failed = canResume && controls.resumeQueueFailed;
     final pendingCount = hasPending == true ? controls.pendingQueue.length : 0;
+    final pauseGeneration = controls.queuePauseGeneration;
     return SessionStatusSlotData(
       slotKey: const ValueKey('session-status-slot-b'),
       placement: SessionStatusPlacement.composerDock,
@@ -812,7 +916,12 @@ SessionStatusSlotData? resolveComposerStatusSlot({
           key: _queueResumeActionKey,
           label: failed ? strings.retry : strings.resume,
           style: SessionStatusActionStyle.primary,
-          onPressed: canResume ? onResumeSchedule : null,
+          guardScope: controller.session.id,
+          displayedGeneration: pauseGeneration,
+          liveGeneration: () => controls.queuePauseGeneration,
+          onPressed: canResume
+              ? () => onResumeSchedule(pauseGeneration)
+              : null,
         ),
       ],
     );
@@ -827,6 +936,7 @@ SessionStatusSlotData? resolveComposerStatusSlot({
   final canResume = controls.canResumeSchedule;
   if (!canResume && !resuming) return null;
   final pendingCount = hasPending == true ? controls.pendingQueue.length : 0;
+  final pauseGeneration = controls.queuePauseGeneration;
   return SessionStatusSlotData(
     slotKey: const ValueKey('session-status-slot-b'),
     placement: SessionStatusPlacement.composerDock,
@@ -843,7 +953,12 @@ SessionStatusSlotData? resolveComposerStatusSlot({
         key: _queueResumeActionKey,
         label: strings.resume,
         style: SessionStatusActionStyle.primary,
-        onPressed: canResume ? onResumeSchedule : null,
+        guardScope: controller.session.id,
+        displayedGeneration: pauseGeneration,
+        liveGeneration: () => controls.queuePauseGeneration,
+        onPressed: canResume
+            ? () => onResumeSchedule(pauseGeneration)
+            : null,
       ),
     ],
   );

@@ -1707,8 +1707,12 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                 composerReplaced: composerReplaced,
                 writerRestart: writerRestart,
                 locale: Localizations.localeOf(context),
-                onResumeSchedule: () =>
-                    unawaited(controls.resumeSchedule(context)),
+                onResumeSchedule: (expectedPauseGeneration) => unawaited(
+                  controls.resumeSchedule(
+                    context,
+                    expectedPauseGeneration: expectedPauseGeneration,
+                  ),
+                ),
                 onTakeOver: () => unawaited(controls.handoverTerminal(context)),
                 onEndProcess: (revision) => unawaited(
                   perform(

@@ -13,6 +13,7 @@ import '../ui/editor_popup.dart';
 import '../ui/status_tag.dart' show reduceMotionOf;
 import '../ui/tokens.dart';
 import 'composer_attachments.dart';
+import 'queue_pause_guard.dart';
 
 /// One item waiting to go with the next message: an uploaded file, a
 /// history reference, a workspace resource, or an in-flight / failed upload.
@@ -237,9 +238,7 @@ class _ChatComposerState extends State<ChatComposer>
   bool _armedStopToResumeGuard = false;
   bool _resumeCooling = false;
   bool _wasShowingResume = false;
-  final Set<int> _blockedResumePointers = <int>{};
-  final Map<int, int?> _resumeDownGenerations = <int, int?>{};
-  bool _suppressNextResumeTap = false;
+  final QueuePauseActionGuard _resumeGuard = QueuePauseActionGuard();
 
   bool get _hasDraftContent =>
       widget.text.text.trim().isNotEmpty || widget.attachments.isNotEmpty;
@@ -320,9 +319,7 @@ class _ChatComposerState extends State<ChatComposer>
     _armedStopToResumeGuard = false;
     _resumeCooling = false;
     if (clearBlockedInputs) {
-      _blockedResumePointers.clear();
-      _resumeDownGenerations.clear();
-      _suppressNextResumeTap = false;
+      _resumeGuard.reset();
     }
   }
 
@@ -362,36 +359,22 @@ class _ChatComposerState extends State<ChatComposer>
     widget.onStop!();
   }
 
-  bool get _isDisplayedResumeCurrent {
-    final displayed = widget.displayedResumeGeneration;
-    final live = widget.resumeGeneration?.call();
-    return displayed == null || live == null || displayed == live;
-  }
-
-  bool get _hasRetiredResumePointer {
-    if (_resumeDownGenerations.isEmpty) return false;
-    final current = widget.resumeGeneration?.call();
-    return _resumeDownGenerations.values.any((gen) => gen != current);
-  }
-
   void _triggerResume({bool fromPointer = true}) {
-    if (!_isResumeReady || !_isDisplayedResumeCurrent) return;
-    if (fromPointer &&
-        (_suppressNextResumeTap ||
-            _blockedResumePointers.isNotEmpty ||
-            _hasRetiredResumePointer)) {
+    if (!_resumeGuard.allowActivation(
+      ready: _isResumeReady,
+      displayedGeneration: widget.displayedResumeGeneration,
+      liveGeneration: widget.resumeGeneration?.call(),
+      fromPointer: fromPointer,
+    )) {
       return;
     }
     widget.onResume!();
   }
 
   KeyEventResult _handlePrimaryActionKeyEvent(FocusNode node, KeyEvent event) {
-    final key = event.logicalKey;
-    final isActivationKey =
-        key == LogicalKeyboardKey.enter ||
-        key == LogicalKeyboardKey.numpadEnter ||
-        key == LogicalKeyboardKey.space;
-    if (!isActivationKey) return KeyEventResult.ignored;
+    if (!isQueueResumeActivationKey(event.logicalKey)) {
+      return KeyEventResult.ignored;
+    }
     // Flutter delivers a fresh down only for a new press. The corresponding
     // up can go to another focus node when ■ becomes a disabled ▶.
     if (event is KeyRepeatEvent || event.synthesized) {
@@ -676,44 +659,17 @@ class _ChatComposerState extends State<ChatComposer>
                     const SizedBox(width: 8),
                     Listener(
                       behavior: HitTestBehavior.translucent,
-                      onPointerDown: (event) {
-                        final displayed = widget.displayedResumeGeneration;
-                        final live = widget.resumeGeneration?.call();
-                        if (!_isResumeReady ||
-                            (displayed != null &&
-                                live != null &&
-                                displayed != live)) {
-                          _blockedResumePointers.add(event.pointer);
-                          _resumeDownGenerations.remove(event.pointer);
-                        } else {
-                          _blockedResumePointers.remove(event.pointer);
-                          _resumeDownGenerations[event.pointer] =
-                              displayed ?? live;
-                        }
-                      },
-                      onPointerUp: (event) {
-                        final blocked = _blockedResumePointers.remove(
-                          event.pointer,
-                        );
-                        final hadGeneration = _resumeDownGenerations
-                            .containsKey(event.pointer);
-                        final downGeneration = _resumeDownGenerations.remove(
-                          event.pointer,
-                        );
-                        final retired =
-                            hadGeneration &&
-                            downGeneration != widget.resumeGeneration?.call();
-                        if (blocked || retired) {
-                          _suppressNextResumeTap = true;
-                          scheduleMicrotask(
-                            () => _suppressNextResumeTap = false,
-                          );
-                        }
-                      },
-                      onPointerCancel: (event) {
-                        _blockedResumePointers.remove(event.pointer);
-                        _resumeDownGenerations.remove(event.pointer);
-                      },
+                      onPointerDown: (event) => _resumeGuard.handlePointerDown(
+                        event,
+                        ready: _isResumeReady,
+                        displayedGeneration: widget.displayedResumeGeneration,
+                        liveGeneration: widget.resumeGeneration?.call(),
+                      ),
+                      onPointerUp: (event) => _resumeGuard.handlePointerUp(
+                        event,
+                        liveGeneration: widget.resumeGeneration?.call(),
+                      ),
+                      onPointerCancel: _resumeGuard.handlePointerCancel,
                       child: _buildPrimaryActionButton(context, s, composer),
                     ),
                   ],
