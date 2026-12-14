@@ -26,12 +26,21 @@ bool isQueueResumeActivationKey(LogicalKeyboardKey key) {
   return false;
 }
 
+bool _hasActivationModifierPressed() {
+  final keyboard = HardwareKeyboard.instance;
+  return keyboard.isControlPressed ||
+      keyboard.isShiftPressed ||
+      keyboard.isAltPressed ||
+      keyboard.isMetaPressed;
+}
+
 /// Shared keyboard activation policy for every queue-resume control.
 ///
-/// Accepts only a fresh, non-synthesized [KeyDownEvent] on Enter, Numpad
-/// Enter, or Space. Consumes auto-repeat, synthesized, and key-up events on
-/// those keys so a held key cannot trigger a later pause batch or leak into
-/// ancestor shortcuts.
+/// Accepts only a fresh, non-synthesized, unmodified [KeyDownEvent] on the
+/// platform's default activation keys. Consumes auto-repeat, synthesized, and
+/// key-up events on those keys so a held key (including one pressed while a
+/// modifier was down and later released) cannot trigger activation or cross
+/// into a later pause batch.
 KeyEventResult handleQueueResumeKeyEvent(
   KeyEvent event, {
   required VoidCallback onActivate,
@@ -43,6 +52,9 @@ KeyEventResult handleQueueResumeKeyEvent(
     return KeyEventResult.handled;
   }
   if (event is! KeyDownEvent) return KeyEventResult.ignored;
+  if (_hasActivationModifierPressed()) {
+    return KeyEventResult.ignored;
+  }
   onActivate();
   return KeyEventResult.handled;
 }

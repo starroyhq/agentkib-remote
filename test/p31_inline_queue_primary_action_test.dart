@@ -4036,5 +4036,298 @@ void main() {
         }
       },
     );
+
+    testWidgets(
+      'Android Select and GameButtonA with Shift/Ctrl/Alt modifiers never '
+      'dispatch across all five entries, even if modifier releases before repeat',
+      (tester) async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.android;
+        try {
+          for (final entry in allFiveEntries) {
+            for (final key in const [
+              LogicalKeyboardKey.select,
+              LogicalKeyboardKey.gameButtonA,
+            ]) {
+              final opened = await openEntryPoint(
+                tester,
+                entry: entry,
+                platform: TargetPlatform.android,
+              );
+              if (entry == 'composer-resume') {
+                // Keep Shift held right after Shift+Tab, press key, verify 0 dispatch.
+                await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+                await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+                await tester.pump();
+                expect(focusIsInside(tester, opened.target), isTrue);
+                await tester.sendKeyDownEvent(key);
+                await tester.pump();
+                // Release Shift while key stays held, then receive auto-repeat.
+                await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+                await tester.sendKeyRepeatEvent(key);
+                await tester.sendKeyUpEvent(key);
+                await tester.pump();
+                expect(
+                  opened.client.dispatched,
+                  isEmpty,
+                  reason: '$entry/${key.debugName}: Shift combo + repeat must not dispatch',
+                );
+              } else {
+                var focused = false;
+                for (var i = 0; i < 15; i++) {
+                  await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+                  await tester.pump();
+                  if (focusIsInside(tester, opened.target)) {
+                    focused = true;
+                    break;
+                  }
+                }
+                expect(focused, isTrue, reason: '$entry/${key.debugName}');
+              }
+
+              for (final modifier in const [
+                LogicalKeyboardKey.shiftLeft,
+                LogicalKeyboardKey.controlLeft,
+                LogicalKeyboardKey.altLeft,
+              ]) {
+                await tester.sendKeyDownEvent(modifier);
+                await tester.sendKeyDownEvent(key);
+                await tester.pump();
+                await tester.sendKeyUpEvent(modifier);
+                await tester.sendKeyRepeatEvent(key);
+                await tester.sendKeyUpEvent(key);
+                await tester.pump();
+                expect(
+                  opened.client.dispatched,
+                  isEmpty,
+                  reason:
+                      '$entry/${key.debugName}/${modifier.debugName}: modified press must not dispatch',
+                );
+              }
+
+              // Clean press without modifiers dispatches batch 1 (12) once.
+              await tester.sendKeyEvent(key);
+              await tester.pump();
+              await tester.pump(const Duration(milliseconds: 50));
+              expect(
+                opened.client.dispatched,
+                [('queue-resume', 12, 'claude-code')],
+                reason: '$entry/${key.debugName}: clean press dispatches once',
+              );
+            }
+          }
+        } finally {
+          debugDefaultTargetPlatformOverride = null;
+        }
+      },
+    );
+
+    for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+      for (final bumpedRev in [12, 14]) {
+        for (final input in [
+          'held-release',
+          'fresh-tap',
+          'enter',
+          'semantics',
+        ]) {
+          testWidgets(
+            'legacy QueueDock without schedule accepts same-batch equivalent '
+            'reread before repaint ($platform, rev: $bumpedRev, $input)',
+            (tester) async {
+              debugDefaultTargetPlatformOverride = platform;
+              try {
+                final client = await openLegacyDockSession(
+                  tester,
+                  platform: platform,
+                  withSchedule: false,
+                );
+                final controls = tester
+                    .widget<QueueDock>(find.byType(QueueDock))
+                    .controls;
+                final beforeQueue = controls.queue;
+                final beforeGen = controls.queuePauseGeneration;
+
+                final semantics = tester.ensureSemantics();
+                try {
+                  final nodeBefore = tester.getSemantics(dockResume);
+                  TestGesture? held;
+                  if (input == 'held-release') {
+                    held = await tester.startGesture(
+                      tester.getCenter(dockResume),
+                    );
+                    await tester.pump(const Duration(milliseconds: 30));
+                  } else if (input == 'enter') {
+                    var focused = false;
+                    for (var i = 0; i < 12; i++) {
+                      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+                      await tester.pump();
+                      if (focusIsInside(tester, dockResume)) {
+                        focused = true;
+                        break;
+                      }
+                    }
+                    expect(focused, isTrue);
+                  }
+
+                  // Trigger equivalent same-batch reread without painting a frame.
+                  if (bumpedRev != 12) {
+                    client.state = client.state.merge({'revision': bumpedRev});
+                    client.emitState();
+                  }
+                  client.invalidateQueue();
+                  await tester.idle();
+
+                  expect(controls.queueFresh, isTrue);
+                  expect(identical(controls.queue, beforeQueue), isFalse);
+                  expect(controls.queuePauseGeneration, beforeGen);
+                  expect(tester.getSemantics(dockResume).id, nodeBefore.id);
+
+                  if (input == 'held-release') {
+                    await held!.up();
+                  } else if (input == 'fresh-tap') {
+                    await tester.tap(dockResume);
+                  } else if (input == 'enter') {
+                    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+                  } else {
+                    tester.binding.platformDispatcher.onSemanticsActionEvent!(
+                      SemanticsActionEvent(
+                        type: SemanticsAction.tap,
+                        viewId: tester.view.viewId,
+                        nodeId: nodeBefore.id,
+                      ),
+                    );
+                  }
+                  await tester.idle();
+                  await tester.pump();
+                  await tester.pump(const Duration(milliseconds: 50));
+
+                  expect(controls.staleAction, isFalse);
+                  expect(client.dispatched, [
+                    ('queue-resume', bumpedRev, 'claude-code'),
+                  ]);
+                } finally {
+                  semantics.dispose();
+                }
+              } finally {
+                debugDefaultTargetPlatformOverride = null;
+              }
+            },
+          );
+        }
+      }
+    }
+
+    testWidgets(
+      'legacy QueueDock without schedule still rejects unrepainted reread when '
+      'pending items change, and post-rotation same-batch unrepainted semantics '
+      'tap succeeds across all five entries',
+      (tester) async {
+        // 1) Content change in unrepainted reread must still be rejected as stale.
+        final client = await openLegacyDockSession(
+          tester,
+          platform: TargetPlatform.iOS,
+          withSchedule: false,
+        );
+        final controls = tester
+            .widget<QueueDock>(find.byType(QueueDock))
+            .controls;
+        client.queueItems = const [
+          {'id': 'q1', 'text': 'Edited queued item', 'status': 'pending'},
+          {'id': 'q2', 'text': 'Second queued item', 'status': 'pending'},
+        ];
+        client.invalidateQueue();
+        await tester.idle();
+        expect(controls.queueFresh, isTrue);
+
+        await tester.tap(dockResume);
+        await tester.idle();
+        expect(client.dispatched, isEmpty);
+        expect(controls.staleAction, isTrue);
+
+        // 2) After batch rotation (12 -> 13 empty -> 14 painted), same-batch
+        //    bump to 15 (reread complete, unrepainted) keeps node14 ID and
+        //    dispatches 15 across all five entries on both platforms.
+        for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+          debugDefaultTargetPlatformOverride = platform;
+          try {
+            for (final entry in allFiveEntries) {
+              final opened = await openEntryPoint(
+                tester,
+                entry: entry,
+                platform: platform,
+              );
+              final semantics = tester.ensureSemantics();
+              try {
+                final node12 = tester.getSemantics(opened.target);
+                opened.client.queueItems = [];
+                opened.client.queuePaused = false;
+                opened.client.queueReason = null;
+                opened.client.state = opened.client.state.merge({
+                  'revision': 13,
+                  if (opened.withSchedule)
+                    'schedule': {'paused': false, 'reason': null, 'revision': 4},
+                });
+                opened.client.emitState();
+                opened.client.invalidateQueue();
+                await tester.idle();
+
+                opened.client.queueItems = [
+                  {'id': 'q-new', 'text': 'New item', 'status': 'pending'},
+                ];
+                opened.client.queuePaused = true;
+                opened.client.queueReason = 'cancelled';
+                opened.client.state = opened.client.state.merge({
+                  'revision': 14,
+                  if (opened.withSchedule)
+                    'schedule': {
+                      'paused': true,
+                      'reason': 'cancelled',
+                      'revision': 5,
+                    },
+                });
+                opened.client.emitState();
+                opened.client.invalidateQueue();
+                await tester.idle();
+                await tester.pump();
+                await tester.pump(const Duration(milliseconds: 50));
+
+                final node14 = tester.getSemantics(opened.target);
+                expect(node14.id, isNot(node12.id), reason: '$platform/$entry');
+
+                // Same-batch bump 14 -> 15 without repainting.
+                opened.client.state = opened.client.state.merge({'revision': 15});
+                opened.client.emitState();
+                opened.client.invalidateQueue();
+                await tester.idle();
+
+                expect(
+                  tester.getSemantics(opened.target).id,
+                  node14.id,
+                  reason: '$platform/$entry: node14 ID stays stable at rev 15',
+                );
+                tester.binding.platformDispatcher.onSemanticsActionEvent!(
+                  SemanticsActionEvent(
+                    type: SemanticsAction.tap,
+                    viewId: tester.view.viewId,
+                    nodeId: node14.id,
+                  ),
+                );
+                await tester.idle();
+                await tester.pump();
+                await tester.pump(const Duration(milliseconds: 50));
+                expect(
+                  opened.client.dispatched,
+                  [('queue-resume', 15, 'claude-code')],
+                  reason: '$platform/$entry: dispatches rev 15 on first tap',
+                );
+              } finally {
+                semantics.dispose();
+              }
+            }
+          } finally {
+            debugDefaultTargetPlatformOverride = null;
+          }
+        }
+      },
+    );
   });
 }

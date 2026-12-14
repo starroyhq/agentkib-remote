@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:agentkib_client/agentkib_client.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:go_router/go_router.dart';
@@ -693,6 +694,71 @@ class ConversationControls extends ChangeNotifier {
       return;
     }
     await run(context, action, parameters: parameters, revision: queueRevision);
+  }
+
+  /// Resumes a paused legacy queue (older host without `schedule`) from a
+  /// button built against [snapshot]. Accepts an equivalent same-batch reread
+  /// that completed before repaint, while rejecting batch switches, pending
+  /// item changes, stale reads, or lost eligibility.
+  Future<void> resumeLegacyQueue(
+    BuildContext context,
+    SessionQueue snapshot, {
+    required String expectedSessionId,
+    required int expectedPauseGeneration,
+  }) async {
+    if (_disposed ||
+        !c.valid ||
+        c.session.id != expectedSessionId ||
+        stopPausesQueue ||
+        expectedPauseGeneration != _queuePauseGeneration) {
+      return;
+    }
+    final current = queue;
+    final currentRevision = queueRevision;
+    if (current == null ||
+        !queueFresh ||
+        currentRevision == null ||
+        !(current.paused || current.requiresResume) ||
+        schedule?.paused == true ||
+        !allowed('queue-resume', revision: currentRevision)) {
+      _showStaleQueue(context);
+      return;
+    }
+    if (!identical(snapshot, current) &&
+        !_samePendingQueueSnapshot(snapshot, current)) {
+      _showStaleQueue(context);
+      return;
+    }
+    if (!current.items.any(pendingItem)) {
+      _showStaleQueue(context);
+      return;
+    }
+    await run(context, 'queue-resume', revision: currentRevision);
+  }
+
+  bool _samePendingQueueSnapshot(SessionQueue a, SessionQueue b) {
+    if (a.sessionId != b.sessionId ||
+        a.paused != b.paused ||
+        a.requiresResume != b.requiresResume ||
+        a.reason != b.reason ||
+        a.json['complete'] != b.json['complete'] ||
+        a.json['nextCursor'] != b.json['nextCursor']) {
+      return false;
+    }
+    final pendingA = a.items.where(pendingItem).toList();
+    final pendingB = b.items.where(pendingItem).toList();
+    if (pendingA.isEmpty || pendingA.length != pendingB.length) return false;
+    for (var i = 0; i < pendingA.length; i++) {
+      final x = pendingA[i], y = pendingB[i];
+      if (x.id != y.id ||
+          x.status != y.status ||
+          x.text != y.text ||
+          x.hasAttachments != y.hasAttachments ||
+          !listEquals(x.attachmentIds, y.attachmentIds)) {
+        return false;
+      }
+    }
+    return true;
   }
 
   void clearStaleAction() {
