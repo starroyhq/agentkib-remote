@@ -3,12 +3,13 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
 import '../core/strings.dart';
 import 'app_theme.dart';
 import 'motion_visibility.dart';
 import 'tokens.dart';
+
+export 'motion_visibility.dart' show reduceMotionOf;
 
 /// A status that a row, card or strip reports. Colour never stands alone:
 /// every status has a label, and [StatusTag] always shows it.
@@ -40,12 +41,6 @@ enum AppStatus {
     };
   }
 }
-
-/// Whether moving decorations should hold still: the app preference and the
-/// system setting both count.
-bool reduceMotionOf(BuildContext context) =>
-    LiquidGlassTheme.of(context).reduceMotion ||
-    MediaQuery.disableAnimationsOf(context);
 
 /// The mark before a status label: a dot, or a turning ring for work in
 /// progress. The ring holds still when motion is reduced.
@@ -83,17 +78,23 @@ class StatusMark extends StatelessWidget {
   }
 }
 
-/// Shared low-frequency stepped phase clock for spinning [StatusMark] rings.
+/// Shared low-frequency stepped phase clock for ambient spinning indicators
+/// ([StatusMark] rings and [AppActivityIndicator] spinners).
 ///
-/// One timer drives all visible running marks across the app in unison at
-/// 8 steps per second (one 360-degree turn per second) and cancels itself
-/// immediately when no mark is actively visible.
+/// One timer drives all visible indicators across the app in unison at
+/// 12 steps per second (one 360-degree turn per second, within the 12-24 fps
+/// power budget), pauses synchronously whenever the app leaves
+/// [AppLifecycleState.resumed], and cancels immediately when no indicator is
+/// actively visible.
 abstract final class StatusMarkClock {
-  static const int stepsPerTurn = 8;
-  static const Duration stepInterval = Duration(milliseconds: 125);
+  static const int stepsPerTurn = 12;
+  static const Duration stepInterval = Duration(microseconds: 83333);
 
   static final _phase = ValueNotifier<int>(0);
   static final _subscribers = <Object>{};
+  static final _lifecycleObserver = _ClockLifecycleObserver();
+  static bool _observingLifecycle = false;
+  static AppLifecycleState? _lifecycleState;
   static Timer? _timer;
 
   static ValueListenable<int> get phase => _phase;
@@ -104,19 +105,55 @@ abstract final class StatusMarkClock {
   @visibleForTesting
   static bool get isRunning => _timer != null;
 
+  static bool get _lifecycleActive =>
+      _lifecycleState == null || _lifecycleState == AppLifecycleState.resumed;
+
   static void subscribe(Object token) {
     if (!_subscribers.add(token)) return;
-    _timer ??= Timer.periodic(stepInterval, (_) {
-      _phase.value = (_phase.value + 1) % stepsPerTurn;
-    });
+    if (!_observingLifecycle) {
+      _observingLifecycle = true;
+      _lifecycleState = WidgetsBinding.instance.lifecycleState;
+      WidgetsBinding.instance.addObserver(_lifecycleObserver);
+    }
+    _syncTimer();
   }
 
   static void unsubscribe(Object token) {
     if (!_subscribers.remove(token)) return;
     if (_subscribers.isEmpty) {
-      _timer?.cancel();
-      _timer = null;
+      _stopTimer();
+      if (_observingLifecycle) {
+        _observingLifecycle = false;
+        WidgetsBinding.instance.removeObserver(_lifecycleObserver);
+      }
     }
+  }
+
+  static void _onLifecycleChanged(AppLifecycleState state) {
+    _lifecycleState = state;
+    _syncTimer();
+  }
+
+  static void _syncTimer() {
+    if (_subscribers.isEmpty || !_lifecycleActive) {
+      _stopTimer();
+      return;
+    }
+    _timer ??= Timer.periodic(stepInterval, (_) {
+      _phase.value = (_phase.value + 1) % stepsPerTurn;
+    });
+  }
+
+  static void _stopTimer() {
+    _timer?.cancel();
+    _timer = null;
+  }
+}
+
+class _ClockLifecycleObserver with WidgetsBindingObserver {
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    StatusMarkClock._onLifecycleChanged(state);
   }
 }
 
@@ -223,16 +260,12 @@ class _TurningState extends State<_Turning> {
   @override
   Widget build(BuildContext context) => MotionVisibility(
     enabled: !widget.still,
-    builder: (context, active) {
-      _sync(active);
-      // A three-quarter ring keeps one shape while it turns, drawn directly
-      // without a Material progress indicator.
-      return StatusMarkRing(
-        color: widget.color,
-        strokeWidth: widget.strokeWidth,
-        step: active ? StatusMarkClock.phase : null,
-      );
-    },
+    onActiveChanged: _sync,
+    builder: (context, active) => StatusMarkRing(
+      color: widget.color,
+      strokeWidth: widget.strokeWidth,
+      step: active ? StatusMarkClock.phase : null,
+    ),
   );
 }
 

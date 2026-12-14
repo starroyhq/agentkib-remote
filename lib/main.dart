@@ -36,6 +36,7 @@ import 'ui/app_theme.dart';
 import 'ui/chrome.dart';
 import 'ui/common.dart';
 import 'ui/duo_layout.dart';
+import 'ui/motion_visibility.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -76,8 +77,10 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
     routes: [
       ShellRoute(
         observers: [shellObserver],
-        builder: (context, state, child) =>
-            _AppShell(location: state.uri.path, child: child),
+        builder: (context, state, child) => MotionPauseScope(
+          paused: ModalRoute.isCurrentOf(context) == false,
+          child: _AppShell(location: state.uri.path, child: child),
+        ),
         routes: [
           GoRoute(
             path: '/inbox',

@@ -324,29 +324,32 @@ class _InspectorPaneState extends State<_InspectorPane> {
                                 ),
                         // Barriers of routes in this Navigator should only
                         // block semantics of pages in this pane.
-                        child: Semantics(
-                          container: true,
-                          explicitChildNodes: true,
-                          child: Navigator(
-                            key: ValueKey(section),
-                            onGenerateRoute: (_) => MaterialPageRoute<void>(
-                              builder: (context) => switch (section) {
-                                _Section.files => FilesScreen(
-                                  host: controller.host,
-                                  workspaceId: controller.session.workspaceId,
-                                  sessionId: controller.session.id,
-                                  openDirectory: true,
-                                ),
-                                _Section.tools => Scaffold(
-                                  appBar: InspectorHeaderScope.maybeBuild(
-                                    context,
+                        child: MotionPauseScope(
+                          paused: ModalRoute.isCurrentOf(context) == false,
+                          child: Semantics(
+                            container: true,
+                            explicitChildNodes: true,
+                            child: Navigator(
+                              key: ValueKey(section),
+                              onGenerateRoute: (_) => MaterialPageRoute<void>(
+                                builder: (context) => switch (section) {
+                                  _Section.files => FilesScreen(
+                                    host: controller.host,
+                                    workspaceId: controller.session.workspaceId,
+                                    sessionId: controller.session.id,
+                                    openDirectory: true,
                                   ),
-                                  body: _InspectorTools(controller),
-                                ),
-                                _Section.details => AdvancedScreen(
-                                  controller: controller,
-                                ),
-                              },
+                                  _Section.tools => Scaffold(
+                                    appBar: InspectorHeaderScope.maybeBuild(
+                                      context,
+                                    ),
+                                    body: _InspectorTools(controller),
+                                  ),
+                                  _Section.details => AdvancedScreen(
+                                    controller: controller,
+                                  ),
+                                },
+                              ),
                             ),
                           ),
                         ),

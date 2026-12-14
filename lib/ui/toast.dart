@@ -5,8 +5,8 @@ import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart
 
 import 'app_theme.dart';
 import 'duo_layout.dart';
+import 'motion_visibility.dart';
 import 'solid_surface.dart';
-import 'status_tag.dart';
 import 'tokens.dart';
 
 OverlayEntry? _shown;
@@ -73,6 +73,29 @@ class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
   );
   Timer? timer;
   bool _started = false;
+  bool _exiting = false;
+  bool _finished = false;
+
+  void _finish() {
+    if (_finished) return;
+    _finished = true;
+    timer?.cancel();
+    timer = null;
+    if (mounted) widget.onDone();
+  }
+
+  void _beginExit() {
+    if (!mounted || _exiting || _finished) return;
+    _exiting = true;
+    if (reduceMotionOf(context)) {
+      _finish();
+      return;
+    }
+    controller.reverse().whenCompleteOrCancel(() {
+      if (!mounted || _finished) return;
+      scheduleMicrotask(_finish);
+    });
+  }
 
   @override
   void didChangeDependencies() {
@@ -85,21 +108,22 @@ class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
       } else {
         controller.forward();
       }
-      timer = Timer(widget.duration, () async {
-        if (!mounted) return;
-        if (!reduceMotionOf(context)) {
-          await controller.reverse();
-          if (!mounted) return;
-        }
-        widget.onDone();
-      });
-    } else if (still && controller.isAnimating) {
-      controller.value = controller.status == AnimationStatus.reverse ? 0 : 1;
+      timer = Timer(widget.duration, _beginExit);
+      return;
+    }
+    if (still) {
+      if (_exiting) {
+        if (controller.isAnimating) controller.stop();
+        scheduleMicrotask(_finish);
+      } else if (controller.isAnimating) {
+        controller.value = 1;
+      }
     }
   }
 
   @override
   void dispose() {
+    _finished = true;
     timer?.cancel();
     _curve.dispose();
     controller.dispose();

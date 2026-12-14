@@ -4,11 +4,11 @@ import 'package:agentkib_remote/conversations/conversation_controller.dart';
 import 'package:agentkib_remote/conversations/worker_report_card.dart';
 import 'package:agentkib_remote/l10n/app_localizations.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
+import 'package:agentkib_remote/ui/activity_indicator.dart';
 import 'package:agentkib_remote/ui/app_theme.dart';
 import 'package:agentkib_remote/ui/common.dart';
 import 'package:agentkib_remote/ui/tokens.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fakes.dart';
@@ -109,18 +109,18 @@ void main() {
   });
 
   testWidgets(
-    'P1-3 DelayedSpinner stays hidden before 300ms and shows LiquidGlassActivityIndicator at 300ms',
+    'P1-3 DelayedSpinner stays hidden before 300ms and shows AppActivityIndicator at 300ms',
     (tester) async {
       await tester.pumpWidget(
         const MaterialApp(home: Scaffold(body: DelayedSpinner())),
       );
-      expect(find.byType(LiquidGlassActivityIndicator), findsNothing);
+      expect(find.byType(AppActivityIndicator), findsNothing);
 
       await tester.pump(const Duration(milliseconds: 250));
-      expect(find.byType(LiquidGlassActivityIndicator), findsNothing);
+      expect(find.byType(AppActivityIndicator), findsNothing);
 
       await tester.pump(const Duration(milliseconds: 60));
-      expect(find.byType(LiquidGlassActivityIndicator), findsOneWidget);
+      expect(find.byType(AppActivityIndicator), findsOneWidget);
     },
   );
 

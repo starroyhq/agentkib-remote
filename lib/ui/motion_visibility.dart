@@ -1,6 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
+
+/// Single source of truth for reduced motion across the app: both the in-app
+/// preference and the platform accessibility setting stop motion.
+bool reduceMotionOf(BuildContext context) =>
+    LiquidGlassTheme.of(context).reduceMotion ||
+    MediaQuery.disableAnimationsOf(context);
 
 /// Marks a subtree as covered by a same-route modal overlay (such as an
 /// overlay sidebar or modal inspector) so ambient indicators beneath the
@@ -43,24 +50,55 @@ class _MotionPauseData extends InheritedWidget {
       paused != oldWidget.paused;
 }
 
+/// Passive single-callback observer that runs only after frames Flutter already
+/// draws (layout/paint/navigation). It never schedules idle frames itself.
+abstract final class _FrameVisibilityObserver {
+  static final _callbacks = <VoidCallback>{};
+  static bool _registered = false;
+
+  static void add(VoidCallback callback) {
+    _callbacks.add(callback);
+    if (_registered) return;
+    _registered = true;
+    SchedulerBinding.instance.addPersistentFrameCallback(_onFrame);
+  }
+
+  static void remove(VoidCallback callback) {
+    _callbacks.remove(callback);
+  }
+
+  static void _onFrame(Duration _) {
+    if (_callbacks.isEmpty) return;
+    for (final callback in List<VoidCallback>.of(_callbacks)) {
+      if (_callbacks.contains(callback)) callback();
+    }
+  }
+}
+
 /// Evaluates whether an ambient animation should actively run at this subtree.
 ///
 /// Motion pauses whenever any of the following hold:
-/// - [enabled] is false, or system/app reduce-motion is enabled;
+/// - [enabled] is false, or [reduceMotionOf] is true;
 /// - the app lifecycle is not [AppLifecycleState.resumed];
 /// - ancestor [TickerMode] is disabled (inactive tab or opaque route behind);
-/// - any enclosing [ModalRoute] is covered (`!route.isCurrent`);
+/// - any enclosing [ModalRoute] (including outer root navigators above a nested
+///   navigator or ShellRoute) is covered (`!route.isCurrent`);
 /// - an ancestor [MotionPauseScope] marks the pane covered by a modal scrim;
-/// - the widget is scrolled outside an enclosing [Scrollable] viewport or
-///   parked offscreen by [KeepAliveParentDataMixin.keptAlive].
+/// - the widget is outside an enclosing [Scrollable] viewport (whether via
+///   scrolling, layout growth above it, or [KeepAliveParentDataMixin.keptAlive]).
+///
+/// [onActiveChanged] is invoked synchronously on state transitions (including
+/// fast backgrounding when Flutter disables frames before another build runs).
 class MotionVisibility extends StatefulWidget {
   const MotionVisibility({
     super.key,
     this.enabled = true,
+    this.onActiveChanged,
     required this.builder,
   });
 
   final bool enabled;
+  final ValueChanged<bool>? onActiveChanged;
   final Widget Function(BuildContext context, bool active) builder;
 
   @override
@@ -70,17 +108,19 @@ class MotionVisibility extends StatefulWidget {
 class _MotionVisibilityState extends State<MotionVisibility>
     with WidgetsBindingObserver {
   final _scrollPositions = <ScrollPosition>[];
+  List<Route<dynamic>> _routes = const [];
   bool _reduceMotion = false;
   bool _tickerEnabled = true;
   bool _routeCurrent = true;
   bool _panePaused = false;
   bool _inViewport = true;
-  bool _viewportCheckScheduled = false;
+  bool _rebuildScheduled = false;
+  bool _builtActive = false;
+  bool? _lastNotifiedActive;
+  AppLifecycleState? _lifecycleState;
 
-  bool get _lifecycleActive {
-    final state = WidgetsBinding.instance.lifecycleState;
-    return state == null || state == AppLifecycleState.resumed;
-  }
+  bool get _lifecycleActive =>
+      _lifecycleState == null || _lifecycleState == AppLifecycleState.resumed;
 
   bool get _active =>
       widget.enabled &&
@@ -91,65 +131,86 @@ class _MotionVisibilityState extends State<MotionVisibility>
       !_panePaused &&
       _inViewport;
 
+  void _notifyActive({bool force = false}) {
+    final active = _active;
+    if (!force && _lastNotifiedActive == active) return;
+    _lastNotifiedActive = active;
+    widget.onActiveChanged?.call(active);
+  }
+
   @override
   void initState() {
     super.initState();
+    _lifecycleState = WidgetsBinding.instance.lifecycleState;
     WidgetsBinding.instance.addObserver(this);
-    _scheduleViewportCheck();
+    _FrameVisibilityObserver.add(_recheckAfterFrame);
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _reduceMotion =
-        LiquidGlassTheme.of(context).reduceMotion ||
-        MediaQuery.disableAnimationsOf(context);
+    _reduceMotion = reduceMotionOf(context);
     _tickerEnabled = TickerMode.valuesOf(context).enabled;
     _panePaused = MotionPauseScope.isPausedOf(context);
-    _routeCurrent = _areAncestorRoutesCurrent(context);
+    _routes = _collectAncestorRoutes(context);
+    _routeCurrent = _routes.every((route) => route.isCurrent);
     _syncScrollListeners();
-    _scheduleViewportCheck();
+    _notifyActive();
   }
 
   @override
   void didUpdateWidget(MotionVisibility oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.enabled != oldWidget.enabled) {
-      _scheduleViewportCheck();
+    if (widget.enabled != oldWidget.enabled ||
+        widget.onActiveChanged != oldWidget.onActiveChanged) {
+      _notifyActive(force: widget.onActiveChanged != oldWidget.onActiveChanged);
     }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    _lifecycleState = state;
+    // Notify synchronously before Flutter disables frames on hidden/paused so
+    // timers and shared clocks stop immediately without awaiting a build frame.
+    _notifyActive();
+    if (_active != _builtActive) {
+      setState(() {});
+    }
   }
 
   @override
   void didChangeMetrics() {
-    _scheduleViewportCheck();
+    if (!mounted) return;
+    _scheduleRebuildCheck();
   }
 
   @override
   void dispose() {
+    _FrameVisibilityObserver.remove(_recheckAfterFrame);
     _detachScrollListeners();
     WidgetsBinding.instance.removeObserver(this);
+    if (_lastNotifiedActive == true) {
+      _lastNotifiedActive = false;
+      widget.onActiveChanged?.call(false);
+    }
     super.dispose();
   }
 
-  bool _areAncestorRoutesCurrent(BuildContext context) {
-    Route<dynamic>? route = ModalRoute.of(context);
+  List<Route<dynamic>> _collectAncestorRoutes(BuildContext context) {
+    final routes = <Route<dynamic>>[];
     final visited = <Route<dynamic>>{};
+    Route<dynamic>? route = ModalRoute.of(context);
     while (route != null && visited.add(route)) {
-      if (!route.isCurrent) return false;
+      routes.add(route);
       final navigator = route.navigator;
-      route = navigator == null ? null : ModalRoute.of(navigator.context);
+      if (navigator == null || !navigator.mounted) break;
+      route = ModalRoute.of(navigator.context);
     }
-    return true;
+    return routes;
   }
 
   void _syncScrollListeners() {
-    // Register a dependency on the nearest Scrollable so position replacements
-    // re-trigger didChangeDependencies.
     Scrollable.maybeOf(context);
     final next = <ScrollPosition>[];
     context.visitAncestorElements((element) {
@@ -182,23 +243,38 @@ class _MotionVisibilityState extends State<MotionVisibility>
     _scrollPositions.clear();
   }
 
-  void _onScrollChanged() => _scheduleViewportCheck();
+  void _onScrollChanged() => _scheduleRebuildCheck();
 
-  void _onPainted() {
-    if (!_inViewport) _scheduleViewportCheck();
-  }
-
-  void _scheduleViewportCheck() {
-    if (_viewportCheckScheduled || !mounted) return;
-    _viewportCheckScheduled = true;
+  void _scheduleRebuildCheck() {
+    if (_rebuildScheduled || !mounted) return;
+    _rebuildScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _viewportCheckScheduled = false;
+      _rebuildScheduled = false;
       if (!mounted) return;
-      final visible = _computeInViewport();
-      if (visible != _inViewport) {
-        setState(() => _inViewport = visible);
+      _applyCheck();
+      if (_active != _builtActive) {
+        setState(() {});
       }
     });
+  }
+
+  void _recheckAfterFrame() {
+    if (!mounted) return;
+    _applyCheck();
+    if (_active != _builtActive) {
+      _scheduleRebuildCheck();
+    }
+  }
+
+  void _applyCheck() {
+    final nextRouteCurrent = _routes.every((route) => route.isCurrent);
+    final nextInViewport = _computeInViewport();
+    if (nextRouteCurrent == _routeCurrent && nextInViewport == _inViewport) {
+      return;
+    }
+    _routeCurrent = nextRouteCurrent;
+    _inViewport = nextInViewport;
+    _notifyActive();
   }
 
   bool _computeInViewport() {
@@ -240,41 +316,9 @@ class _MotionVisibilityState extends State<MotionVisibility>
   }
 
   @override
-  Widget build(BuildContext context) => _PaintVisibilityObserver(
-    onPainted: _onPainted,
-    child: widget.builder(context, _active),
-  );
-}
-
-class _PaintVisibilityObserver extends SingleChildRenderObjectWidget {
-  const _PaintVisibilityObserver({
-    required this.onPainted,
-    required super.child,
-  });
-
-  final VoidCallback onPainted;
-
-  @override
-  RenderObject createRenderObject(BuildContext context) =>
-      _RenderPaintVisibilityObserver(onPainted);
-
-  @override
-  void updateRenderObject(
-    BuildContext context,
-    _RenderPaintVisibilityObserver renderObject,
-  ) {
-    renderObject.onPainted = onPainted;
-  }
-}
-
-class _RenderPaintVisibilityObserver extends RenderProxyBox {
-  _RenderPaintVisibilityObserver(this.onPainted);
-
-  VoidCallback onPainted;
-
-  @override
-  void paint(PaintingContext context, Offset offset) {
-    onPainted();
-    super.paint(context, offset);
+  Widget build(BuildContext context) {
+    _builtActive = _active;
+    _notifyActive();
+    return widget.builder(context, _builtActive);
   }
 }
