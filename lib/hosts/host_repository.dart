@@ -1381,6 +1381,14 @@ class HostRepository extends ChangeNotifier {
     );
   }
 
+  /// Promote an access check already awaited by a visible conversation.
+  /// Never start a new request or bring a background host to the foreground.
+  void requireCatalogOnCurrentRefresh() {
+    if (_refreshGeneration == generation && _refreshFlight != null) {
+      _recheckOnly = false;
+    }
+  }
+
   void _watchPairing() {
     if (_disposed ||
         !_foreground ||

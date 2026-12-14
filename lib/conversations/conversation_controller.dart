@@ -1083,6 +1083,8 @@ class ConversationController extends ChangeNotifier {
   bool _resumeRequested = false, _resumeRetryPending = false;
   bool _resumePreserveLive = false;
   Future<void>? _resumeFlight;
+  Access? _resumeStreamAccess;
+  Object? _refocusFailure;
   int? _retryAfterCatalogRead;
   int _resumeEpoch = 0;
   bool _streamWasReady = false;
@@ -1433,6 +1435,11 @@ class ConversationController extends ChangeNotifier {
       !host.isSessionExcluded(session.id);
   void reportResumeFailure(Object failure) {
     if (!valid) return;
+    if (_resumeStreamAccess != null) {
+      // A transient access check must not replace an operation's own error.
+      if (error != null && !identical(error, _refocusFailure)) return;
+      _refocusFailure = failure;
+    }
     error = failure;
     _changed();
   }
@@ -1448,18 +1455,37 @@ class ConversationController extends ChangeNotifier {
   /// while a visible page awaiting network recovery should resume itself.
   Future<void> resume({bool preserveLive = false, bool fromLifecycle = false}) {
     if (!valid) return Future<void>.value();
-    if (_resumeFlight != null) return _resumeFlight!;
+    final flight = _resumeFlight;
+    if (flight != null) {
+      if (!fromLifecycle && _resumeStreamAccess != null) {
+        // A history retry joining a focus check must await the full read.
+        _resumeStreamAccess = null;
+        host.requireCatalogOnCurrentRefresh();
+      }
+      return flight;
+    }
     _retryAfterCatalogRead = null;
     _resumeRequested = true;
     _resumePreserveLive = preserveLive;
     final epoch = ++_resumeEpoch;
-    // A manual retry can be for failed history even while SSE is healthy.
-    final previous = fromLifecycle && _canKeepStream ? host.access : null;
+    // Keep the stream's original grant across a failed access check. A later
+    // catalog retry may already have installed a different grant on the host.
+    if (fromLifecycle && _canKeepStream) {
+      _resumeStreamAccess ??= host.access;
+    } else {
+      _resumeStreamAccess = null;
+    }
     bool current() => valid && epoch == _resumeEpoch && host.isForeground;
     final operation = () async {
       try {
         await host.resume(forceRefresh: !fromLifecycle);
         if (!current()) return;
+        final previous = _resumeStreamAccess;
+        _resumeStreamAccess = null;
+        final cleared =
+            _refocusFailure != null && identical(error, _refocusFailure);
+        if (cleared) error = null;
+        _refocusFailure = null;
         if (previous != null &&
             _canKeepStream &&
             sameJson(previous.json, host.access?.json)) {
@@ -1468,7 +1494,11 @@ class ConversationController extends ChangeNotifier {
           _resumeRequested = false;
           _receiptRecoveryRefresh |=
               _hasUnsettledControls || attachments.isNotEmpty;
-          _scheduleConnectedRefresh();
+          if (cleared) {
+            _changed();
+          } else {
+            _scheduleConnectedRefresh();
+          }
           return;
         }
         await initialize(preserveLive: preserveLive);
@@ -1476,7 +1506,9 @@ class ConversationController extends ChangeNotifier {
       } catch (e) {
         if (current()) {
           // A later directory retry can succeed without a route change.
-          if (_suspended) _retryAfterCatalogRead = host.catalogReadsStarted;
+          if (_suspended || _resumeStreamAccess != null) {
+            _retryAfterCatalogRead = host.catalogReadsStarted;
+          }
           reportResumeFailure(e);
         }
       }
@@ -1492,9 +1524,27 @@ class ConversationController extends ChangeNotifier {
           current() &&
           _resumeRequested &&
           client.routeState != ConnectionRouteState.recovering) {
-        unawaited(resume(preserveLive: preserveLive));
+        _retryResume();
       }
     });
+  }
+
+  void _retryResume() {
+    unawaited(
+      resume(
+        preserveLive: _resumePreserveLive,
+        fromLifecycle: _resumeStreamAccess != null,
+      ),
+    );
+  }
+
+  void _cancelResume() {
+    ++_resumeEpoch;
+    _resumeRequested = _resumeRetryPending = false;
+    _resumeFlight = null;
+    _resumeStreamAccess = null;
+    _refocusFailure = null;
+    _retryAfterCatalogRead = null;
   }
 
   void invalidate() {
@@ -1987,10 +2037,7 @@ class ConversationController extends ChangeNotifier {
     _historyProofScope = null;
     _cancelNativeHandoffs();
     _cancelConnectedRefresh();
-    _resumeRequested = false;
-    _resumeRetryPending = false;
-    _resumeFlight = null;
-    ++_resumeEpoch;
+    _cancelResume();
     ++_loadEpoch;
     ++_referenceEpoch;
     ++_capabilityEpoch;
@@ -2083,7 +2130,7 @@ class ConversationController extends ChangeNotifier {
       if (_resumeFlight != null) {
         _resumeRetryPending = true;
       } else {
-        unawaited(resume(preserveLive: _resumePreserveLive));
+        _retryResume();
       }
     } else if (valid && watch && recovered && _streamWasReady) {
       _recoveryRefresh = true;
@@ -2637,10 +2684,7 @@ class ConversationController extends ChangeNotifier {
     _cancelNativeHandoffs();
     _historyProofScope = null;
     _cancelConnectedRefresh();
-    _resumeRequested = false;
-    _resumeRetryPending = false;
-    _resumeFlight = null;
-    ++_resumeEpoch;
+    _cancelResume();
     host.diagnostics.recordConnection(
       hostKey: client.connection.baseUri.origin,
       sessionKey: session.id,

@@ -950,7 +950,16 @@ class AgentKibClient {
           _scheduleDirectRefresh();
         } catch (error) {
           // A shared quota says nothing about the reachability of this LAN.
-          if (_isBudgetWait(error)) return;
+          if (_isBudgetWait(error)) {
+            // The public probe may already have failed and armed the ordinary
+            // periodic timer before this candidate reported a new deadline.
+            if (current() &&
+                !chosen &&
+                _routeState == ConnectionRouteState.recovering) {
+              _scheduleDirectRefresh();
+            }
+            return;
+          }
           if (current() && !chosen) {
             _publishRouteFailure(
               ConnectionRouteState.lan,

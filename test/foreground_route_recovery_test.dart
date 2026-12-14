@@ -26,8 +26,14 @@ class _Network {
   bool publicOnline = true, lanOnline = true, ready = true;
   bool revoked = false;
   bool readOnly = false;
+  String? computerName;
+  bool historyUnavailable = false;
+  Completer<void>? historyRead;
   final failedReads = <String>[];
   bool limitNextCatalog = false;
+  bool limitNextLanAccess = false;
+  final sinceLanLimit = Stopwatch();
+  Duration? nextLanAttempt;
   Completer<http.StreamedResponse>? publicAccess;
   Completer<void>? lanAccess;
   final clients = <_Transport>[];
@@ -36,6 +42,7 @@ class _Network {
 
   JsonMap access(Uri origin) => {
     ...approvedAccess().json,
+    if (computerName != null) 'computerName': computerName,
     if (revoked) 'status': 'ended',
     if (readOnly) 'device': {...approvedAccess().device!.json, 'send': false},
     if (origin.scheme == 'http')
@@ -105,6 +112,9 @@ class _Network {
       publicAccess!.complete(json({'error': 'offline'}, status: 503));
     }
     if (lanAccess != null && !lanAccess!.isCompleted) lanAccess!.complete();
+    if (historyRead != null && !historyRead!.isCompleted) {
+      historyRead!.complete();
+    }
     await changes.close();
   }
 }
@@ -150,7 +160,21 @@ class _Transport extends http.BaseClient {
       // Intentionally ignores cancellation to model an old route's late reply.
       return network.publicAccess!.future;
     }
-    if (lan && path == 'access') await network.lanAccess?.future;
+    if (lan && path == 'access') {
+      if (network.sinceLanLimit.isRunning) {
+        network.nextLanAttempt ??= network.sinceLanLimit.elapsed;
+      }
+      await network.lanAccess?.future;
+      if (network.limitNextLanAccess) {
+        network.limitNextLanAccess = false;
+        network.sinceLanLimit.start();
+        return http.StreamedResponse(
+          const Stream.empty(),
+          429,
+          headers: {'retry-after': '1'},
+        );
+      }
+    }
     if (closed || !(lan ? network.lanOnline : network.publicOnline)) {
       throw http.ClientException('synthetic offline');
     }
@@ -182,6 +206,7 @@ class _Transport extends http.BaseClient {
         headers: {'content-type': 'text/event-stream'},
       );
     }
+    if (path == 'events') await network.historyRead?.future;
     await request.finalize().drain<void>();
     return network.json(switch (path) {
       'info' => {
@@ -198,6 +223,7 @@ class _Transport extends http.BaseClient {
         ],
       },
       'events' => {
+        if (network.historyUnavailable) 'warnings': ['dsh-history-unavailable'],
         'events': [
           {'id': 'history-1', 'kind': 'user-message', 'content': 'Synthetic'},
         ],
@@ -226,8 +252,9 @@ void main() {
   Future<void> start({
     Duration timeout = const Duration(seconds: 2),
     bool manualLan = false,
+    bool historyUnavailable = false,
   }) async {
-    network = _Network();
+    network = _Network()..historyUnavailable = historyUnavailable;
     host = HostRepository(
       MemorySecrets(),
       networkChanges: network.changes.stream,
@@ -305,6 +332,73 @@ void main() {
     },
   );
 
+  test(
+    'refocus 503 clears after a newer directory without reloading healthy SSE',
+    () async {
+      await start(manualLan: true);
+      network.failedReads.add('access');
+      await conversation.resume(fromLifecycle: true);
+      expect(conversation.error, isA<ApiException>());
+      expect(host.catalogIsStale, isTrue);
+      expect(network.activeSessionStreams, 1);
+      await _until(
+        'automatic directory recovery',
+        () =>
+            !host.catalogIsStale &&
+            network.reads('catalog') == 2 &&
+            !conversation.resuming,
+        timeout: const Duration(seconds: 8),
+      );
+      expect(conversation.error, isNull);
+      expect(conversation.canSend, isTrue);
+      expect(network.sessionStreams, 1);
+      expect(network.reads('events'), 1);
+      expect(network.reads('live'), 1);
+      expect(conversation.draftText, 'synthetic draft');
+      expect(network.requests.where((r) => r.$2 == 'POST'), isEmpty);
+    },
+  );
+
+  test(
+    'refocus 503 clears on a successful access check without losing unrelated errors',
+    () async {
+      await start(manualLan: true, historyUnavailable: true);
+      network.failedReads.add('access');
+      await conversation.resume(fromLifecycle: true);
+      expect(conversation.error, isA<ApiException>());
+      await conversation.resume(fromLifecycle: true);
+      expect(conversation.error, isNull);
+      expect(conversation.historyWarnings, ['dsh-history-unavailable']);
+
+      final other = StateError('unrelated operation');
+      conversation.error = other;
+      network.failedReads.add('access');
+      await conversation.resume(fromLifecycle: true);
+      await host.refresh(background: true);
+      await _until('successful recheck', () => !conversation.resuming);
+      expect(conversation.error, same(other));
+      expect(conversation.historyWarnings, ['dsh-history-unavailable']);
+      expect(network.sessionStreams, 1);
+      expect(network.reads('events'), 1);
+    },
+  );
+
+  test(
+    'refocus 503 followed by a grant change requires a new baseline',
+    () async {
+      await start(manualLan: true);
+      network.failedReads.add('access');
+      await conversation.resume(fromLifecycle: true);
+      network.readOnly = true;
+      await host.refresh(background: true);
+      await _until('updated grant', () => !conversation.resuming);
+      expect(conversation.canSend, isFalse);
+      expect(network.reads('events'), 2);
+      expect(network.activeSessionStreams, 1);
+      expect(conversation.error, isNull);
+    },
+  );
+
   test('refocus reloads when permissions change on the same device', () async {
     await start(manualLan: true);
     expect(conversation.canSend, isTrue);
@@ -319,6 +413,18 @@ void main() {
     expect(network.sessionStreams, 2);
     expect(network.activeSessionStreams, 1);
   });
+
+  test(
+    'a changed access snapshot refreshes both baselines even with the same grants',
+    () async {
+      await start(manualLan: true);
+      network.computerName = 'Renamed';
+      await conversation.resume(fromLifecycle: true);
+      expect(network.reads('catalog'), 2);
+      expect(network.reads('events'), 2);
+      expect(network.activeSessionStreams, 1);
+    },
+  );
 
   test('brief loss of focus still checks for revocation', () async {
     await start(manualLan: true);
@@ -347,6 +453,60 @@ void main() {
     },
   );
 
+  for (final refocusFirst in [true, false]) {
+    test('concurrent history retry (refocus first: $refocusFirst)', () async {
+      await start(historyUnavailable: true);
+      expect(conversation.historyWarnings, ['dsh-history-unavailable']);
+      final firstAccess = network.lanAccessRequests;
+      final access = network.lanAccess = Completer<void>();
+      final history = network.historyRead = Completer<void>();
+      network.historyUnavailable = false;
+      final first = conversation.resume(fromLifecycle: refocusFirst);
+      await _until(
+        'access check',
+        () => network.lanAccessRequests > firstAccess,
+      );
+      var done = 0;
+      final second = conversation.resume(fromLifecycle: !refocusFirst);
+      final both = Future.wait([
+        first.then((_) => done++),
+        second.then((_) => done++),
+      ]);
+      access.complete();
+      await _until(
+        'retry or premature completion',
+        () => network.reads('events') == 2 || done > 0,
+      );
+      expect(done, 0);
+      history.complete();
+      await both;
+      expect(done, 2);
+      expect(conversation.historyWarnings, isEmpty);
+      expect(network.lanAccessRequests, firstAccess + 1);
+      expect(network.reads('catalog'), 2);
+      expect(network.reads('events'), 2);
+      expect(network.activeSessionStreams, 1);
+      expect(conversation.draftText, 'synthetic draft');
+      expect(network.requests.where((r) => r.$2 == 'POST'), isEmpty);
+    });
+  }
+
+  test('suspension cancels a history retry joined to a focus check', () async {
+    await start(historyUnavailable: true);
+    final access = network.lanAccess = Completer<void>();
+    final before = network.lanAccessRequests;
+    final refocus = conversation.resume(fromLifecycle: true);
+    await _until('access check', () => network.lanAccessRequests > before);
+    final retry = conversation.resume();
+    background();
+    access.complete();
+    await Future.wait([refocus, retry]);
+    expect(network.reads('events'), 1);
+    expect(network.activeSessionStreams, 0);
+    expect(conversation.suspended, isTrue);
+    expect(conversation.draftText, 'synthetic draft');
+  });
+
   test('rate-limited resume can use LAN when the relay is down', () async {
     await start();
     network.limitNextCatalog = true;
@@ -368,6 +528,80 @@ void main() {
     expect(conversation.draftText, 'synthetic draft');
     expect(network.requests.where((r) => r.$2 == 'POST'), isEmpty);
   });
+
+  for (final order in ['public first', 'LAN first', 'suspend', 'public wins']) {
+    test('LAN 429 during foreground recovery: $order', () async {
+      await start(timeout: const Duration(seconds: 6));
+      network.limitNextCatalog = true;
+      await expectLater(
+        host.refresh(background: true),
+        throwsA(isA<ApiException>()),
+      );
+      background();
+      final client = host.client!;
+      final before = network.lanAccessRequests;
+      final public = network.publicAccess = Completer<http.StreamedResponse>();
+      final lan = network.lanAccess = Completer<void>();
+      network.limitNextLanAccess = true;
+      final resume = conversation.resume(fromLifecycle: true);
+      await _until(
+        'concurrent LAN probe',
+        () => network.lanAccessRequests > before,
+      );
+
+      Future<void> limitLan() async {
+        lan.complete();
+        await _until(
+          'LAN 429',
+          () => client.requestBackoffRemaining > Duration.zero,
+        );
+      }
+
+      if (order == 'public wins') {
+        // The new grant has no direct candidates. Only the stale LAN probe
+        // can still return, even though its transport has been closed.
+        public.complete(network.json(approvedAccess().json));
+        await _until('public session readiness', () => conversation.canSend);
+        await limitLan();
+      } else {
+        if (order == 'LAN first') await limitLan();
+        final failure = client.routeFailures.first;
+        network.publicAccess = null;
+        network.publicOnline = false;
+        public.complete(network.json({'error': 'offline'}, status: 503));
+        await failure.timeout(const Duration(seconds: 1));
+        if (order != 'LAN first') await limitLan();
+      }
+      if (order == 'suspend') background();
+      expect(network.lanAccessRequests, before + 1);
+      if (order == 'public wins' || order == 'suspend') {
+        await Future<void>.delayed(
+          client.requestBackoffRemaining + const Duration(milliseconds: 100),
+        );
+        expect(network.lanAccessRequests, before + 1);
+        expect(network.activeSessionStreams, order == 'public wins' ? 1 : 0);
+        expect(conversation.canSend, order == 'public wins');
+      } else {
+        // The ordinary periodic probe is an hour away. No network event or
+        // manual refresh may be needed to beat the foreground timeout.
+        await _until(
+          'LAN recovery before foreground timeout',
+          () => conversation.canSend,
+          timeout: const Duration(seconds: 3),
+        );
+        expect(
+          network.nextLanAttempt,
+          greaterThanOrEqualTo(const Duration(seconds: 1)),
+        );
+        expect(host.routeState, ConnectionRouteState.lan);
+        expect(network.lanAccessRequests, before + 2);
+        expect(network.activeSessionStreams, 1);
+      }
+      await resume;
+      expect(conversation.draftText, 'synthetic draft');
+      expect(network.requests.where((r) => r.$2 == 'POST'), isEmpty);
+    });
+  }
 
   for (final failed in ['access', 'catalog']) {
     test(
