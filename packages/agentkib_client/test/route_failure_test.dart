@@ -184,6 +184,7 @@ void main() {
       '$finish does not turn an abandoned probe into a route failure',
       () async {
         final delayed = Completer<http.Response>();
+        final dispatched = Completer<void>();
         final failures = <ConnectionRouteFailure>[];
         var probes = 0;
         final client = AgentKibClient(
@@ -192,17 +193,18 @@ void main() {
           enableDirectConnections: true,
           directHttpClientFactory: (_, _) {
             final initial = probes++ == 0;
-            return MockClient(
-              (_) =>
-                  initial ? delayed.future : Future.value(response(_access())),
-            );
+            return MockClient((_) async {
+              if (!initial) return response(_access());
+              dispatched.complete();
+              return delayed.future;
+            });
           },
         );
         addTearDown(client.close);
         final subscription = client.routeFailures.listen(failures.add);
         addTearDown(subscription.cancel);
         await client.connect();
-        await _until(() => probes > 0);
+        await dispatched.future.timeout(const Duration(seconds: 1));
         switch (finish) {
           case 'background':
             client.setForeground(false);
