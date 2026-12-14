@@ -642,7 +642,7 @@ final class RemotePageUITests: XCTestCase {
     continueAfterFailure = false
     app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
     app.launch()
-    ready(app.tabBars.buttons["首页"].firstMatch)
+    ready(app.tabBars.buttons["首页"].firstMatch, timeout: AppPageWait.coldStart)
     record("Actual App inbox page")
   }
 
@@ -653,17 +653,22 @@ final class RemotePageUITests: XCTestCase {
 
   func testCatalogAttachmentDraftThemeAndReturn() throws {
     let create = app.buttons["catalog-create"].firstMatch
-    try app.openFirstTab("会话", from: "首页", marker: app.buttons["home-create"].firstMatch, destination: create)
+    let home = app.buttons["home-create"].firstMatch
+    let account = app.buttons["登录 / 注册"].firstMatch
+    try app.openFirstTab("会话", from: "首页", marker: home, destination: create)
     touch(create)
     // The full-screen composer exposes an Agent button and its selected value separately.
     let agent = app.buttons["create-agent"].firstMatch
     ready(agent)
     XCTAssertEqual(agent.label, "Agent")
     let codex = app.staticTexts["Codex"].firstMatch
-    XCTAssertTrue(codex.waitForExistence(timeout: 10))
-    XCTAssertTrue(agent.frame.contains(codex.frame.insetBy(dx: 1, dy: 1)))
+    app.waitForPageState("The Agent control must show Codex as its selected value") {
+      guard agent.exists && codex.exists else { return false }
+      let frame = codex.frame
+      return !frame.isEmpty && agent.frame.contains(frame.insetBy(dx: 1, dy: 1))
+    }
     tap("返回")
-    XCTAssertTrue(agent.waitForNonExistence(timeout: 10))
+    XCTAssertTrue(agent.waitForNonExistence(timeout: AppPageWait.transition), "The Agent control must leave with the composer")
     ready(create)
     ready(app.tabBars.buttons["我的"].firstMatch)
     openConversation()
@@ -671,9 +676,8 @@ final class RemotePageUITests: XCTestCase {
     ready(app.buttons["照片"].firstMatch)
     dismissMenu("照片")
     let editor = app.textFields["继续补充要求…"].firstMatch
-    ready(editor)
-    editor.tap()
-    app.waitForInputKeyboard()
+    touch(editor)
+    app.waitForInputKeyboard(timeout: AppPageWait.transition)
     editor.typeText("Remote page draft")
     // Open/dismiss the real "+" menu with a draft and keyboard active.
     tap("添加附件")
@@ -681,24 +685,24 @@ final class RemotePageUITests: XCTestCase {
     dismissMenu("照片")
     expectDraft("Remote page draft")
     tap("返回")
-    tab("我的")
+    tab("我的", showing: account)
     chooseAppearance("浅色")
     record("Actual App light account page")
-    tab("会话")
+    tab("会话", showing: create)
     openConversation()
     expectDraft("Remote page draft")
     tap("添加附件")
     ready(app.buttons["照片"].firstMatch)
     dismissMenu("照片")
     tap("返回")
-    tab("我的")
+    tab("我的", showing: account)
     chooseAppearance("深色")
-    tab("会话")
+    tab("会话", showing: create)
     openConversation()
     expectDraft("Remote page draft")
     record("Actual App dark conversation and retained draft")
     tap("返回")
-    tab("首页")
+    tab("首页", showing: home)
     ready(app.tabBars.buttons["会话"].firstMatch)
     record("Actual App restored native tabs")
   }
@@ -707,7 +711,9 @@ final class RemotePageUITests: XCTestCase {
     tap("设置")
     let appearance = app.buttons[label].firstMatch
     touch(appearance)
-    XCTAssertTrue(appearance.isSelected)
+    app.waitForPageState("The requested App appearance must be applied: \(label)") {
+      appearance.exists && appearance.isSelected
+    }
     touch(app.buttons.matching(identifier: "back").firstMatch)
     ready(app.tabBars.buttons["我的"].firstMatch)
   }
@@ -726,9 +732,8 @@ final class RemotePageUITests: XCTestCase {
   /// and waits until [item] has gone with the menu.
   private func dismissMenu(_ item: String) {
     app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
-    let gone = NSPredicate(format: "exists == false")
-    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: gone, object: app.buttons[item].firstMatch)],
-                                  timeout: 10), .completed, "The menu must close: \(item)")
+    XCTAssertTrue(app.buttons[item].firstMatch.waitForNonExistence(timeout: AppPageWait.transition),
+                  "The menu must close: \(item)")
   }
 
   private func expectDraft(_ value: String) {
@@ -736,9 +741,9 @@ final class RemotePageUITests: XCTestCase {
     // classify the same editable node as Other in its modern AX attributes.
     // Its actual value is stable through chooser dismissal and route restores.
     let draft = app.descendants(matching: .any).matching(NSPredicate(format: "value == %@", value)).firstMatch
-    XCTAssertTrue(draft.waitForExistence(timeout: 15), "Missing retained editor value: \(value)")
-    XCTAssertEqual(draft.value as? String, value)
-    XCTAssertFalse(draft.frame.isEmpty, "The retained editor must be visible")
+    app.waitForPageState("The retained editor value must be visible: \(value)") {
+      draft.exists && (draft.value as? String) == value && !draft.frame.isEmpty
+    }
   }
 
   private func tap(_ label: String) {
@@ -751,33 +756,24 @@ final class RemotePageUITests: XCTestCase {
     touch(item)
   }
 
-  private func tab(_ label: String) {
+  private func tab(_ label: String, showing marker: XCUIElement) {
     let item = app.tabBars.buttons[label].firstMatch
     touch(item)
-    XCTAssertTrue(item.wait(for: \.isSelected, toEqual: true, timeout: 15),
-                  "The actual native tab must change selection")
+    app.waitForPageState("Native tab selection and actual page content must both be \(label)") { [self] in
+      item.exists && item.isSelected && app.visiblePageFrame(of: marker) != nil
+    }
   }
 
-  private func ready(_ item: XCUIElement) {
-    let predicate = NSPredicate { [self] _, _ in
-      item.exists && item.isEnabled && !item.frame.isEmpty
-        && app.frameAboveKeyboard.contains(item.frame.insetBy(dx: 1, dy: 1))
+  private func ready(_ item: XCUIElement, timeout: TimeInterval = AppPageWait.transition,
+                     file: StaticString = #filePath, line: UInt = #line) {
+    app.waitForPageState("Actual App element missing, disabled or obscured: \(item)", timeout: timeout,
+                         file: file, line: line) { [self] in
+      app.visiblePageFrame(of: item) != nil && item.isEnabled
     }
-    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: nil)], timeout: 25), .completed,
-                   "Actual App element missing, disabled or obscured: \(item)")
   }
 
-  private func touch(_ item: XCUIElement) {
-    ready(item)
-    var previous = CGRect.null
-    var stable = 0
-    let settled = NSPredicate { _, _ in
-      let frame = item.frame
-      stable = !frame.isEmpty && frame == previous ? stable + 1 : 0
-      previous = frame
-      return stable >= 2
-    }
-    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: settled, object: nil)], timeout: 15), .completed)
+  private func touch(_ item: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+    app.waitForStablePageTarget(item, file: file, line: line)
     if item.isHittable {
       item.tap()
     } else {
@@ -815,7 +811,7 @@ final class RemoteEmptyTabUITests: XCTestCase {
     continueAfterFailure = false
     app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
     app.launch()
-    expectPage("首页")
+    expectPage("首页", timeout: AppPageWait.coldStart)
     record("Empty App initial inbox page")
   }
 
@@ -837,9 +833,9 @@ final class RemoteEmptyTabUITests: XCTestCase {
       touch(app.buttons["设置"].firstMatch)
       touch(app.buttons[appearance].firstMatch)
       let theme = app.buttons[appearance].firstMatch
-      let selected = NSPredicate { _, _ in theme.exists && theme.isSelected }
-      XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: selected, object: nil)], timeout: 15), .completed,
-                     "The requested App appearance must be applied")
+      app.waitForPageState("The requested App appearance must be applied: \(appearance)") {
+        theme.exists && theme.isSelected
+      }
       touch(app.buttons.matching(identifier: "back").firstMatch)
       expectPage("我的")
       selectTab("首页")
@@ -862,16 +858,15 @@ final class RemoteEmptyTabUITests: XCTestCase {
     )).firstMatch
   }
 
-  private func expectPage(_ label: String) {
+  private func expectPage(_ label: String, timeout: TimeInterval = AppPageWait.transition,
+                          file: StaticString = #filePath, line: UInt = #line) {
     let expected = ["首页": inboxPrompt, "会话": sessionPrompt, "我的": accountPrompt][label]!
     let tab = app.tabBars.buttons[label].firstMatch
     let current = text(expected)
-    let arrived = NSPredicate { [self] _, _ in
-      tab.exists && tab.isSelected && current.exists && !current.frame.isEmpty
-        && app.frameAboveKeyboard.contains(current.frame.insetBy(dx: 1, dy: 1))
+    app.waitForPageState("Native tab selection and actual page content must both be \(label)", timeout: timeout,
+                         file: file, line: line) { [self] in
+      tab.exists && tab.isSelected && app.visiblePageFrame(of: current) != nil
     }
-    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: arrived, object: nil)], timeout: 25), .completed,
-                   "Native tab selection and actual page content must both be \(label)")
     for oldPrompt in [inboxPrompt, sessionPrompt, accountPrompt] where oldPrompt != expected {
       XCTAssertFalse(text(oldPrompt).exists, "A previous page's Flutter text remains after selecting \(label): \(oldPrompt)")
     }
@@ -898,19 +893,8 @@ final class RemoteEmptyTabUITests: XCTestCase {
     expectPage(label)
   }
 
-  private func touch(_ item: XCUIElement, isTab: Bool = false) {
-    var previous = CGRect.null
-    var stable = 0
-    let ready = NSPredicate { [self] _, _ in
-      guard item.exists && item.isEnabled else { return false }
-      let frame = item.frame
-      guard !frame.isEmpty && app.frameAboveKeyboard.contains(frame.insetBy(dx: 1, dy: 1)) else { return false }
-      stable = frame == previous ? stable + 1 : 0
-      previous = frame
-      return stable >= 2
-    }
-    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ready, object: nil)], timeout: 25), .completed,
-                   "A visible stable system-input target is required: \(item)")
+  private func touch(_ item: XCUIElement, isTab: Bool = false, file: StaticString = #filePath, line: UInt = #line) {
+    app.waitForStablePageTarget(item, file: file, line: line)
     if isTab {
       item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1)
     } else if item.isHittable {
@@ -933,21 +917,59 @@ final class RemoteEmptyTabUITests: XCTestCase {
   }
 }
 
+private enum AppPageWait {
+  // On the hosted simulator, Flutter content can paint well before the first
+  // UIKit tab bar is mounted. Give the initial mixed view its own deadline.
+  static let coldStart: TimeInterval = 90
+  static let transition: TimeInterval = 45
+}
+
 private extension XCUIApplication {
+  func waitForPageState(_ message: @autoclosure () -> String,
+                        timeout: TimeInterval = AppPageWait.transition,
+                        file: StaticString = #filePath, line: UInt = #line,
+                        until condition: @escaping () -> Bool) {
+    let predicate = NSPredicate { _, _ in condition() }
+    let result = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: nil)], timeout: timeout)
+    XCTAssertEqual(result, .completed, "\(message()) (deadline: \(Int(timeout))s)", file: file, line: line)
+  }
+
+  func visiblePageFrame(of item: XCUIElement) -> CGRect? {
+    guard item.exists else { return nil }
+    let frame = item.frame
+    guard !frame.isEmpty && frameAboveKeyboard.contains(frame.insetBy(dx: 1, dy: 1)) else { return nil }
+    return frame
+  }
+
+  func waitForStablePageTarget(_ item: XCUIElement, file: StaticString, line: UInt) {
+    var previous: CGRect?
+    var unchangedSamples = 0
+    waitForPageState("A stable, enabled touch target above the keyboard is required: \(item)", file: file, line: line) { [self] in
+      guard let frame = visiblePageFrame(of: item), item.isEnabled else {
+        previous = nil
+        unchangedSamples = 0
+        return false
+      }
+      unchangedSamples = frame == previous ? unchangedSamples + 1 : 0
+      previous = frame
+      return unchangedSamples >= 2
+    }
+  }
+
   @discardableResult
-  func waitForInputKeyboard() -> XCUIElement {
+  func waitForInputKeyboard(timeout: TimeInterval = 10) -> XCUIElement {
     let keyboard = keyboards.firstMatch
-    XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
+    XCTAssertTrue(keyboard.waitForExistence(timeout: timeout), "The system input keyboard must appear")
     #if targetEnvironment(simulator)
     // A fresh simulator can expose the keyboard and accept typeText while
     // the system QuickPath tutorial still intercepts the next interaction.
     let tutorial = otherElements.matching(identifier: "UIContinuousPathIntroductionView").firstMatch
     if tutorial.waitForExistence(timeout: 3) {
       let proceed = tutorial.buttons["Continue"].firstMatch
-      XCTAssertTrue(proceed.wait(for: \.isHittable, toEqual: true, timeout: 10))
+      XCTAssertTrue(proceed.wait(for: \.isHittable, toEqual: true, timeout: timeout), "The keyboard tutorial must offer Continue")
       proceed.tap()
-      XCTAssertTrue(tutorial.waitForNonExistence(timeout: 10))
-      XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
+      XCTAssertTrue(tutorial.waitForNonExistence(timeout: timeout), "The keyboard tutorial must dismiss after Continue")
+      XCTAssertTrue(keyboard.waitForExistence(timeout: timeout), "The system input keyboard must remain after the tutorial")
     }
     #endif
     return keyboard
@@ -958,18 +980,16 @@ private extension XCUIApplication {
   func openFirstTab(_ title: String, from source: String, marker: XCUIElement, destination: XCUIElement) throws {
     let previous = tabBars.buttons[source].firstMatch
     let target = tabBars.buttons[title].firstMatch
-    XCTAssertTrue(marker.waitForExistence(timeout: 15))
-    XCTAssertTrue(previous.isSelected && !target.isSelected)
-    var lastFrame = CGRect.null
-    let stable = NSPredicate { [self] _, _ in
-      guard target.exists && target.isEnabled && target.isHittable else { return false }
-      let frame = target.frame
+    var lastFrame: CGRect?
+    waitForPageState("The initial \(source) page and a stable, hittable \(title) tab must be ready") { [self] in
+      guard let frame = visiblePageFrame(of: target), target.isEnabled, target.isHittable,
+            previous.exists, previous.isSelected, !target.isSelected, marker.exists else {
+        lastFrame = nil
+        return false
+      }
       defer { lastFrame = frame }
-      return !frame.isEmpty && frame == lastFrame && frameAboveKeyboard.contains(frame.insetBy(dx: 1, dy: 1))
+      return frame == lastFrame
     }
-    // One cold simulator AX query can take 14s. Allow the same stable-frame
-    // budget as other controls, without extending the post-touch deadline.
-    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: stable, object: nil)], timeout: 45), .completed)
     target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1)
     if target.wait(for: \.isSelected, toEqual: true, timeout: 15) { return }
     if previous.exists && previous.isSelected && target.exists && !target.isSelected
