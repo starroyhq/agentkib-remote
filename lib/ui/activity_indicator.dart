@@ -1,6 +1,8 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
+import 'motion_visibility.dart';
+
 class AppActivityIndicator extends StatelessWidget {
   const AppActivityIndicator({
     super.key,
@@ -14,9 +16,14 @@ class AppActivityIndicator extends StatelessWidget {
   final Color? color;
 
   @override
-  Widget build(BuildContext context) => _flutterStatusIndicator(
-    context,
-    LiquidGlassActivityIndicator(size: size, style: style, color: color),
+  Widget build(BuildContext context) => MotionVisibility(
+    builder: (context, active) => TickerMode(
+      enabled: active,
+      child: _flutterStatusIndicator(
+        context,
+        LiquidGlassActivityIndicator(size: size, style: style, color: color),
+      ),
+    ),
   );
 }
 

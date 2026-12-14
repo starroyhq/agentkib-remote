@@ -902,7 +902,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       _bottomScheduled = false;
       // The reader may have moved away after a layout change queued a follow.
       if (!mounted || !scroll.hasClients || !_nearBottom) return;
-      if (animated && !MediaQuery.disableAnimationsOf(context)) {
+      if (animated && !reduceMotionOf(context)) {
         scroll.animateTo(
           scroll.position.maxScrollExtent,
           duration: const Duration(milliseconds: 180),

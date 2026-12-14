@@ -67,22 +67,41 @@ class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
     vsync: this,
     duration: const Duration(milliseconds: 220),
   );
+  late final _curve = CurvedAnimation(
+    parent: controller,
+    curve: Curves.easeOut,
+  );
   Timer? timer;
+  bool _started = false;
 
   @override
-  void initState() {
-    super.initState();
-    controller.forward();
-    timer = Timer(widget.duration, () async {
-      if (!mounted) return;
-      await controller.reverse();
-      widget.onDone();
-    });
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final still = reduceMotionOf(context);
+    if (!_started) {
+      _started = true;
+      if (still) {
+        controller.value = 1;
+      } else {
+        controller.forward();
+      }
+      timer = Timer(widget.duration, () async {
+        if (!mounted) return;
+        if (!reduceMotionOf(context)) {
+          await controller.reverse();
+          if (!mounted) return;
+        }
+        widget.onDone();
+      });
+    } else if (still && controller.isAnimating) {
+      controller.value = controller.status == AnimationStatus.reverse ? 0 : 1;
+    }
   }
 
   @override
   void dispose() {
     timer?.cancel();
+    _curve.dispose();
     controller.dispose();
     super.dispose();
   }
@@ -91,7 +110,6 @@ class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
     final still = reduceMotionOf(context);
-    final curve = CurvedAnimation(parent: controller, curve: Curves.easeOut);
     final toast = AppSolidSurface(
       radius: AppRadius.xl,
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
@@ -137,18 +155,18 @@ class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
             child: Material(
               type: MaterialType.transparency,
               child: IgnorePointer(
-                child: FadeTransition(
-                  opacity: curve,
-                  child: still
-                      ? toast
-                      : SlideTransition(
+                child: still
+                    ? toast
+                    : FadeTransition(
+                        opacity: _curve,
+                        child: SlideTransition(
                           position: Tween(
                             begin: const Offset(0, -.4),
                             end: Offset.zero,
-                          ).animate(curve),
+                          ).animate(_curve),
                           child: toast,
                         ),
-                ),
+                      ),
               ),
             ),
           ),
