@@ -19,7 +19,7 @@ import '../files/files_screen.dart';
 import '../history/history_search_screen.dart';
 import '../ui/web_page_links.dart';
 import '../ui/app_theme.dart';
-import '../ui/chrome.dart' show appNavigationBar;
+import '../ui/chrome.dart' show AppScrollEdgeEffect, appNavigationBar;
 import '../ui/common.dart';
 import '../ui/compaction_boundary.dart';
 import '../ui/duo_layout.dart';
@@ -3957,7 +3957,12 @@ class _ResourcePickerState extends State<ResourcePicker> {
           _chosen.length != c.resourceIds.length ||
           !_chosen.containsAll(c.resourceIds);
       final names = [for (final id in _chosen) ?_names[id]];
+      final insets = MediaQuery.paddingOf(context);
+      final topClearance = insets.top + 64.0;
+      final bottomClearance = c.valid ? insets.bottom + 88.0 : 0.0;
       return Scaffold(
+        extendBody: c.valid,
+        extendBodyBehindAppBar: true,
         appBar: appNavigationBar(
           context,
           title: s.resources,
@@ -3976,91 +3981,115 @@ class _ResourcePickerState extends State<ResourcePicker> {
                 onAction: allowed && changed ? _add : null,
               ),
         body: !c.valid
-            ? const HostChangedState()
+            ? Padding(
+                padding: EdgeInsets.only(top: topClearance),
+                child: const HostChangedState(),
+              )
             : FutureBuilder<SessionResources>(
                 future: data,
                 builder: (context, snapshot) {
                   if (snapshot.hasError) {
-                    return ListView(
-                      padding: const EdgeInsets.all(AppSpace.gutter),
-                      children: [
-                        ErrorNotice(
-                          snapshot.error!,
-                          retry: () => setState(() => data = _load()),
+                    return AppScrollEdgeEffect(
+                      top: topClearance,
+                      bottom: bottomClearance + 12,
+                      child: ListView(
+                        padding: EdgeInsets.fromLTRB(
+                          AppSpace.gutter,
+                          topClearance + 12,
+                          AppSpace.gutter,
+                          bottomClearance + 24,
                         ),
-                      ],
+                        children: [
+                          ErrorNotice(
+                            snapshot.error!,
+                            retry: () => setState(() => data = _load()),
+                          ),
+                        ],
+                      ),
                     );
                   }
                   final value = snapshot.data;
                   if (value == null) {
-                    return const DelayedSpinner();
+                    return Padding(
+                      padding: EdgeInsets.only(
+                        top: topClearance,
+                        bottom: bottomClearance,
+                      ),
+                      child: const DelayedSpinner(),
+                    );
                   }
                   final root = workspace ?? s.resources;
                   final parentName = _path.length > 1
                       ? _path[_path.length - 2].name
                       : root;
-                  return ListView(
-                    padding: const EdgeInsets.fromLTRB(
-                      AppSpace.gutter,
-                      0,
-                      AppSpace.gutter,
-                      24,
-                    ),
-                    children: [
-                      Breadcrumb(
-                        parts: [root, for (final part in _path) part.name],
-                        onSelect: (index) => _go(() {
-                          _directory = index == 0 ? null : _path[index - 1].id;
-                          _path.removeRange(index, _path.length);
-                        }),
+                  return AppScrollEdgeEffect(
+                    top: topClearance,
+                    bottom: bottomClearance + 12,
+                    child: ListView(
+                      padding: EdgeInsets.fromLTRB(
+                        AppSpace.gutter,
+                        topClearance + 4,
+                        AppSpace.gutter,
+                        bottomClearance + 24,
                       ),
-                      const SizedBox(height: 8),
-                      AppGroup(
-                        separatorIndent: FileEntryRow.textInset,
-                        children: [
-                          if (value.parentId != null)
-                            FileEntryRow(
-                              key: const ValueKey('resource-parent'),
-                              icon: Icons.subdirectory_arrow_left,
-                              name: s.parent,
-                              detail: parentName,
-                              onTap: () => _go(() {
-                                _directory = value.parentId;
-                                if (_path.isNotEmpty) _path.removeLast();
-                              }),
-                            ),
-                          for (final item in value.resources)
-                            if (item.navigationId != null)
+                      children: [
+                        Breadcrumb(
+                          parts: [root, for (final part in _path) part.name],
+                          onSelect: (index) => _go(() {
+                            _directory = index == 0
+                                ? null
+                                : _path[index - 1].id;
+                            _path.removeRange(index, _path.length);
+                          }),
+                        ),
+                        const SizedBox(height: 8),
+                        AppGroup(
+                          separatorIndent: FileEntryRow.textInset,
+                          children: [
+                            if (value.parentId != null)
                               FileEntryRow(
-                                key: ValueKey('resource-${item.id}'),
-                                icon: Icons.folder_outlined,
-                                name: item.name,
-                                chevron: true,
+                                key: const ValueKey('resource-parent'),
+                                icon: Icons.subdirectory_arrow_left,
+                                name: s.parent,
+                                detail: parentName,
                                 onTap: () => _go(() {
-                                  _directory = item.navigationId;
-                                  _path.add((
-                                    id: item.navigationId!,
-                                    name: item.name,
-                                  ));
-                                }),
-                              )
-                            else
-                              FileEntryRow(
-                                key: ValueKey('resource-${item.id}'),
-                                icon: fileIcon(item.name),
-                                name: item.name,
-                                selected: _chosen.contains(item.id),
-                                enabled: allowed && item.available,
-                                onTap: () => setState(() {
-                                  _names[item.id] = item.name;
-                                  if (!_chosen.remove(item.id)) {
-                                    _chosen.add(item.id);
-                                  }
+                                  _directory = value.parentId;
+                                  if (_path.isNotEmpty) _path.removeLast();
                                 }),
                               ),
-                        ],
-                      ),
-                    ],
+                            for (final item in value.resources)
+                              if (item.navigationId != null)
+                                FileEntryRow(
+                                  key: ValueKey('resource-${item.id}'),
+                                  icon: Icons.folder_outlined,
+                                  name: item.name,
+                                  chevron: true,
+                                  onTap: () => _go(() {
+                                    _directory = item.navigationId;
+                                    _path.add((
+                                      id: item.navigationId!,
+                                      name: item.name,
+                                    ));
+                                  }),
+                                )
+                              else
+                                FileEntryRow(
+                                  key: ValueKey('resource-${item.id}'),
+                                  icon: fileIcon(item.name),
+                                  name: item.name,
+                                  selected: _chosen.contains(item.id),
+                                  enabled: allowed && item.available,
+                                  onTap: () => setState(() {
+                                    _names[item.id] = item.name;
+                                    if (!_chosen.remove(item.id)) {
+                                      _chosen.add(item.id);
+                                    }
+                                  }),
+                                ),
+                          ],
+                        ),
+                      ],
+                    ),
                   );
                 },
               ),

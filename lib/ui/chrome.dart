@@ -488,3 +488,155 @@ class AlignToGutter extends StatelessWidget {
     child: child,
   );
 }
+
+/// Height of the gradual fade tail extending beneath a floating top header.
+const double kTopScrollEdgeFadeTail = 44;
+
+/// Continuous progressive scrim behind a floating top header.
+///
+/// Alpha decreases monotonically from `1` at the top edge to `0` at
+/// `headerBottom + fadeTail` with no flat opaque shelf, while keeping the
+/// status bar, title and subtitle legible over scrolled content.
+LinearGradient progressiveTopEdgeGradient(
+  Color background, {
+  required double headerBottom,
+  double fadeTail = kTopScrollEdgeFadeTail,
+}) {
+  final total = headerBottom + fadeTail;
+  final split = total > 0 ? (headerBottom / total).clamp(0.2, 0.9) : 0.7;
+  return LinearGradient(
+    begin: Alignment.topCenter,
+    end: Alignment.bottomCenter,
+    colors: [
+      background,
+      background.withValues(alpha: .97),
+      background.withValues(alpha: .91),
+      background.withValues(alpha: .78),
+      background.withValues(alpha: .34),
+      background.withValues(alpha: 0),
+    ],
+    stops: [
+      0,
+      split * 0.45,
+      split * 0.78,
+      split,
+      split + (1 - split) * 0.45,
+      1,
+    ],
+  );
+}
+
+/// Softens scrolled content beneath floating top and bottom glass chrome.
+///
+/// Delegates bottom progressive fade to [LiquidGlassScrollEdgeEffect] and
+/// applies [progressiveTopEdgeGradient] at the top so header titles and
+/// subtitles remain readable without an opaque block. Reduced transparency and
+/// high contrast switch both edges to opaque bands with hairline dividers.
+class AppScrollEdgeEffect extends StatefulWidget {
+  const AppScrollEdgeEffect({
+    super.key,
+    required this.child,
+    this.top = 0,
+    this.bottom = 0,
+    this.color,
+  }) : assert(top >= 0 && bottom >= 0);
+
+  final Widget child;
+  final double top;
+  final double bottom;
+  final Color? color;
+
+  @override
+  State<AppScrollEdgeEffect> createState() => _AppScrollEdgeEffectState();
+}
+
+class _AppScrollEdgeEffectState extends State<AppScrollEdgeEffect> {
+  bool _underTop = false;
+
+  bool _observe(ScrollMetrics metrics) {
+    final under = metrics.pixels > metrics.minScrollExtent + .5;
+    if (under != _underTop) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() => _underTop = under);
+      });
+    }
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final content = LiquidGlassScrollEdgeEffect(
+      bottom: widget.bottom,
+      color: widget.color,
+      child: widget.child,
+    );
+    if (widget.top <= 0) return content;
+    final theme = Theme.of(context);
+    final background = widget.color ?? theme.scaffoldBackgroundColor;
+    final opaque =
+        LiquidGlassTheme.modeOf(context) == LiquidGlassMode.opaque ||
+        MediaQuery.highContrastOf(context);
+    final duration =
+        LiquidGlassTheme.of(context).reduceMotion ||
+            MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 180);
+    return NotificationListener<ScrollMetricsNotification>(
+      onNotification: (notification) =>
+          notification.depth == 0 ? _observe(notification.metrics) : false,
+      child: NotificationListener<ScrollNotification>(
+        onNotification: (notification) =>
+            notification.depth == 0 ? _observe(notification.metrics) : false,
+        child: Stack(
+          fit: StackFit.passthrough,
+          children: [
+            content,
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: IgnorePointer(
+                child: AnimatedOpacity(
+                  opacity: _underTop ? 1 : 0,
+                  duration: duration,
+                  child: opaque
+                      ? Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            ColoredBox(
+                              color: background,
+                              child: SizedBox(
+                                height: widget.top,
+                                width: double.infinity,
+                              ),
+                            ),
+                            ColoredBox(
+                              color: theme.dividerColor,
+                              child: SizedBox(
+                                height: 1 / MediaQuery.devicePixelRatioOf(context),
+                                width: double.infinity,
+                              ),
+                            ),
+                          ],
+                        )
+                      : DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: progressiveTopEdgeGradient(
+                              background,
+                              headerBottom: widget.top,
+                            ),
+                          ),
+                          child: SizedBox(
+                            height: widget.top + kTopScrollEdgeFadeTail,
+                            width: double.infinity,
+                          ),
+                        ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

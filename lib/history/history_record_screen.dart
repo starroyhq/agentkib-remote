@@ -233,6 +233,9 @@ class _HistoryRecordScreenState extends State<HistoryRecordScreen> {
     final title = value?.title ?? hit.title;
     final total = '${hits.length}${history.cursor == null ? '' : '+'}';
     final error = history.error;
+    final bottomBarClearance =
+        MediaQuery.paddingOf(context).bottom +
+        (widget.canReference ? 124.0 : 72.0);
     return Scaffold(
       body: SafeArea(
         bottom: false,
@@ -277,40 +280,54 @@ class _HistoryRecordScreenState extends State<HistoryRecordScreen> {
                     : ErrorNotice(error),
               ),
             Expanded(
-              child: value == null
-                  ? history.busy
-                        ? const DelayedSpinner()
-                        : const SizedBox.shrink()
-                  : _RecordBody(
-                      record: value,
-                      content: content,
-                      focus: contentFocus,
-                      workspace: _workspace(value),
-                      conversation: _conversation(value),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  value == null
+                      ? history.busy
+                            ? const DelayedSpinner()
+                            : const SizedBox.shrink()
+                      : LiquidGlassScrollEdgeEffect(
+                          bottom: bottomBarClearance + 12,
+                          child: _RecordBody(
+                            record: value,
+                            content: content,
+                            focus: contentFocus,
+                            workspace: _workspace(value),
+                            conversation: _conversation(value),
+                            canReference: widget.canReference,
+                            onQuote: _quote,
+                            bottomPadding: bottomBarClearance + 16,
+                          ),
+                        ),
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    child: _RecordToolbar(
                       canReference: widget.canReference,
+                      selected: _selected,
+                      busy: history.busy,
+                      onPrevious: !history.busy && (onResult ? index > 0 : true)
+                          ? () => _step(onResult ? index - 1 : index)
+                          : null,
+                      onNext: !history.busy && index + 1 < hits.length
+                          ? () => _step(index + 1)
+                          : null,
+                      onSelectAll: value == null || history.busy
+                          ? null
+                          : () {
+                              content.selection = TextSelection(
+                                baseOffset: 0,
+                                extentOffset: content.text.length,
+                              );
+                              contentFocus.requestFocus();
+                            },
                       onQuote: _quote,
                     ),
-            ),
-            _RecordToolbar(
-              canReference: widget.canReference,
-              selected: _selected,
-              busy: history.busy,
-              onPrevious: !history.busy && (onResult ? index > 0 : true)
-                  ? () => _step(onResult ? index - 1 : index)
-                  : null,
-              onNext: !history.busy && index + 1 < hits.length
-                  ? () => _step(index + 1)
-                  : null,
-              onSelectAll: value == null || history.busy
-                  ? null
-                  : () {
-                      content.selection = TextSelection(
-                        baseOffset: 0,
-                        extentOffset: content.text.length,
-                      );
-                      contentFocus.requestFocus();
-                    },
-              onQuote: _quote,
+                  ),
+                ],
+              ),
             ),
           ],
         ),
@@ -349,6 +366,7 @@ class _RecordBody extends StatelessWidget {
     required this.conversation,
     required this.canReference,
     required this.onQuote,
+    this.bottomPadding = 24,
   });
   final HistoryLocatedRecord record;
   final TextEditingController content;
@@ -357,6 +375,7 @@ class _RecordBody extends StatelessWidget {
   final SessionSummary? conversation;
   final bool canReference;
   final VoidCallback onQuote;
+  final double bottomPadding;
 
   @override
   Widget build(BuildContext context) {
@@ -364,11 +383,11 @@ class _RecordBody extends StatelessWidget {
     final time = record.timestamp;
     final session = conversation;
     return ListView(
-      padding: const EdgeInsets.fromLTRB(
+      padding: EdgeInsets.fromLTRB(
         AppSpace.gutter,
         8,
         AppSpace.gutter,
-        24,
+        bottomPadding,
       ),
       children: [
         Row(
@@ -503,34 +522,50 @@ class _RecordToolbar extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (canReference)
-            Wrap(
-              alignment: WrapAlignment.center,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Icon(
-                  tooLong ? Icons.error_outline : Icons.text_fields,
-                  size: AppIconSize.tiny,
-                  color: tooLong ? colors.failed.main : colors.textTertiary,
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  key: const ValueKey('record-selection'),
-                  tooLong
-                      ? s.selectionTooLong
-                      : text == null
-                      ? s.selectText
-                      : s.selectedChars(text.characters.length),
-                  style: AppText.meta.copyWith(
-                    color: tooLong ? colors.failed.text : colors.textSecondary,
+            Center(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: LiquidGlassSurface(
+                  style: LiquidGlassSurfaceStyle.control,
+                  radius: AppRadius.xl,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Wrap(
+                    alignment: WrapAlignment.center,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Icon(
+                        tooLong ? Icons.error_outline : Icons.text_fields,
+                        size: AppIconSize.tiny,
+                        color: tooLong
+                            ? colors.failed.main
+                            : colors.textTertiary,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        key: const ValueKey('record-selection'),
+                        tooLong
+                            ? s.selectionTooLong
+                            : text == null
+                            ? s.selectText
+                            : s.selectedChars(text.characters.length),
+                        style: AppText.meta.copyWith(
+                          color: tooLong
+                              ? colors.failed.text
+                              : colors.textSecondary,
+                        ),
+                      ),
+                      TextButton(
+                        key: const ValueKey('record-select-all'),
+                        onPressed: onSelectAll,
+                        style: TextButton.styleFrom(
+                          minimumSize: const Size(48, 48),
+                        ),
+                        child: Text(s.selectAll),
+                      ),
+                    ],
                   ),
                 ),
-                TextButton(
-                  key: const ValueKey('record-select-all'),
-                  onPressed: onSelectAll,
-                  style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
-                  child: Text(s.selectAll),
-                ),
-              ],
+              ),
             ),
           AppBottomBar(
             leading: LiquidGlassButtonGroup(

@@ -306,20 +306,13 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final s = context.strings;
     final model = history, unavailable = _unavailable;
+    final dockClearance = MediaQuery.paddingOf(context).bottom + 76.0;
     return Scaffold(
       body: SafeArea(
+        bottom: false,
         child: Column(
           children: [
-            if (unavailable)
-              Expanded(
-                child: widget.fullTextOnly
-                    ? const HostChangedState()
-                    : EmptyState(
-                        icon: Icons.computer,
-                        message: s.selectComputer,
-                      ),
-              )
-            else ...[
+            if (!unavailable) ...[
               Padding(
                 padding: const EdgeInsets.fromLTRB(
                   AppSpace.gutter,
@@ -359,18 +352,49 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
                 const DelayedSpinner(
                   padding: EdgeInsets.symmetric(vertical: 8),
                 ),
-              Expanded(child: _results(context)),
             ],
-            _SearchDock(
-              controller: unavailable ? null : query,
-              editorKey: _editorKey,
-              fieldKey: ValueKey(
-                widget.fullTextOnly ? 'history-query' : 'search-query',
+            Expanded(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (unavailable)
+                    Padding(
+                      padding: EdgeInsets.only(bottom: dockClearance),
+                      child: widget.fullTextOnly
+                          ? const HostChangedState()
+                          : EmptyState(
+                              icon: Icons.computer,
+                              message: s.selectComputer,
+                            ),
+                    )
+                  else
+                    LiquidGlassScrollEdgeEffect(
+                      bottom: dockClearance + 12,
+                      child: _results(context, bottomPadding: dockClearance + 16),
+                    ),
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    child: SafeArea(
+                      top: false,
+                      child: _SearchDock(
+                        controller: unavailable ? null : query,
+                        editorKey: _editorKey,
+                        fieldKey: ValueKey(
+                          widget.fullTextOnly
+                              ? 'history-query'
+                              : 'search-query',
+                        ),
+                        hint: _fullText ? s.historySearch : s.searchTitlesHint,
+                        autofocus: !widget.fullTextOnly || query.text.isEmpty,
+                        onChanged: _queryChanged,
+                        onSubmitted: (_) => _search(),
+                      ),
+                    ),
+                  ),
+                ],
               ),
-              hint: _fullText ? s.historySearch : s.searchTitlesHint,
-              autofocus: !widget.fullTextOnly || query.text.isEmpty,
-              onChanged: _queryChanged,
-              onSubmitted: (_) => _search(),
             ),
           ],
         ),
@@ -397,7 +421,7 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
       );
   }
 
-  Widget _results(BuildContext context) {
+  Widget _results(BuildContext context, {required double bottomPadding}) {
     final s = context.strings, colors = AppColors.of(context);
     final text = query.text.trim();
     final titles = widget.fullTextOnly
@@ -454,32 +478,38 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
               ],
             ),
           ];
-    const padding = EdgeInsets.fromLTRB(
+    final padding = EdgeInsets.fromLTRB(
       AppSpace.gutter,
       0,
       AppSpace.gutter,
-      24,
+      bottomPadding,
     );
     if (!_fullText) {
       if (text.isEmpty) {
-        return EmptyState(icon: Icons.search, message: s.searchTitlesHint);
+        return Padding(
+          padding: EdgeInsets.only(bottom: bottomPadding),
+          child: EmptyState(icon: Icons.search, message: s.searchTitlesHint),
+        );
       }
       if (sessions == null) {
-        return EmptyState(
-          key: const ValueKey('search-no-titles'),
-          icon: Icons.search_off,
-          title: s.noTitleMatches,
-          message: s.noTitleMatchesHint,
-          action: LiquidGlassButton(
-            key: const ValueKey('search-clear-titles'),
-            id: 'search-clear-titles',
-            icon: Icons.close,
-            sfSymbol: 'xmark',
-            label: s.clearSearch,
-            onPressed: () {
-              query.clear();
-              _queryChanged('');
-            },
+        return Padding(
+          padding: EdgeInsets.only(bottom: bottomPadding),
+          child: EmptyState(
+            key: const ValueKey('search-no-titles'),
+            icon: Icons.search_off,
+            title: s.noTitleMatches,
+            message: s.noTitleMatchesHint,
+            action: LiquidGlassButton(
+              key: const ValueKey('search-clear-titles'),
+              id: 'search-clear-titles',
+              icon: Icons.close,
+              sfSymbol: 'xmark',
+              label: s.clearSearch,
+              onPressed: () {
+                query.clear();
+                _queryChanged('');
+              },
+            ),
           ),
         );
       }
