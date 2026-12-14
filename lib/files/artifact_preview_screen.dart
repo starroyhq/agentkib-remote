@@ -376,16 +376,22 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
           model.error == null &&
           !model.busy &&
           (model.text != null || model.ticket != null || model.textTooLarge);
+      final inspectorHeader = InspectorHeaderScope.maybeBuild(
+        context,
+        title: model.current ? widget.entry.name : null,
+        showBack: true,
+      );
+      final floatingTopBar = inspectorHeader == null;
+      final showBottomActions = ready && !_limited;
+      final markdownSurface = model.text != null && _markdown && ready;
+      final pageBackground = markdownSurface
+          ? AppColors.of(context).surface
+          : Theme.of(context).scaffoldBackgroundColor;
       return Scaffold(
-        backgroundColor: model.text != null && _markdown && ready
-            ? AppColors.of(context).surface
-            : null,
+        backgroundColor: markdownSurface ? AppColors.of(context).surface : null,
+        extendBodyBehindAppBar: floatingTopBar,
         appBar:
-            InspectorHeaderScope.maybeBuild(
-              context,
-              title: model.current ? widget.entry.name : null,
-              showBack: true,
-            ) ??
+            inspectorHeader ??
             appNavigationBar(
               context,
               title: model.current ? widget.entry.name : s.files,
@@ -393,90 +399,149 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
                   ? [?widget.detail, formatBytes(widget.entry.size)].join(' · ')
                   : null,
             ),
-        body: !model.current
-            ? fileAccessState(context, model)
-            : Column(
-                children: [
-                  if (model.busy)
-                    const DelayedSpinner(
-                      padding: EdgeInsets.symmetric(vertical: 8),
-                    ),
-                  if (model.exporting)
-                    model.totalBytes == null || model.totalBytes == 0
-                        ? const DelayedSpinner(
-                            padding: EdgeInsets.symmetric(vertical: 6),
-                          )
-                        : Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: AppSpace.gutter,
-                              vertical: 4,
-                            ),
-                            child: AppProgressView(
-                              progress:
-                                  (model.loadedBytes / model.totalBytes!).clamp(
-                                    0.0,
-                                    1.0,
-                                  ),
-                              height: 4,
-                            ),
-                          ),
-                  Expanded(
-                    child:
-                        state ??
-                        (ready && _limited
-                            ? PreviewStateCard(
-                                key: const ValueKey('preview-limited'),
-                                icon: Icons.description_outlined,
-                                name: widget.entry.name,
-                                detail: _typeDetail(),
-                                message: model.textTooLarge
-                                    ? s.textTooLarge
-                                    : s.previewLimited,
-                                action: actions,
-                              )
-                            : _preview(context)),
-                  ),
-                  if (ready && !_limited)
-                    SafeArea(
+        body: Builder(
+          builder: (context) {
+            final topClearance = floatingTopBar
+                ? MediaQuery.paddingOf(context).top
+                : 0.0;
+            if (!model.current) {
+              return Padding(
+                padding: EdgeInsets.only(top: topClearance),
+                child: fileAccessState(context, model),
+              );
+            }
+            return FloatingBottomBarLayout(
+              bottomBar: showBottomActions
+                  ? SafeArea(
                       top: false,
                       child: Padding(
                         padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
                         child: actions,
                       ),
+                    )
+                  : null,
+              bodyBuilder: (context, bottomBarHeight) => Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (state != null)
+                    Padding(
+                      padding: EdgeInsets.only(top: topClearance),
+                      child: state,
+                    )
+                  else if (ready && _limited)
+                    Padding(
+                      padding: EdgeInsets.only(top: topClearance),
+                      child: PreviewStateCard(
+                        key: const ValueKey('preview-limited'),
+                        icon: Icons.description_outlined,
+                        name: widget.entry.name,
+                        detail: _typeDetail(),
+                        message: model.textTooLarge
+                            ? s.textTooLarge
+                            : s.previewLimited,
+                        action: actions,
+                      ),
+                    )
+                  else
+                    _preview(
+                      context,
+                      topClearance: topClearance,
+                      bottomClearance: bottomBarHeight,
+                      floatingTopBar: floatingTopBar,
+                      showBottomActions: showBottomActions,
+                      edgeColor: pageBackground,
+                    ),
+                  if (model.busy || model.exporting)
+                    Positioned(
+                      top: topClearance,
+                      left: 0,
+                      right: 0,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (model.busy)
+                            const DelayedSpinner(
+                              padding: EdgeInsets.symmetric(vertical: 8),
+                            ),
+                          if (model.exporting)
+                            model.totalBytes == null || model.totalBytes == 0
+                                ? const DelayedSpinner(
+                                    padding: EdgeInsets.symmetric(vertical: 6),
+                                  )
+                                : Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: AppSpace.gutter,
+                                      vertical: 4,
+                                    ),
+                                    child: AppProgressView(
+                                      progress:
+                                          (model.loadedBytes /
+                                                  model.totalBytes!)
+                                              .clamp(0.0, 1.0),
+                                      height: 4,
+                                    ),
+                                  ),
+                        ],
+                      ),
                     ),
                 ],
               ),
+            );
+          },
+        ),
       );
     },
   );
 
-  Widget _preview(BuildContext context) {
+  Widget _preview(
+    BuildContext context, {
+    required double topClearance,
+    required double bottomClearance,
+    required bool floatingTopBar,
+    required bool showBottomActions,
+    required Color edgeColor,
+  }) {
     final colors = AppColors.of(context);
     if (model.text case final text?) {
-      if (_markdown) {
-        return Markdown(
-          data: text,
-          styleSheet: appMarkdownStyle(context),
-          padding: const EdgeInsets.fromLTRB(
-            AppSpace.gutter,
-            8,
-            AppSpace.gutter,
-            24,
-          ),
-          selectable: true,
-          onTapLink: (_, href, _) => unawaited(_openLink(href)),
-          imageBuilder: (_, _, _) =>
-              const Icon(Icons.image_not_supported_outlined),
-        );
-      }
-      return SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-        child: CodeView(text: text),
+      final scrollable = _markdown
+          ? Markdown(
+              data: text,
+              styleSheet: appMarkdownStyle(context),
+              padding: EdgeInsets.fromLTRB(
+                AppSpace.gutter,
+                topClearance + 8,
+                AppSpace.gutter,
+                bottomClearance + 24,
+              ),
+              selectable: true,
+              onTapLink: (_, href, _) => unawaited(_openLink(href)),
+              imageBuilder: (_, _, _) =>
+                  const Icon(Icons.image_not_supported_outlined),
+            )
+          : SingleChildScrollView(
+              padding: EdgeInsets.fromLTRB(
+                16,
+                topClearance + 8,
+                16,
+                bottomClearance + 24,
+              ),
+              child: CodeView(text: text),
+            );
+      return AppScrollEdgeEffect(
+        top: floatingTopBar ? topClearance : 0,
+        bottom: showBottomActions ? bottomClearance + 12 : 0,
+        color: edgeColor,
+        child: scrollable,
       );
     }
     if (model.ticket case final ticket?) {
       Widget framed(Widget child) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          topClearance + 8,
+          16,
+          showBottomActions ? bottomClearance + 8 : 8,
+        ),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(AppRadius.lg),
           child: ColoredBox(color: colors.surface, child: child),
@@ -521,6 +586,8 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
             bytes: bytes,
             name: safeArtifactName(widget.entry.name),
             audio: ticket.kind == 'audio',
+            topPadding: topClearance + 8,
+            bottomPadding: showBottomActions ? bottomClearance + 8 : 8,
             onFailure: () {
               if (identical(model.bytes, bytes)) _previewFailed();
             },
@@ -654,11 +721,15 @@ class _MediaPreview extends StatefulWidget {
     required this.bytes,
     required this.name,
     required this.audio,
+    this.topPadding = 8,
+    this.bottomPadding = 8,
     required this.onFailure,
   });
   final Uint8List bytes;
   final String name;
   final bool audio;
+  final double topPadding;
+  final double bottomPadding;
   final VoidCallback onFailure;
   @override
   State<_MediaPreview> createState() => _MediaPreviewState();
@@ -725,7 +796,12 @@ class _MediaPreviewState extends State<_MediaPreview>
     return ValueListenableBuilder<VideoPlayerValue>(
       valueListenable: value,
       builder: (context, state, _) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          widget.topPadding,
+          16,
+          widget.bottomPadding,
+        ),
         child: Column(
           children: [
             Expanded(

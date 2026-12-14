@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'adaptive_layout.dart';
 import 'duo_layout.dart';
@@ -486,5 +487,611 @@ class AlignToGutter extends StatelessWidget {
       0,
     ),
     child: child,
+  );
+}
+
+/// Height of the gradual fade tail extending beneath a floating top header.
+const double kTopScrollEdgeFadeTail = 44;
+
+/// Continuous progressive scrim behind a floating top header.
+///
+/// Alpha decreases monotonically from `1` at the top edge to `0` at
+/// `headerBottom + fadeTail` with no flat opaque shelf, while keeping the
+/// status bar, title and subtitle legible over scrolled content.
+LinearGradient progressiveTopEdgeGradient(
+  Color background, {
+  required double headerBottom,
+  double fadeTail = kTopScrollEdgeFadeTail,
+}) {
+  final total = headerBottom + fadeTail;
+  final split = total > 0 ? (headerBottom / total).clamp(0.2, 0.9) : 0.7;
+  return LinearGradient(
+    begin: Alignment.topCenter,
+    end: Alignment.bottomCenter,
+    colors: [
+      background,
+      background.withValues(alpha: .97),
+      background.withValues(alpha: .91),
+      background.withValues(alpha: .78),
+      background.withValues(alpha: .34),
+      background.withValues(alpha: 0),
+    ],
+    stops: [
+      0,
+      split * 0.45,
+      split * 0.78,
+      split,
+      split + (1 - split) * 0.45,
+      1,
+    ],
+  );
+}
+
+/// Softens scrolled content beneath floating top and bottom glass chrome.
+///
+/// Delegates bottom progressive fade to [LiquidGlassScrollEdgeEffect] and
+/// applies [progressiveTopEdgeGradient] at the top so header titles and
+/// subtitles remain readable without an opaque block. Reduced transparency and
+/// high contrast switch both edges to opaque bands with hairline dividers.
+class AppScrollEdgeEffect extends StatefulWidget {
+  const AppScrollEdgeEffect({
+    super.key,
+    required this.child,
+    this.top = 0,
+    this.bottom = 0,
+    this.color,
+  }) : assert(top >= 0 && bottom >= 0);
+
+  final Widget child;
+  final double top;
+  final double bottom;
+  final Color? color;
+
+  @override
+  State<AppScrollEdgeEffect> createState() => _AppScrollEdgeEffectState();
+}
+
+class _UserScrollAction extends ScrollAction {
+  _UserScrollAction({
+    required this.containsContext,
+    required this.onVerticalUserScroll,
+    required this.onCancelPendingReveal,
+  });
+
+  final bool Function(BuildContext) containsContext;
+  final VoidCallback onVerticalUserScroll;
+  final VoidCallback onCancelPendingReveal;
+
+  ScrollableState? _targetScrollable(BuildContext? context) {
+    if (context == null) return null;
+    final state = Scrollable.maybeOf(context, axis: Axis.vertical);
+    if (state != null && containsContext(state.context)) return state;
+    final primary = PrimaryScrollController.maybeOf(context);
+    if (primary == null || !primary.hasClients) return null;
+    for (final position in primary.positions) {
+      if (position.axis != Axis.vertical) continue;
+      final notificationContext = position.context.notificationContext;
+      if (notificationContext != null && containsContext(notificationContext)) {
+        return Scrollable.maybeOf(notificationContext, axis: Axis.vertical);
+      }
+    }
+    return null;
+  }
+
+  @override
+  void invoke(ScrollIntent intent, [BuildContext? context]) {
+    if (intent.direction == AxisDirection.up ||
+        intent.direction == AxisDirection.down) {
+      final state = _targetScrollable(context);
+      final position = state?.position;
+      if (position != null &&
+          position.hasPixels &&
+          position.hasViewportDimension &&
+          (state!.resolvedPhysics == null ||
+              state.resolvedPhysics!.shouldAcceptUserOffset(position))) {
+        final increment = ScrollAction.getDirectionalIncrement(state, intent);
+        final target = (position.pixels + increment).clamp(
+          position.minScrollExtent,
+          position.maxScrollExtent,
+        );
+        if ((target - position.pixels).abs() > 0.5) {
+          onVerticalUserScroll();
+        } else {
+          onCancelPendingReveal();
+        }
+      }
+    }
+    super.invoke(intent, context);
+  }
+}
+
+class _AppScrollEdgeEffectState extends State<AppScrollEdgeEffect>
+    with WidgetsBindingObserver {
+  bool _underTop = false;
+  bool _listeningFocus = false;
+  bool _revealScheduled = false;
+  bool _revealPending = false;
+  bool _jumpingForReveal = false;
+  bool _userScrollActive = false;
+  bool _userScrollMoved = false;
+  double? _userScrollStartPixels;
+  FocusNode? _userScrolledFocus;
+  late final _UserScrollAction _scrollAction = _UserScrollAction(
+    containsContext: _containsContext,
+    onVerticalUserScroll: _onUserScroll,
+    onCancelPendingReveal: () => _revealPending = false,
+  );
+
+  bool get _hasOcclusion => widget.top > 0 || widget.bottom > 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncFocusListener();
+  }
+
+  @override
+  void didUpdateWidget(AppScrollEdgeEffect oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncFocusListener();
+    if (widget.top != oldWidget.top || widget.bottom != oldWidget.bottom) {
+      _scheduleFocusReveal();
+    }
+  }
+
+  @override
+  void dispose() {
+    _revealPending = false;
+    _userScrolledFocus = null;
+    _resetUserScrollGesture();
+    if (_listeningFocus) {
+      FocusManager.instance.removeListener(_onFocusChanged);
+      WidgetsBinding.instance.removeObserver(this);
+      _listeningFocus = false;
+    }
+    super.dispose();
+  }
+
+  @override
+  void handleStatusBarTap() {
+    if (!mounted || !_hasOcclusion) return;
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) return;
+    final primary = PrimaryScrollController.maybeOf(context);
+    if (primary == null || !primary.hasClients) return;
+    for (final position in primary.positions) {
+      final scrollCtx = position.context.notificationContext;
+      if (scrollCtx != null &&
+          position.axis == Axis.vertical &&
+          position.hasPixels &&
+          _containsContext(scrollCtx)) {
+        if (position.pixels > position.minScrollExtent + 0.5) {
+          _onUserScroll();
+        } else {
+          _revealPending = false;
+        }
+        return;
+      }
+    }
+  }
+
+  void _onUserScroll() {
+    _revealPending = false;
+    _userScrolledFocus = FocusManager.instance.primaryFocus;
+  }
+
+  void _resetUserScrollGesture() {
+    _userScrollActive = false;
+    _userScrollMoved = false;
+    _userScrollStartPixels = null;
+  }
+
+  void _syncFocusListener() {
+    final shouldListen = _hasOcclusion;
+    if (shouldListen == _listeningFocus) return;
+    if (shouldListen) {
+      FocusManager.instance.addListener(_onFocusChanged);
+      WidgetsBinding.instance.addObserver(this);
+    } else {
+      _revealPending = false;
+      _userScrolledFocus = null;
+      _resetUserScrollGesture();
+      FocusManager.instance.removeListener(_onFocusChanged);
+      WidgetsBinding.instance.removeObserver(this);
+    }
+    _listeningFocus = shouldListen;
+  }
+
+  bool _containsContext(BuildContext target) {
+    if (!mounted) return false;
+    var inside = false;
+    target.visitAncestorElements((ancestor) {
+      if (ancestor == context) {
+        inside = true;
+        return false;
+      }
+      return true;
+    });
+    return inside;
+  }
+
+  void _onFocusChanged() {
+    if (!mounted || !_hasOcclusion) return;
+    final focus = FocusManager.instance.primaryFocus;
+    if (focus != _userScrolledFocus) {
+      _userScrolledFocus = null;
+    }
+    if (focus == null || focus == _userScrolledFocus) return;
+    final focusContext = focus.context;
+    if (focusContext == null || !_containsContext(focusContext)) return;
+    _scheduleFocusReveal();
+  }
+
+  void _scheduleFocusReveal() {
+    if (!mounted || !_hasOcclusion) return;
+    final focus = FocusManager.instance.primaryFocus;
+    if (focus == null || focus == _userScrolledFocus) return;
+    final focusContext = focus.context;
+    if (focusContext == null || !_containsContext(focusContext)) return;
+    final scrollable = Scrollable.maybeOf(focusContext, axis: Axis.vertical);
+    final position =
+        scrollable != null && _containsContext(scrollable.context)
+            ? scrollable.position
+            : null;
+    if (position != null && position.isScrollingNotifier.value) {
+      if (_userScrollMoved) {
+        _onUserScroll();
+      } else {
+        _revealPending = false;
+      }
+      return;
+    }
+    _revealPending = true;
+    if (_revealScheduled) return;
+    _revealScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _revealScheduled = false;
+      final pending = _revealPending;
+      _revealPending = false;
+      if (!mounted || !pending) return;
+      _revealFocused();
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  void _revealFocused() {
+    final focus = FocusManager.instance.primaryFocus;
+    if (focus == null || focus == _userScrolledFocus) return;
+    final focusContext = focus.context;
+    if (focusContext == null ||
+        !focusContext.mounted ||
+        !_containsContext(focusContext)) {
+      return;
+    }
+    final scrollable = Scrollable.maybeOf(focusContext, axis: Axis.vertical);
+    if (scrollable == null || !_containsContext(scrollable.context)) {
+      return;
+    }
+    final position = scrollable.position;
+    if (!position.hasPixels || !position.hasViewportDimension) return;
+    // Never interrupt an active scroll. Only lock focus when this scroll has
+    // produced genuine user vertical displacement.
+    if (position.isScrollingNotifier.value) {
+      if (_userScrollMoved) {
+        _onUserScroll();
+      } else {
+        _revealPending = false;
+      }
+      return;
+    }
+    final containerBox = context.findRenderObject() as RenderBox?;
+    final focusBox = focusContext.findRenderObject() as RenderBox?;
+    if (containerBox == null ||
+        focusBox == null ||
+        !containerBox.attached ||
+        !focusBox.attached ||
+        !containerBox.hasSize ||
+        !focusBox.hasSize) {
+      return;
+    }
+    final containerRect =
+        containerBox.localToGlobal(Offset.zero) & containerBox.size;
+    final focusRect = focusBox.localToGlobal(Offset.zero) & focusBox.size;
+    final visibleTop = containerRect.top + widget.top;
+    final visibleBottom = containerRect.bottom - widget.bottom;
+    final visibleHeight = visibleBottom - visibleTop;
+    if (visibleHeight <= 0) return;
+
+    // Multi-line editors (such as a full-document read-only TextField) span
+    // beyond the viewport; do not hijack scroll when already visible.
+    if (focusRect.height >= visibleHeight - 1 &&
+        focusRect.bottom > visibleTop &&
+        focusRect.top < visibleBottom) {
+      return;
+    }
+
+    var delta = 0.0;
+    if (focusRect.bottom > visibleBottom + 0.5) {
+      delta = focusRect.bottom - visibleBottom;
+      final maxDown = focusRect.top - visibleTop;
+      if (maxDown < delta) delta = math.max(0, maxDown);
+    } else if (focusRect.top < visibleTop - 0.5) {
+      delta = focusRect.top - visibleTop;
+    }
+    if (delta == 0) return;
+    final target = (position.pixels + delta).clamp(
+      position.minScrollExtent,
+      position.maxScrollExtent,
+    );
+    if ((target - position.pixels).abs() > 0.5) {
+      _jumpingForReveal = true;
+      try {
+        position.jumpTo(target);
+      } finally {
+        _jumpingForReveal = false;
+      }
+    }
+  }
+
+  ScrollableState? _focusedVerticalScrollable() {
+    final focusContext = FocusManager.instance.primaryFocus?.context;
+    if (focusContext == null ||
+        !focusContext.mounted ||
+        !_containsContext(focusContext)) {
+      return null;
+    }
+    final scrollable = Scrollable.maybeOf(focusContext, axis: Axis.vertical);
+    if (scrollable == null || !_containsContext(scrollable.context)) {
+      return null;
+    }
+    return scrollable;
+  }
+
+  bool _matchesFocusedVerticalScrollable(BuildContext? notificationContext) {
+    final focusedScrollable = _focusedVerticalScrollable();
+    if (focusedScrollable == null) return true;
+    if (notificationContext == null) return false;
+    return identical(
+      Scrollable.maybeOf(notificationContext, axis: Axis.vertical),
+      focusedScrollable,
+    );
+  }
+
+  double _clampedPixels(ScrollMetrics metrics) =>
+      metrics.pixels.clamp(metrics.minScrollExtent, metrics.maxScrollExtent);
+
+  bool _handleScrollNotification(ScrollNotification notification) {
+    if (!_jumpingForReveal &&
+        notification.metrics.axis == Axis.vertical &&
+        _matchesFocusedVerticalScrollable(notification.context)) {
+      final clamped = _clampedPixels(notification.metrics);
+      if (notification is UserScrollNotification) {
+        if (notification.direction == ScrollDirection.idle) {
+          _resetUserScrollGesture();
+        } else {
+          _userScrollActive = true;
+          _userScrollStartPixels ??= clamped;
+          _revealPending = false;
+        }
+      } else if (notification is ScrollStartNotification) {
+        if (notification.dragDetails != null) {
+          _userScrollActive = true;
+          _userScrollStartPixels ??= clamped;
+          _revealPending = false;
+        }
+      } else if (notification is OverscrollNotification) {
+        if (notification.dragDetails != null) {
+          _revealPending = false;
+        }
+      } else if (notification is ScrollUpdateNotification) {
+        if (_userScrollActive || notification.dragDetails != null) {
+          _revealPending = false;
+          final start = _userScrollStartPixels ?? clamped;
+          _userScrollStartPixels = start;
+          if ((clamped - start).abs() > 0.5) {
+            _userScrollMoved = true;
+            _onUserScroll();
+          }
+        }
+      } else if (notification is ScrollEndNotification) {
+        _resetUserScrollGesture();
+      }
+    }
+    if (widget.top > 0 && notification.depth == 0) {
+      return _observe(notification.metrics);
+    }
+    return false;
+  }
+
+  bool _observe(ScrollMetrics metrics) {
+    final under = metrics.pixels > metrics.minScrollExtent + .5;
+    if (under != _underTop) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() => _underTop = under);
+      });
+    }
+    return false;
+  }
+
+  Widget _wrapUserScrollObservers(Widget child) => Actions(
+    actions: <Type, Action<Intent>>{ScrollIntent: _scrollAction},
+    child: Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerPanZoomStart: (_) => _revealPending = false,
+      child: child,
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final content = LiquidGlassScrollEdgeEffect(
+      bottom: widget.bottom,
+      color: widget.color,
+      child: widget.child,
+    );
+    if (!_hasOcclusion) return content;
+    if (widget.top <= 0) {
+      return _wrapUserScrollObservers(
+        NotificationListener<ScrollNotification>(
+          onNotification: _handleScrollNotification,
+          child: content,
+        ),
+      );
+    }
+    final theme = Theme.of(context);
+    final background = widget.color ?? theme.scaffoldBackgroundColor;
+    final opaque =
+        LiquidGlassTheme.modeOf(context) == LiquidGlassMode.opaque ||
+        MediaQuery.highContrastOf(context);
+    final duration =
+        LiquidGlassTheme.of(context).reduceMotion ||
+            MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 180);
+    return _wrapUserScrollObservers(
+      NotificationListener<ScrollMetricsNotification>(
+        onNotification: (notification) =>
+            notification.depth == 0 ? _observe(notification.metrics) : false,
+        child: NotificationListener<ScrollNotification>(
+          onNotification: _handleScrollNotification,
+          child: Stack(
+            fit: StackFit.passthrough,
+            children: [
+              content,
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: IgnorePointer(
+                  child: AnimatedOpacity(
+                    opacity: _underTop ? 1 : 0,
+                    duration: duration,
+                    child: opaque
+                        ? Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              ColoredBox(
+                                color: background,
+                                child: SizedBox(
+                                  height: widget.top,
+                                  width: double.infinity,
+                                ),
+                              ),
+                              ColoredBox(
+                                color: theme.dividerColor,
+                                child: SizedBox(
+                                  height:
+                                      1 / MediaQuery.devicePixelRatioOf(context),
+                                  width: double.infinity,
+                                ),
+                              ),
+                            ],
+                          )
+                        : DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: progressiveTopEdgeGradient(
+                                background,
+                                headerBottom: widget.top,
+                              ),
+                            ),
+                            child: SizedBox(
+                              height: widget.top + kTopScrollEdgeFadeTail,
+                              width: double.infinity,
+                            ),
+                          ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+enum _FloatingBottomSlot { body, bar }
+
+class _FloatingBottomConstraints extends BoxConstraints {
+  _FloatingBottomConstraints.tight(super.size, {required this.barHeight})
+    : assert(barHeight >= 0),
+      super.tight();
+
+  final double barHeight;
+
+  @override
+  bool operator ==(Object other) =>
+      super == other &&
+      other is _FloatingBottomConstraints &&
+      other.barHeight == barHeight;
+
+  @override
+  int get hashCode => Object.hash(super.hashCode, barHeight);
+}
+
+class _FloatingBottomBarDelegate extends MultiChildLayoutDelegate {
+  _FloatingBottomBarDelegate();
+
+  @override
+  void performLayout(Size size) {
+    var barHeight = 0.0;
+    if (hasChild(_FloatingBottomSlot.bar)) {
+      final barSize = layoutChild(
+        _FloatingBottomSlot.bar,
+        BoxConstraints(
+          minWidth: size.width,
+          maxWidth: size.width,
+          maxHeight: size.height,
+        ),
+      );
+      barHeight = barSize.height;
+      positionChild(_FloatingBottomSlot.bar, Offset(0, size.height - barHeight));
+    }
+    if (hasChild(_FloatingBottomSlot.body)) {
+      layoutChild(
+        _FloatingBottomSlot.body,
+        _FloatingBottomConstraints.tight(size, barHeight: barHeight),
+      );
+      positionChild(_FloatingBottomSlot.body, Offset.zero);
+    }
+  }
+
+  @override
+  bool shouldRelayout(covariant _FloatingBottomBarDelegate oldDelegate) =>
+      false;
+}
+
+/// Floats [bottomBar] over [bodyBuilder] and supplies its exact laid-out height
+/// on the same frame so scroll padding and edge fades never rely on fixed
+/// height guesses across text scales or dynamic bar states.
+class FloatingBottomBarLayout extends StatelessWidget {
+  const FloatingBottomBarLayout({
+    super.key,
+    required this.bodyBuilder,
+    this.bottomBar,
+  });
+
+  final Widget Function(BuildContext context, double bottomBarHeight)
+  bodyBuilder;
+  final Widget? bottomBar;
+
+  @override
+  Widget build(BuildContext context) => CustomMultiChildLayout(
+    delegate: _FloatingBottomBarDelegate(),
+    children: [
+      LayoutId(
+        id: _FloatingBottomSlot.body,
+        child: LayoutBuilder(
+          builder: (context, constraints) => bodyBuilder(
+            context,
+            constraints is _FloatingBottomConstraints
+                ? constraints.barHeight
+                : 0,
+          ),
+        ),
+      ),
+      if (bottomBar case final bar?)
+        LayoutId(id: _FloatingBottomSlot.bar, child: bar),
+    ],
   );
 }

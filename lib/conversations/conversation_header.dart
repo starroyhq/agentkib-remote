@@ -225,7 +225,9 @@ class ConversationHeaderBackdrop extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final background = theme.scaffoldBackgroundColor;
-    final opaque = LiquidGlassTheme.modeOf(context) == LiquidGlassMode.opaque;
+    final opaque =
+        LiquidGlassTheme.modeOf(context) == LiquidGlassMode.opaque ||
+        MediaQuery.highContrastOf(context);
     return Positioned(
       top: 0,
       left: 0,
@@ -239,35 +241,40 @@ class ConversationHeaderBackdrop extends StatelessWidget {
                   scroll.position.pixels > scroll.position.minScrollExtent + .5
               ? child!
               : const SizedBox.shrink(),
-          child: Column(
-            key: const ValueKey('conversation-header-backdrop'),
-            children: [
-              ColoredBox(
-                key: const ValueKey('conversation-header-opaque-band'),
-                color: background,
-                child: SizedBox(height: headerBottom, width: double.infinity),
-              ),
-              if (opaque)
-                ColoredBox(
-                  color: theme.dividerColor,
-                  child: SizedBox(
-                    height: 1 / MediaQuery.devicePixelRatioOf(context),
-                    width: double.infinity,
-                  ),
+          child: opaque
+              ? Column(
+                  key: const ValueKey('conversation-header-backdrop'),
+                  children: [
+                    ColoredBox(
+                      key: const ValueKey('conversation-header-opaque-band'),
+                      color: background,
+                      child: SizedBox(
+                        height: headerBottom,
+                        width: double.infinity,
+                      ),
+                    ),
+                    ColoredBox(
+                      color: theme.dividerColor,
+                      child: SizedBox(
+                        height: 1 / MediaQuery.devicePixelRatioOf(context),
+                        width: double.infinity,
+                      ),
+                    ),
+                  ],
                 )
-              else
-                DecoratedBox(
+              : DecoratedBox(
+                  key: const ValueKey('conversation-header-backdrop'),
                   decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [background, background.withValues(alpha: 0)],
+                    gradient: progressiveTopEdgeGradient(
+                      background,
+                      headerBottom: headerBottom,
                     ),
                   ),
-                  child: const SizedBox(height: 16, width: double.infinity),
+                  child: SizedBox(
+                    height: headerBottom + kTopScrollEdgeFadeTail,
+                    width: double.infinity,
+                  ),
                 ),
-            ],
-          ),
         ),
       ),
     );

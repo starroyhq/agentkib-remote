@@ -329,25 +329,30 @@ void main() {
   );
 
   testWidgets(
-    'scrolled messages are masked through the full large-text header',
+    'scrolled messages fade continuously through the full large-text header without an opaque band',
     (tester) async {
       await open(tester, messages: 15, width: 375, textScale: 3.1);
       final header = find.byType(AppPageHeader);
-      final opaque = find.byKey(
-        const ValueKey('conversation-header-opaque-band'),
-      );
-      final band = tester.widget<ColoredBox>(opaque);
-      expect(band.color.a, 1);
       expect(
-        tester.getBottomLeft(opaque).dy,
-        closeTo(tester.getBottomLeft(header).dy, .5),
+        find.byKey(const ValueKey('conversation-header-opaque-band')),
+        findsNothing,
+      );
+      final backdrop = find.byKey(const ValueKey('conversation-header-backdrop'));
+      final box = tester.widget<DecoratedBox>(backdrop);
+      final gradient =
+          (box.decoration as BoxDecoration).gradient! as LinearGradient;
+      expect(gradient.colors.first.a, 1);
+      expect(gradient.colors.last.a, 0);
+      expect(
+        tester.getBottomLeft(backdrop).dy,
+        greaterThan(tester.getBottomLeft(header).dy),
       );
       tester
           .widget<ListView>(find.byType(ListView).first)
           .controller!
           .jumpTo(0);
       await tester.pumpAndSettle();
-      expect(opaque, findsNothing);
+      expect(backdrop, findsNothing);
       expectBodyScrollsBehindHeader(tester);
     },
   );

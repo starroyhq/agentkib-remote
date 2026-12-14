@@ -15,6 +15,7 @@ import '../history/history_widgets.dart';
 import '../hosts/host_repository.dart';
 import '../inbox/inbox_controller.dart';
 import '../ui/app_theme.dart';
+import '../ui/chrome.dart';
 import '../ui/common.dart';
 import '../ui/group.dart';
 import '../ui/session_row.dart';
@@ -308,18 +309,10 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
     final model = history, unavailable = _unavailable;
     return Scaffold(
       body: SafeArea(
+        bottom: false,
         child: Column(
           children: [
-            if (unavailable)
-              Expanded(
-                child: widget.fullTextOnly
-                    ? const HostChangedState()
-                    : EmptyState(
-                        icon: Icons.computer,
-                        message: s.selectComputer,
-                      ),
-              )
-            else ...[
+            if (!unavailable) ...[
               Padding(
                 padding: const EdgeInsets.fromLTRB(
                   AppSpace.gutter,
@@ -359,18 +352,41 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
                 const DelayedSpinner(
                   padding: EdgeInsets.symmetric(vertical: 8),
                 ),
-              Expanded(child: _results(context)),
             ],
-            _SearchDock(
-              controller: unavailable ? null : query,
-              editorKey: _editorKey,
-              fieldKey: ValueKey(
-                widget.fullTextOnly ? 'history-query' : 'search-query',
+            Expanded(
+              child: FloatingBottomBarLayout(
+                bottomBar: SafeArea(
+                  top: false,
+                  child: _SearchDock(
+                    controller: unavailable ? null : query,
+                    editorKey: _editorKey,
+                    fieldKey: ValueKey(
+                      widget.fullTextOnly ? 'history-query' : 'search-query',
+                    ),
+                    hint: _fullText ? s.historySearch : s.searchTitlesHint,
+                    autofocus: !widget.fullTextOnly || query.text.isEmpty,
+                    onChanged: _queryChanged,
+                    onSubmitted: (_) => _search(),
+                  ),
+                ),
+                bodyBuilder: (context, bottomBarHeight) => unavailable
+                    ? Padding(
+                        padding: EdgeInsets.only(bottom: bottomBarHeight),
+                        child: widget.fullTextOnly
+                            ? const HostChangedState()
+                            : EmptyState(
+                                icon: Icons.computer,
+                                message: s.selectComputer,
+                              ),
+                      )
+                    : AppScrollEdgeEffect(
+                        bottom: bottomBarHeight + 12,
+                        child: _results(
+                          context,
+                          bottomPadding: bottomBarHeight + 24,
+                        ),
+                      ),
               ),
-              hint: _fullText ? s.historySearch : s.searchTitlesHint,
-              autofocus: !widget.fullTextOnly || query.text.isEmpty,
-              onChanged: _queryChanged,
-              onSubmitted: (_) => _search(),
             ),
           ],
         ),
@@ -397,7 +413,7 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
       );
   }
 
-  Widget _results(BuildContext context) {
+  Widget _results(BuildContext context, {required double bottomPadding}) {
     final s = context.strings, colors = AppColors.of(context);
     final text = query.text.trim();
     final titles = widget.fullTextOnly
@@ -454,32 +470,38 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
               ],
             ),
           ];
-    const padding = EdgeInsets.fromLTRB(
+    final padding = EdgeInsets.fromLTRB(
       AppSpace.gutter,
       0,
       AppSpace.gutter,
-      24,
+      bottomPadding,
     );
     if (!_fullText) {
       if (text.isEmpty) {
-        return EmptyState(icon: Icons.search, message: s.searchTitlesHint);
+        return Padding(
+          padding: EdgeInsets.only(bottom: bottomPadding),
+          child: EmptyState(icon: Icons.search, message: s.searchTitlesHint),
+        );
       }
       if (sessions == null) {
-        return EmptyState(
-          key: const ValueKey('search-no-titles'),
-          icon: Icons.search_off,
-          title: s.noTitleMatches,
-          message: s.noTitleMatchesHint,
-          action: LiquidGlassButton(
-            key: const ValueKey('search-clear-titles'),
-            id: 'search-clear-titles',
-            icon: Icons.close,
-            sfSymbol: 'xmark',
-            label: s.clearSearch,
-            onPressed: () {
-              query.clear();
-              _queryChanged('');
-            },
+        return Padding(
+          padding: EdgeInsets.only(bottom: bottomPadding),
+          child: EmptyState(
+            key: const ValueKey('search-no-titles'),
+            icon: Icons.search_off,
+            title: s.noTitleMatches,
+            message: s.noTitleMatchesHint,
+            action: LiquidGlassButton(
+              key: const ValueKey('search-clear-titles'),
+              id: 'search-clear-titles',
+              icon: Icons.close,
+              sfSymbol: 'xmark',
+              label: s.clearSearch,
+              onPressed: () {
+                query.clear();
+                _queryChanged('');
+              },
+            ),
           ),
         );
       }

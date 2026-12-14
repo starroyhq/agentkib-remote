@@ -168,6 +168,8 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
         present ? s.diagnosticPresent : s.diagnosticAbsent;
     final build = log.buildInfo, colors = AppColors.of(context);
     return Scaffold(
+      extendBody: true,
+      extendBodyBehindAppBar: true,
       appBar: appNavigationBar(
         context,
         title: s.diagnostics,
@@ -226,6 +228,9 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
       body: ListenableBuilder(
         listenable: log,
         builder: (context, _) {
+          final bodyPadding = MediaQuery.paddingOf(context);
+          final topClearance = bodyPadding.top;
+          final bottomClearance = bodyPadding.bottom;
           final latestEvents = (log.snapshot()['events'] as List)
               .cast<Map<String, dynamic>>()
               .reversed;
@@ -233,14 +238,17 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
           final connectionErrors = latestEvents
               .where(_isConnectionError)
               .take(4);
-          return ListView(
-            padding: const EdgeInsets.fromLTRB(
-              AppSpace.gutter,
-              8,
-              AppSpace.gutter,
-              24,
-            ),
-            children: [
+          return AppScrollEdgeEffect(
+            top: topClearance,
+            bottom: bottomClearance + 12,
+            child: ListView(
+              padding: EdgeInsets.fromLTRB(
+                AppSpace.gutter,
+                topClearance + 8,
+                AppSpace.gutter,
+                bottomClearance + 24,
+              ),
+              children: [
               Builder(
                 builder: (buttonContext) => Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -375,6 +383,7 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
                 ],
               ),
             ],
+          ),
           );
         },
       ),
@@ -587,36 +596,45 @@ class _DiagnosticsJson extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
     return Scaffold(
+      extendBodyBehindAppBar: true,
       appBar: appNavigationBar(
         context,
         title: context.strings.previewDiagnostics,
         subtitle: context.strings.diagnosticHint,
       ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(
-          AppSpace.gutter,
-          8,
-          AppSpace.gutter,
-          36,
-        ),
-        children: [
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: colors.surface,
-              borderRadius: BorderRadius.circular(AppRadius.lg),
-            ),
-            child: SelectableText(
-              document,
-              key: const Key('diagnostics-json'),
-              style: appMono.copyWith(
-                fontSize: 12,
-                height: 1.5,
-                color: colors.textPrimary,
+      body: Builder(
+        builder: (context) {
+          final topClearance = MediaQuery.paddingOf(context).top;
+          return AppScrollEdgeEffect(
+            top: topClearance,
+            child: ListView(
+              padding: EdgeInsets.fromLTRB(
+                AppSpace.gutter,
+                topClearance + 8,
+                AppSpace.gutter,
+                36,
               ),
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: colors.surface,
+                    borderRadius: BorderRadius.circular(AppRadius.lg),
+                  ),
+                  child: SelectableText(
+                    document,
+                    key: const Key('diagnostics-json'),
+                    style: appMono.copyWith(
+                      fontSize: 12,
+                      height: 1.5,
+                      color: colors.textPrimary,
+                    ),
+                  ),
+                ),
+              ],
             ),
-          ),
-        ],
+          );
+        },
       ),
     );
   }

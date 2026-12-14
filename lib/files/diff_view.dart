@@ -313,80 +313,84 @@ class _DiffScreenState extends State<DiffScreen> {
                 source: widget.source,
               ),
               Expanded(
-                child: ClipRRect(
-                  borderRadius: const BorderRadius.vertical(
-                    top: Radius.circular(AppRadius.lg),
-                  ),
-                  child: DiffBody(
-                    key: ValueKey(index),
-                    file: file,
-                    contextLines: widget.contextLines[file.path] ?? const [],
-                    contextTruncated: widget.contextTruncated,
-                    wrap: wrap,
-                  ),
-                ),
-              ),
-              SafeArea(
-                top: false,
-                minimum: const EdgeInsets.only(top: 8, bottom: 8),
-                child: AppBottomBar(
-                  leading: LiquidGlassButtonGroup(
-                    key: const ValueKey('diff-files'),
-                    actions: [
-                      LiquidGlassAction(
-                        id: 'diff-previous',
-                        label: s.previousFile,
-                        icon: Icons.chevron_left,
-                        sfSymbol: 'chevron.left',
-                        showLabel: showFileLabels,
-                        onPressed: index > 0
-                            ? () => setState(() => index--)
-                            : null,
-                      ),
-                      LiquidGlassAction(
-                        id: 'diff-next',
-                        label: s.nextFile,
-                        icon: Icons.chevron_right,
-                        sfSymbol: 'chevron.right',
-                        showLabel: showFileLabels,
-                        onPressed: index + 1 < widget.files.length
-                            ? () => setState(() => index++)
-                            : null,
-                      ),
-                    ],
-                  ),
-                  trailing: Builder(
-                    builder: (anchor) => LiquidGlassButtonGroup(
-                      key: const ValueKey('diff-export'),
-                      actions: [
-                        LiquidGlassAction(
-                          id: 'diff-copy',
-                          label: s.copy,
-                          icon: Icons.copy,
-                          sfSymbol: 'doc.on.doc',
-                          onPressed: () async {
-                            if (!await widget.model.verifyAccess() ||
-                                !context.mounted) {
-                              return;
-                            }
-                            await Clipboard.setData(
-                              ClipboardData(text: file.patch),
-                            );
-                            if (context.mounted) {
-                              showAppToast(context, s.copied);
-                            }
-                          },
-                        ),
-                        LiquidGlassAction(
-                          id: 'diff-share',
-                          label: s.share,
-                          icon: Icons.ios_share,
-                          sfSymbol: 'square.and.arrow.up',
-                          onPressed: () => _share(anchor, file),
-                        ),
-                      ],
+                child: FloatingBottomBarLayout(
+                  bodyBuilder: (context, bottomBarHeight) => ClipRRect(
+                    borderRadius: const BorderRadius.vertical(
+                      top: Radius.circular(AppRadius.lg),
+                    ),
+                    child: DiffBody(
+                      key: ValueKey(index),
+                      file: file,
+                      contextLines: widget.contextLines[file.path] ?? const [],
+                      contextTruncated: widget.contextTruncated,
+                      wrap: wrap,
+                      bottomPadding: bottomBarHeight + 16,
+                      bottomEdgeExtent: bottomBarHeight + 12,
                     ),
                   ),
+                  bottomBar: SafeArea(
+                    top: false,
+                    minimum: const EdgeInsets.only(top: 8, bottom: 8),
+                    child: AppBottomBar(
+                          leading: LiquidGlassButtonGroup(
+                            key: const ValueKey('diff-files'),
+                            actions: [
+                              LiquidGlassAction(
+                                id: 'diff-previous',
+                                label: s.previousFile,
+                                icon: Icons.chevron_left,
+                                sfSymbol: 'chevron.left',
+                                showLabel: showFileLabels,
+                                onPressed: index > 0
+                                    ? () => setState(() => index--)
+                                    : null,
+                              ),
+                              LiquidGlassAction(
+                                id: 'diff-next',
+                                label: s.nextFile,
+                                icon: Icons.chevron_right,
+                                sfSymbol: 'chevron.right',
+                                showLabel: showFileLabels,
+                                onPressed: index + 1 < widget.files.length
+                                    ? () => setState(() => index++)
+                                    : null,
+                              ),
+                            ],
+                          ),
+                          trailing: Builder(
+                            builder: (anchor) => LiquidGlassButtonGroup(
+                              key: const ValueKey('diff-export'),
+                              actions: [
+                                LiquidGlassAction(
+                                  id: 'diff-copy',
+                                  label: s.copy,
+                                  icon: Icons.copy,
+                                  sfSymbol: 'doc.on.doc',
+                                  onPressed: () async {
+                                    if (!await widget.model.verifyAccess() ||
+                                        !context.mounted) {
+                                      return;
+                                    }
+                                    await Clipboard.setData(
+                                      ClipboardData(text: file.patch),
+                                    );
+                                    if (context.mounted) {
+                                      showAppToast(context, s.copied);
+                                    }
+                                  },
+                                ),
+                                LiquidGlassAction(
+                                  id: 'diff-share',
+                                  label: s.share,
+                                  icon: Icons.ios_share,
+                                  sfSymbol: 'square.and.arrow.up',
+                                  onPressed: () => _share(anchor, file),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
                 ),
               ),
             ],
@@ -511,11 +515,15 @@ class DiffBody extends StatefulWidget {
     this.previewLines,
     this.contextLines = const [],
     this.contextTruncated = false,
+    this.bottomPadding = 12,
+    this.bottomEdgeExtent = 0,
   });
   final DiffFile file;
   final bool wrap;
   final List<DiffLine> contextLines;
   final bool contextTruncated;
+  final double bottomPadding;
+  final double bottomEdgeExtent;
 
   /// Limits an inline preview to the first lines of the supplied patch.
   final int? previewLines;
@@ -779,17 +787,27 @@ class _DiffBodyState extends State<DiffBody> {
       };
     }
 
+    Widget withBottomEdge(Widget list) => widget.bottomEdgeExtent > 0
+        ? AppScrollEdgeEffect(
+            bottom: widget.bottomEdgeExtent,
+            color: colors.surface,
+            child: list,
+          )
+        : list;
+
     return ColoredBox(
       color: colors.surface,
       child: LayoutBuilder(
         builder: (context, constraints) {
           if (wrap) {
-            return ListView.builder(
-              key: const ValueKey('diff-lines'),
-              primary: false,
-              padding: const EdgeInsets.only(bottom: 12),
-              itemCount: rows.length,
-              itemBuilder: (_, i) => line(rows[i], null),
+            return withBottomEdge(
+              ListView.builder(
+                key: const ValueKey('diff-lines'),
+                primary: false,
+                padding: EdgeInsets.only(bottom: widget.bottomPadding),
+                itemCount: rows.length,
+                itemBuilder: (_, i) => line(rows[i], null),
+              ),
             );
           }
           // Unwrapped, the lines scroll sideways together. Measure the
@@ -811,12 +829,14 @@ class _DiffBodyState extends State<DiffBody> {
             scrollDirection: Axis.horizontal,
             child: SizedBox(
               width: width,
-              child: ListView.builder(
-                key: const ValueKey('diff-lines'),
-                primary: false,
-                padding: const EdgeInsets.only(bottom: 12),
-                itemCount: rows.length,
-                itemBuilder: (_, i) => line(rows[i], width - gutter - 12),
+              child: withBottomEdge(
+                ListView.builder(
+                  key: const ValueKey('diff-lines'),
+                  primary: false,
+                  padding: EdgeInsets.only(bottom: widget.bottomPadding),
+                  itemCount: rows.length,
+                  itemBuilder: (_, i) => line(rows[i], width - gutter - 12),
+                ),
               ),
             ),
           );
