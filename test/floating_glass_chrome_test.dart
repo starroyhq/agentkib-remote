@@ -1438,4 +1438,365 @@ void main() {
       }
     },
   );
+
+  testWidgets(
+    'bottom bar resize after manual scroll preserves user scroll position until focus actually changes',
+    (tester) async {
+      bool focusMatchesText(String needle) {
+        final ctx = FocusManager.instance.primaryFocus?.context;
+        if (ctx == null) return false;
+        var matched = false;
+        void visit(Element el) {
+          if (matched) return;
+          final w = el.widget;
+          if (w is Text && w.data == needle) {
+            matched = true;
+            return;
+          }
+          el.visitChildren(visit);
+        }
+        (ctx as Element).visitChildren(visit);
+        return matched;
+      }
+
+      for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+        for (final opaque in [false, true]) {
+          for (final input in ['drag', 'wheel']) {
+            final label = '$platform/${opaque ? 'opaque' : 'glass'}/$input';
+            _setPhoneViewport(tester, size: const Size(390, 844));
+            late _ResourceClient client;
+            final host = HostRepository(
+              MemorySecrets(),
+              clientFactory: (connection, _, _) =>
+                  client = _ResourceClient(connection, count: 26),
+            );
+            await host.connect('https://resources.example.test');
+            final controller = ConversationController(host, testSession());
+            await controller.initialize();
+            client.ready();
+
+            final navKey = GlobalKey<NavigatorState>();
+            await tester.pumpWidget(
+              _app(
+                Navigator(
+                  key: navKey,
+                  onGenerateRoute: (_) => MaterialPageRoute<void>(
+                    builder: (_) => const Scaffold(body: Text('Root')),
+                  ),
+                ),
+                textScale: 1.5,
+                platform: platform,
+                padding: const EdgeInsets.only(top: 59, bottom: 34),
+                reduceTransparency: opaque,
+              ),
+            );
+            await tester.pumpAndSettle();
+            navKey.currentState!.push(
+              MaterialPageRoute<void>(
+                builder: (_) => ResourcePicker(controller: controller),
+              ),
+            );
+            await tester.pumpAndSettle();
+
+            // Initially empty selection; Tab to File 16 and settle.
+            var reached16 = false;
+            for (var i = 0; i < 30; i++) {
+              await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+              await tester.pumpAndSettle();
+              if (focusMatchesText('File 16')) {
+                reached16 = true;
+                break;
+              }
+            }
+            expect(reached16, isTrue, reason: '$label: reach File 16');
+
+            final scrollable = tester.state<ScrollableState>(
+              find.byWidgetPredicate(
+                (w) => w is Scrollable && w.axis == Axis.vertical,
+              ),
+            );
+            final position = scrollable.position;
+            final center = tester.getCenter(find.byType(ListView));
+
+            if (input == 'drag') {
+              final finger = await tester.startGesture(center);
+              await finger.moveBy(const Offset(0, 25));
+              await tester.pump(const Duration(milliseconds: 45));
+              await finger.moveBy(const Offset(0, 180));
+              await tester.pump(const Duration(milliseconds: 200));
+              await finger.up();
+              await tester.pumpAndSettle();
+            } else {
+              tester.binding.handlePointerEvent(
+                PointerScrollEvent(
+                  position: center,
+                  scrollDelta: const Offset(0, -180),
+                ),
+              );
+              await tester.pumpAndSettle();
+            }
+
+            // Wait 2 seconds idle, then tap visible File 5 (first selection
+            // makes SelectionBar taller while primaryFocus stays on File 16).
+            await tester.pump(const Duration(seconds: 2));
+            final manualPixels = position.pixels;
+            final file5 = find.byKey(const ValueKey('resource-r5'));
+            expect(file5, findsOneWidget);
+            final edgeBefore = tester.widget<AppScrollEdgeEffect>(
+              find.byType(AppScrollEdgeEffect),
+            );
+            expect(
+              tester.getRect(file5).top,
+              greaterThanOrEqualTo(edgeBefore.top - 0.5),
+              reason: '$label: File 5 should be visible before tapping',
+            );
+
+            await tester.tap(file5);
+            await tester.pumpAndSettle();
+
+            expect(
+              position.pixels,
+              closeTo(manualPixels, 0.5),
+              reason:
+                  '$label: first selection must not jump back to old focus (manual=$manualPixels, after=${position.pixels})',
+            );
+            final edgeAfter = tester.widget<AppScrollEdgeEffect>(
+              find.byType(AppScrollEdgeEffect),
+            );
+            expect(
+              tester.getRect(file5).top,
+              greaterThanOrEqualTo(edgeAfter.top - 0.5),
+              reason: '$label: selected File 5 must stay below top header',
+            );
+
+            // Deselecting the last item shrinks SelectionBar; scroll must also
+            // remain at the user's position.
+            await tester.tap(file5);
+            await tester.pumpAndSettle();
+            expect(
+              position.pixels,
+              closeTo(manualPixels, 0.5),
+              reason: '$label: deselecting last item must keep user scroll',
+            );
+
+            // Moving keyboard focus resumes normal reveal.
+            await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+            await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+            await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+            await tester.pumpAndSettle();
+            expect(focusMatchesText('File 15'), isTrue, reason: label);
+            final focusBox =
+                FocusManager.instance.primaryFocus!.context!.findRenderObject()!
+                    as RenderBox;
+            final focusRect =
+                focusBox.localToGlobal(Offset.zero) & focusBox.size;
+            final edgeFinal = tester.widget<AppScrollEdgeEffect>(
+              find.byType(AppScrollEdgeEffect),
+            );
+            expect(
+              focusRect.bottom,
+              lessThanOrEqualTo(844 - edgeFinal.bottom + 0.5),
+              reason: '$label: Shift+Tab should reveal File 15',
+            );
+
+            await tester.pumpWidget(const SizedBox.shrink());
+            await tester.pumpAndSettle();
+            controller.dispose();
+            host.dispose();
+          }
+        }
+      }
+    },
+  );
+
+  testWidgets(
+    'same-frame Space selection followed by wheel scroll keeps user offset, while text-scale growth without manual scroll still reveals focus',
+    (tester) async {
+      bool focusMatchesText(String needle) {
+        final ctx = FocusManager.instance.primaryFocus?.context;
+        if (ctx == null) return false;
+        var matched = false;
+        void visit(Element el) {
+          if (matched) return;
+          final w = el.widget;
+          if (w is Text && w.data == needle) {
+            matched = true;
+            return;
+          }
+          el.visitChildren(visit);
+        }
+        (ctx as Element).visitChildren(visit);
+        return matched;
+      }
+
+      // 1) Same-frame Space first selection + wheel -12 (both settled & after Tab microtask).
+      for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+        for (final tabBeforeSpace in [false, true]) {
+          final label = '$platform/tabBeforeSpace=$tabBeforeSpace';
+          _setPhoneViewport(tester, size: const Size(390, 844));
+          late _ResourceClient client;
+          final host = HostRepository(
+            MemorySecrets(),
+            clientFactory: (connection, _, _) =>
+                client = _ResourceClient(connection, count: 26),
+          );
+          await host.connect('https://resources.example.test');
+          final controller = ConversationController(host, testSession());
+          await controller.initialize();
+          client.ready();
+
+          final navKey = GlobalKey<NavigatorState>();
+          await tester.pumpWidget(
+            _app(
+              Navigator(
+                key: navKey,
+                onGenerateRoute: (_) => MaterialPageRoute<void>(
+                  builder: (_) => const Scaffold(body: Text('Root')),
+                ),
+              ),
+              textScale: 1.5,
+              platform: platform,
+              padding: const EdgeInsets.only(top: 59, bottom: 34),
+              reduceTransparency: true,
+            ),
+          );
+          await tester.pumpAndSettle();
+          navKey.currentState!.push(
+            MaterialPageRoute<void>(
+              builder: (_) => ResourcePicker(controller: controller),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final stopAt = tabBeforeSpace ? 'File 15' : 'File 16';
+          for (var i = 0; i < 30; i++) {
+            await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+            await tester.pumpAndSettle();
+            if (focusMatchesText(stopAt)) break;
+          }
+          expect(focusMatchesText(stopAt), isTrue, reason: label);
+
+          final scrollable = tester.state<ScrollableState>(
+            find.byWidgetPredicate(
+              (w) => w is Scrollable && w.axis == Axis.vertical,
+            ),
+          );
+          final position = scrollable.position;
+          final beforePixels = position.pixels;
+          final center = tester.getCenter(find.byType(ListView));
+
+          if (tabBeforeSpace) {
+            await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+            await tester.idle();
+            expect(focusMatchesText('File 16'), isTrue, reason: label);
+          }
+
+          await tester.sendKeyEvent(LogicalKeyboardKey.space);
+          await tester.idle();
+          tester.binding.handlePointerEvent(
+            PointerScrollEvent(
+              position: center,
+              scrollDelta: const Offset(0, -12),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          expect(
+            position.pixels,
+            lessThanOrEqualTo(beforePixels - 9),
+            reason:
+                '$label: same-frame wheel must not be overridden by SelectionBar growth (before=$beforePixels, after=${position.pixels})',
+          );
+
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pumpAndSettle();
+          controller.dispose();
+          host.dispose();
+        }
+      }
+
+      // 2) Text-scale growth 1.0x -> 2.0x WITHOUT manual scroll still reveals
+      //    the focused row; after manual scroll, text-scale change preserves user scroll.
+      _setPhoneViewport(tester, size: const Size(390, 844));
+      late _ResourceClient client;
+      final host = HostRepository(
+        MemorySecrets(),
+        clientFactory: (connection, _, _) =>
+            client = _ResourceClient(connection, count: 26),
+      );
+      await host.connect('https://resources.example.test');
+      final controller = ConversationController(host, testSession());
+      await controller.initialize();
+      client.ready();
+
+      final scaleNotifier = ValueNotifier<double>(1.0);
+      addTearDown(scaleNotifier.dispose);
+      final navKey = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        ValueListenableBuilder<double>(
+          valueListenable: scaleNotifier,
+          builder: (_, scale, _) => _app(
+            Navigator(
+              key: navKey,
+              onGenerateRoute: (_) => MaterialPageRoute<void>(
+                builder: (_) => const Scaffold(body: Text('Root')),
+              ),
+            ),
+            textScale: scale,
+            platform: TargetPlatform.iOS,
+            padding: const EdgeInsets.only(top: 59, bottom: 34),
+            reduceTransparency: true,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      navKey.currentState!.push(
+        MaterialPageRoute<void>(
+          builder: (_) => ResourcePicker(controller: controller),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      for (var i = 0; i < 30; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pumpAndSettle();
+        if (focusMatchesText('File 11')) break;
+      }
+      expect(focusMatchesText('File 11'), isTrue);
+
+      // Grow text scale 1.0x -> 2.0x without manual scroll: File 11 stays clear.
+      scaleNotifier.value = 2.0;
+      await tester.pumpAndSettle();
+      final barRect = tester.getRect(find.byType(SelectionBar));
+      final focusBox =
+          FocusManager.instance.primaryFocus!.context!.findRenderObject()!
+              as RenderBox;
+      final focusRect = focusBox.localToGlobal(Offset.zero) & focusBox.size;
+      expect(focusRect.bottom, lessThanOrEqualTo(barRect.top + 0.5));
+
+      // Now manually scroll away, then change text scale again -> user scroll stays.
+      final scrollable = tester.state<ScrollableState>(
+        find.byWidgetPredicate(
+          (w) => w is Scrollable && w.axis == Axis.vertical,
+        ),
+      );
+      tester.binding.handlePointerEvent(
+        PointerScrollEvent(
+          position: tester.getCenter(find.byType(ListView)),
+          scrollDelta: const Offset(0, -180),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final manualPixels = scrollable.position.pixels;
+
+      scaleNotifier.value = 1.5;
+      await tester.pumpAndSettle();
+      expect(scrollable.position.pixels, closeTo(manualPixels, 0.5));
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      controller.dispose();
+      host.dispose();
+    },
+  );
 }

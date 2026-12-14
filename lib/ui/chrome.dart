@@ -556,9 +556,9 @@ class _AppScrollEdgeEffectState extends State<AppScrollEdgeEffect> {
   bool _underTop = false;
   bool _listeningFocus = false;
   bool _revealScheduled = false;
-  int _revealToken = 0;
-  int? _pendingRevealToken;
+  bool _revealPending = false;
   bool _jumpingForReveal = false;
+  FocusNode? _userScrolledFocus;
 
   bool get _hasOcclusion => widget.top > 0 || widget.bottom > 0;
 
@@ -579,7 +579,8 @@ class _AppScrollEdgeEffectState extends State<AppScrollEdgeEffect> {
 
   @override
   void dispose() {
-    _cancelPendingReveal();
+    _revealPending = false;
+    _userScrolledFocus = null;
     if (_listeningFocus) {
       FocusManager.instance.removeListener(_onFocusChanged);
       _listeningFocus = false;
@@ -587,8 +588,9 @@ class _AppScrollEdgeEffectState extends State<AppScrollEdgeEffect> {
     super.dispose();
   }
 
-  void _cancelPendingReveal() {
-    _pendingRevealToken = null;
+  void _onUserScroll() {
+    _revealPending = false;
+    _userScrolledFocus = FocusManager.instance.primaryFocus;
   }
 
   void _syncFocusListener() {
@@ -597,7 +599,8 @@ class _AppScrollEdgeEffectState extends State<AppScrollEdgeEffect> {
     if (shouldListen) {
       FocusManager.instance.addListener(_onFocusChanged);
     } else {
-      _cancelPendingReveal();
+      _revealPending = false;
+      _userScrolledFocus = null;
       FocusManager.instance.removeListener(_onFocusChanged);
     }
     _listeningFocus = shouldListen;
@@ -618,14 +621,21 @@ class _AppScrollEdgeEffectState extends State<AppScrollEdgeEffect> {
 
   void _onFocusChanged() {
     if (!mounted || !_hasOcclusion) return;
-    final focusContext = FocusManager.instance.primaryFocus?.context;
+    final focus = FocusManager.instance.primaryFocus;
+    if (focus != _userScrolledFocus) {
+      _userScrolledFocus = null;
+    }
+    if (focus == null || focus == _userScrolledFocus) return;
+    final focusContext = focus.context;
     if (focusContext == null || !_containsContext(focusContext)) return;
     _scheduleFocusReveal();
   }
 
   void _scheduleFocusReveal() {
     if (!mounted || !_hasOcclusion) return;
-    final focusContext = FocusManager.instance.primaryFocus?.context;
+    final focus = FocusManager.instance.primaryFocus;
+    if (focus == null || focus == _userScrolledFocus) return;
+    final focusContext = focus.context;
     if (focusContext == null || !_containsContext(focusContext)) return;
     final scrollable = Scrollable.maybeOf(focusContext, axis: Axis.vertical);
     final position =
@@ -633,25 +643,26 @@ class _AppScrollEdgeEffectState extends State<AppScrollEdgeEffect> {
             ? scrollable.position
             : null;
     if (position != null && position.isScrollingNotifier.value) {
-      _cancelPendingReveal();
+      _onUserScroll();
       return;
     }
-    final token = ++_revealToken;
-    _pendingRevealToken = token;
+    _revealPending = true;
     if (_revealScheduled) return;
     _revealScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _revealScheduled = false;
-      final pending = _pendingRevealToken;
-      _cancelPendingReveal();
-      if (!mounted || pending == null || pending != _revealToken) return;
+      final pending = _revealPending;
+      _revealPending = false;
+      if (!mounted || !pending) return;
       _revealFocused();
     });
     WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   void _revealFocused() {
-    final focusContext = FocusManager.instance.primaryFocus?.context;
+    final focus = FocusManager.instance.primaryFocus;
+    if (focus == null || focus == _userScrolledFocus) return;
+    final focusContext = focus.context;
     if (focusContext == null ||
         !focusContext.mounted ||
         !_containsContext(focusContext)) {
@@ -664,7 +675,10 @@ class _AppScrollEdgeEffectState extends State<AppScrollEdgeEffect> {
     final position = scrollable.position;
     if (!position.hasPixels || !position.hasViewportDimension) return;
     // Never interrupt an active user drag/fling.
-    if (position.isScrollingNotifier.value) return;
+    if (position.isScrollingNotifier.value) {
+      _onUserScroll();
+      return;
+    }
     final containerBox = context.findRenderObject() as RenderBox?;
     final focusBox = focusContext.findRenderObject() as RenderBox?;
     if (containerBox == null ||
@@ -716,7 +730,7 @@ class _AppScrollEdgeEffectState extends State<AppScrollEdgeEffect> {
 
   void _handlePointerSignal(PointerSignalEvent event) {
     if (event is PointerScrollEvent && event.scrollDelta.dy.abs() > 0) {
-      _cancelPendingReveal();
+      _onUserScroll();
     }
   }
 
@@ -732,7 +746,7 @@ class _AppScrollEdgeEffectState extends State<AppScrollEdgeEffect> {
           (notification is UserScrollNotification &&
               notification.direction != ScrollDirection.idle);
       if (isUserScroll) {
-        _cancelPendingReveal();
+        _onUserScroll();
       }
     }
     if (widget.top > 0 && notification.depth == 0) {
@@ -763,7 +777,7 @@ class _AppScrollEdgeEffectState extends State<AppScrollEdgeEffect> {
       return Listener(
         behavior: HitTestBehavior.translucent,
         onPointerSignal: _handlePointerSignal,
-        onPointerPanZoomStart: (_) => _cancelPendingReveal(),
+        onPointerPanZoomStart: (_) => _onUserScroll(),
         child: NotificationListener<ScrollNotification>(
           onNotification: _handleScrollNotification,
           child: content,
@@ -783,7 +797,7 @@ class _AppScrollEdgeEffectState extends State<AppScrollEdgeEffect> {
     return Listener(
       behavior: HitTestBehavior.translucent,
       onPointerSignal: _handlePointerSignal,
-      onPointerPanZoomStart: (_) => _cancelPendingReveal(),
+      onPointerPanZoomStart: (_) => _onUserScroll(),
       child: NotificationListener<ScrollMetricsNotification>(
         onNotification: (notification) =>
             notification.depth == 0 ? _observe(notification.metrics) : false,
