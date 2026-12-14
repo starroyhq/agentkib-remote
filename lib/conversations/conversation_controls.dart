@@ -813,10 +813,17 @@ class ConversationControls extends ChangeNotifier {
 
   /// Resumes a paused queue schedule using [LiveState.revision] (never
   /// [SessionSchedule.revision]). Unknown control outcomes are never replayed.
-  Future<ControlResult?> resumeSchedule(BuildContext context) async {
+  Future<ControlResult?> resumeSchedule(
+    BuildContext context, {
+    int? expectedPauseGeneration,
+  }) async {
     final revision = c.live?.revision;
     final inline = stopPausesQueue;
     if (revision == null || !(inline ? isQueueResumable : canResumeSchedule)) {
+      return null;
+    }
+    if (expectedPauseGeneration != null &&
+        expectedPauseGeneration != _queuePauseGeneration) {
       return null;
     }
     _resumeScope = _scheduleScope;

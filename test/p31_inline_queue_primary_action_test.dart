@@ -693,6 +693,142 @@ void main() {
           },
         );
       }
+
+      for (final downAfterBatch2 in [false, true]) {
+        for (final paintBeforeUp in [false, true]) {
+          testWidgets(
+            'pointer down on stale frame after prior pause ended does not '
+            'resume later batch ($driver, down after batch 2: $downAfterBatch2, '
+            'paint before up: $paintBeforeUp)',
+            (tester) async {
+              final client = await openCodex(tester);
+              final pos = tester.getCenter(resume);
+
+              // Revision 13 confirms batch 1 ended; no frame painted yet.
+              client.queueItems = [];
+              client.queuePaused = false;
+              client.queueReason = null;
+              client.state = client.state.merge({'revision': 13});
+              pushUpdate(client);
+              await tester.idle();
+
+              TestGesture? finger;
+              if (!downAfterBatch2) {
+                expect(find.text('First queued item'), findsOneWidget);
+                expect(find.text('New item'), findsNothing);
+                finger = await tester.startGesture(pos);
+              }
+
+              // Revision 14 starts a brand-new pause batch with same reason.
+              client.queueItems = [
+                {'id': 'q-new', 'text': 'New item', 'status': 'pending'},
+              ];
+              client.queuePaused = true;
+              client.queueReason = 'cancelled';
+              client.state = client.state.merge({'revision': 14});
+              pushUpdate(client);
+              await tester.idle();
+
+              if (downAfterBatch2) {
+                expect(find.text('First queued item'), findsOneWidget);
+                expect(find.text('New item'), findsNothing);
+                finger = await tester.startGesture(pos);
+              }
+
+              if (paintBeforeUp) {
+                await tester.pump();
+                await tester.pump(const Duration(milliseconds: 120));
+                expect(find.text('New item'), findsOneWidget);
+                expect(find.text('First queued item'), findsNothing);
+              } else {
+                expect(find.text('First queued item'), findsOneWidget);
+                expect(find.text('New item'), findsNothing);
+              }
+
+              await finger!.up();
+              await tester.idle();
+              expect(client.dispatched, isEmpty);
+
+              // Once batch 2 is painted, a fresh tap resumes it normally.
+              await tester.pump();
+              await tester.pump(const Duration(milliseconds: 50));
+              expect(find.text('New item'), findsOneWidget);
+              await tester.tap(resume);
+              await tester.pump();
+              expect(client.dispatched, [('queue-resume', 14, 'codex')]);
+            },
+          );
+        }
+      }
+
+      for (final mode in ['enter', 'space', 'semantics']) {
+        testWidgets(
+          '$mode activation on stale frame does not resume later batch '
+          '($driver)',
+          (tester) async {
+            final client = await openCodex(tester);
+            final button = tester.widget<ComposerCircleButton>(resume);
+            button.focusNode!.requestFocus();
+            await tester.pump();
+
+            // Revision 13 ends batch 1; revision 14 starts batch 2 without
+            // painting a frame in between.
+            client.queueItems = [];
+            client.queuePaused = false;
+            client.queueReason = null;
+            client.state = client.state.merge({'revision': 13});
+            pushUpdate(client);
+            await tester.idle();
+
+            client.queueItems = [
+              {'id': 'q-new', 'text': 'New item', 'status': 'pending'},
+            ];
+            client.queuePaused = true;
+            client.queueReason = 'cancelled';
+            client.state = client.state.merge({'revision': 14});
+            pushUpdate(client);
+            await tester.idle();
+
+            expect(find.text('First queued item'), findsOneWidget);
+            expect(find.text('New item'), findsNothing);
+
+            Future<void> activate() async {
+              if (mode == 'enter') {
+                await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+                await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+              } else if (mode == 'space') {
+                await tester.sendKeyDownEvent(LogicalKeyboardKey.space);
+                await tester.sendKeyUpEvent(LogicalKeyboardKey.space);
+              } else {
+                final semanticsHandle = tester.ensureSemantics();
+                try {
+                  final node = tester.getSemantics(resume);
+                  tester.semantics.tap(find.semantics.byLabel(node.label));
+                } finally {
+                  semanticsHandle.dispose();
+                }
+              }
+            }
+
+            await activate();
+            await tester.idle();
+            expect(client.dispatched, isEmpty);
+
+            // After painting batch 2, the same activation resumes revision 14.
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 50));
+            expect(find.text('New item'), findsOneWidget);
+            tester
+                .widget<ComposerCircleButton>(resume)
+                .focusNode!
+                .requestFocus();
+            await tester.pump();
+            await activate();
+            await tester.idle();
+            expect(client.dispatched, [('queue-resume', 14, 'codex')]);
+          },
+        );
+      }
     }
 
     testWidgets(

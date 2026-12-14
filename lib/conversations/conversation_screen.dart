@@ -2397,10 +2397,15 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       !_hasDraftContent &&
       controller.draftUploads.isEmpty;
 
-  void _resumeFromComposer() {
+  void _resumeFromComposer({int? expectedPauseGeneration}) {
     // The pointer can be released after a live update but before repaint.
     if (!_composerAllowsResume || controller.canStop) return;
-    unawaited(controls.resumeSchedule(context));
+    unawaited(
+      controls.resumeSchedule(
+        context,
+        expectedPauseGeneration: expectedPauseGeneration,
+      ),
+    );
   }
 
   Widget _composer(BuildContext context) {
@@ -2446,6 +2451,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         !showStop &&
         !sendBusy &&
         (resumeBusy || controls.isQueueResumable);
+    final pauseGeneration = controls.queuePauseGeneration;
     final plan = _plan;
     final model = composerModelDisplay(
       controller.effectiveSettings,
@@ -2573,8 +2579,9 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       onStop: !waitingForConnection && controller.canStop ? _stop : null,
       showResume: showResume,
       onResume: showResume && controls.isQueueResumable
-          ? _resumeFromComposer
+          ? () => _resumeFromComposer(expectedPauseGeneration: pauseGeneration)
           : null,
+      displayedResumeGeneration: showResume ? pauseGeneration : null,
       resumeGeneration: () => controls.queuePauseGeneration,
       sendLabel: _composerSendLabel(
         s,

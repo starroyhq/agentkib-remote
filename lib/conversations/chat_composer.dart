@@ -103,6 +103,7 @@ class ChatComposer extends StatefulWidget {
     this.showStop = false,
     this.showResume = false,
     this.onResume,
+    this.displayedResumeGeneration,
     this.resumeGeneration,
     this.stopGuardResetCount = 0,
     this.sendLabel,
@@ -161,6 +162,12 @@ class ChatComposer extends StatefulWidget {
   /// Resumes the paused queue on an explicit tap or focused key activation.
   /// Empty-draft `Enter` in the text field never invokes this callback.
   final VoidCallback? onResume;
+
+  /// Generation of the paused-queue batch represented by the currently built
+  /// `▶` button. Compared against [resumeGeneration] on pointer down, release,
+  /// keyboard and semantics activation so a stale unrepainted button cannot
+  /// resume a newer batch.
+  final int? displayedResumeGeneration;
 
   /// Live getter returning the current paused-queue batch generation.
   /// Captured on pointer down and rechecked on tap/release so a finger held
@@ -355,6 +362,12 @@ class _ChatComposerState extends State<ChatComposer>
     widget.onStop!();
   }
 
+  bool get _isDisplayedResumeCurrent {
+    final displayed = widget.displayedResumeGeneration;
+    final live = widget.resumeGeneration?.call();
+    return displayed == null || live == null || displayed == live;
+  }
+
   bool get _hasRetiredResumePointer {
     if (_resumeDownGenerations.isEmpty) return false;
     final current = widget.resumeGeneration?.call();
@@ -362,8 +375,11 @@ class _ChatComposerState extends State<ChatComposer>
   }
 
   void _triggerResume({bool fromPointer = true}) {
-    if (!_isResumeReady) return;
-    if (fromPointer && (_suppressNextResumeTap || _hasRetiredResumePointer)) {
+    if (!_isResumeReady || !_isDisplayedResumeCurrent) return;
+    if (fromPointer &&
+        (_suppressNextResumeTap ||
+            _blockedResumePointers.isNotEmpty ||
+            _hasRetiredResumePointer)) {
       return;
     }
     widget.onResume!();
@@ -661,14 +677,18 @@ class _ChatComposerState extends State<ChatComposer>
                     Listener(
                       behavior: HitTestBehavior.translucent,
                       onPointerDown: (event) {
-                        if (!_isResumeReady) {
+                        final displayed = widget.displayedResumeGeneration;
+                        final live = widget.resumeGeneration?.call();
+                        if (!_isResumeReady ||
+                            (displayed != null &&
+                                live != null &&
+                                displayed != live)) {
                           _blockedResumePointers.add(event.pointer);
                           _resumeDownGenerations.remove(event.pointer);
                         } else {
                           _blockedResumePointers.remove(event.pointer);
-                          _resumeDownGenerations[event.pointer] = widget
-                              .resumeGeneration
-                              ?.call();
+                          _resumeDownGenerations[event.pointer] =
+                              displayed ?? live;
                         }
                       },
                       onPointerUp: (event) {
