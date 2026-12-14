@@ -1,13 +1,30 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 /// Activation keys that trigger focused pause-queue resume buttons.
-bool isQueueResumeActivationKey(LogicalKeyboardKey key) =>
-    key == LogicalKeyboardKey.enter ||
-    key == LogicalKeyboardKey.numpadEnter ||
-    key == LogicalKeyboardKey.space;
+///
+/// Mirrors Flutter's default [WidgetsApp.defaultShortcuts] activation table so
+/// Android's DPAD Select and gamepad A keys receive the same repeat/synthesized
+/// protection as Enter, Numpad Enter, and Space while preserving Apple
+/// platforms' shortcut table.
+bool isQueueResumeActivationKey(LogicalKeyboardKey key) {
+  if (key == LogicalKeyboardKey.enter ||
+      key == LogicalKeyboardKey.numpadEnter ||
+      key == LogicalKeyboardKey.space) {
+    return true;
+  }
+  if (!kIsWeb &&
+      defaultTargetPlatform != TargetPlatform.iOS &&
+      defaultTargetPlatform != TargetPlatform.macOS &&
+      (key == LogicalKeyboardKey.select ||
+          key == LogicalKeyboardKey.gameButtonA)) {
+    return true;
+  }
+  return false;
+}
 
 /// Shared keyboard activation policy for every queue-resume control.
 ///
@@ -120,5 +137,63 @@ class QueuePauseActionGuard {
     _blockedPointers.clear();
     _downGenerations.clear();
     _suppressNextTap = false;
+  }
+}
+
+/// Wraps a queue-resume control in an independent button [Semantics] node whose
+/// element — and therefore platform [SemanticsNode.id] — rotates whenever
+/// [scope] or [generation] changes, while grafting [child] across the swap via
+/// a [GlobalKey] so keyboard focus stays intact.
+///
+/// Same-batch revision refreshes keep the same [scope] and [generation], so the
+/// node ID remains stable. Once a confirmed pause end advances [generation] or
+/// the session [scope] changes, the old [SemanticsNode] is disposed and any
+/// delayed platform `SemanticsActionEvent` targeting its ID is discarded by
+/// Flutter's `SemanticsOwner`.
+class QueueResumeSemanticsTarget extends StatefulWidget {
+  const QueueResumeSemanticsTarget({
+    super.key,
+    required this.scope,
+    required this.generation,
+    required this.enabled,
+    required this.label,
+    required this.onTap,
+    this.onLongPress,
+    required this.child,
+  });
+
+  final String? scope;
+  final int? generation;
+  final bool enabled;
+  final String label;
+  final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
+  final Widget child;
+
+  @override
+  State<QueueResumeSemanticsTarget> createState() =>
+      _QueueResumeSemanticsTargetState();
+}
+
+class _QueueResumeSemanticsTargetState
+    extends State<QueueResumeSemanticsTarget> {
+  final GlobalKey _childKey = GlobalKey();
+
+  @override
+  Widget build(BuildContext context) {
+    final semanticKey = widget.scope == null && widget.generation == null
+        ? null
+        : ValueKey<(String?, int?)>((widget.scope, widget.generation));
+    return Semantics(
+      key: semanticKey,
+      container: true,
+      button: true,
+      enabled: widget.enabled,
+      label: widget.label,
+      onTap: widget.onTap,
+      onLongPress: widget.onLongPress,
+      excludeSemantics: true,
+      child: KeyedSubtree(key: _childKey, child: widget.child),
+    );
   }
 }

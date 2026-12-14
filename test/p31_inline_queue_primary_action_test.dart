@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui' show Tristate;
+import 'dart:ui' show SemanticsActionEvent, Tristate;
 
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/chat_composer.dart';
@@ -13,6 +13,7 @@ import 'package:agentkib_remote/core/providers.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/l10n/app_localizations.dart';
 import 'package:agentkib_remote/ui/app_theme.dart';
+import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
@@ -3501,51 +3502,538 @@ void main() {
       );
     }
 
+    Future<({_P31Client client, Finder target, bool withSchedule})>
+    openEntryPoint(
+      WidgetTester tester, {
+      required String entry,
+      required TargetPlatform platform,
+    }) async {
+      final isSlotReadOnly = entry == 'slot-b-readonly';
+      final isSlotWriterLock = entry == 'slot-b-writer-lock';
+      final isDockSchedule = entry == 'dock-with-schedule';
+      final isDockNoSchedule = entry == 'dock-no-schedule';
+      final stopPausesQueue = !(isDockSchedule || isDockNoSchedule);
+      final withSchedule = !isDockNoSchedule;
+      final env = await openSession(
+        tester,
+        platform: platform,
+        agent: 'claude-code',
+        executionMode: 'claude-managed',
+        stopPausesQueue: stopPausesQueue,
+        queuePaused: true,
+        queueReason: 'cancelled',
+        deviceOverrides: isSlotReadOnly
+            ? const {'send': false, 'advancedControl': true}
+            : null,
+        live: LiveState.fromJson({
+          ...idleLive(12).json,
+          'executionMode': 'claude-managed',
+          if (isSlotWriterLock) 'status': 'outcome-unknown',
+          'sendEnabled': !(isSlotReadOnly || isSlotWriterLock),
+          if (withSchedule)
+            'schedule': {'paused': true, 'reason': 'cancelled', 'revision': 3},
+        }),
+      );
+      final target = switch (entry) {
+        'composer-resume' => composerResume,
+        'slot-b-readonly' ||
+        'slot-b-writer-lock' => find.byKey(const ValueKey('slot-b-queue-resume')),
+        _ => dockResume,
+      };
+      expect(target, findsOneWidget, reason: '$entry/$platform');
+      return (client: env.client, target: target, withSchedule: withSchedule);
+    }
+
+    const allFiveEntries = [
+      'composer-resume',
+      'slot-b-readonly',
+      'slot-b-writer-lock',
+      'dock-with-schedule',
+      'dock-no-schedule',
+    ];
+
     testWidgets(
       'independent SemanticsAction.tap on freshly painted batch 2 succeeds '
-      'consistently across composer, Slot B, and legacy QueueDock even while '
-      'an old touch pointer from batch 1 is still held down',
+      'across all five entries while a batch-1 pointer is held down, and '
+      'delayed batch-1 SemanticsActionEvent is ignored',
       (tester) async {
-        final env = await openSession(
-          tester,
-          agent: 'claude-code',
-          executionMode: 'claude-managed',
-          stopPausesQueue: true,
-          queuePaused: true,
-          queueReason: 'cancelled',
-          live: LiveState.fromJson({
-            ...idleLive(12).json,
-            'executionMode': 'claude-managed',
-            'sendEnabled': true,
-            'schedule': {'paused': true, 'reason': 'cancelled', 'revision': 3},
-          }),
-        );
-        final finger = await tester.startGesture(
-          tester.getCenter(composerResume),
-        );
-        await tester.pump(const Duration(milliseconds: 40));
+        for (final entry in allFiveEntries) {
+          final opened = await openEntryPoint(
+            tester,
+            entry: entry,
+            platform: TargetPlatform.iOS,
+          );
+          final semantics = tester.ensureSemantics();
+          try {
+            final node12 = tester.getSemantics(opened.target);
+            final staleEvent = SemanticsActionEvent(
+              type: SemanticsAction.tap,
+              viewId: tester.view.viewId,
+              nodeId: node12.id,
+            );
+            final finger = await tester.startGesture(
+              tester.getCenter(opened.target),
+            );
+            await tester.pump(const Duration(milliseconds: 40));
 
-        pushLegacyBatch1Ended(env.client, withSchedule: true, useReady: true);
-        await tester.idle();
-        pushLegacyBatch2Paused(env.client, withSchedule: true, useReady: true);
-        await tester.idle();
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 50));
+            opened.client.queueItems = [];
+            opened.client.queuePaused = false;
+            opened.client.queueReason = null;
+            opened.client.state = opened.client.state.merge({
+              'revision': 13,
+              if (opened.withSchedule)
+                'schedule': {'paused': false, 'reason': null, 'revision': 4},
+            });
+            opened.client.emitState();
+            opened.client.invalidateQueue();
+            await tester.idle();
 
-        final semantics = tester.ensureSemantics();
+            opened.client.queueItems = [
+              {'id': 'q-new', 'text': 'New item', 'status': 'pending'},
+            ];
+            opened.client.queuePaused = true;
+            opened.client.queueReason = 'cancelled';
+            opened.client.state = opened.client.state.merge({
+              'revision': 14,
+              if (opened.withSchedule)
+                'schedule': {
+                  'paused': true,
+                  'reason': 'cancelled',
+                  'revision': 5,
+                },
+            });
+            opened.client.emitState();
+            opened.client.invalidateQueue();
+            await tester.idle();
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 50));
+
+            // Delayed batch-1 semantics event must be discarded.
+            tester.binding.platformDispatcher.onSemanticsActionEvent!(
+              staleEvent,
+            );
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 50));
+            expect(
+              opened.client.dispatched,
+              isEmpty,
+              reason: '$entry: stale batch-1 SemanticsActionEvent must not dispatch',
+            );
+
+            // Fresh batch-2 semantics event succeeds even while old finger is down.
+            final node14 = tester.getSemantics(opened.target);
+            expect(
+              node14.id,
+              isNot(node12.id),
+              reason: '$entry: SemanticsNode.id must rotate across pause batches',
+            );
+            tester.binding.platformDispatcher.onSemanticsActionEvent!(
+              SemanticsActionEvent(
+                type: SemanticsAction.tap,
+                viewId: tester.view.viewId,
+                nodeId: node14.id,
+              ),
+            );
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 50));
+            expect(
+              opened.client.dispatched,
+              [('queue-resume', 14, 'claude-code')],
+              reason: '$entry: fresh batch-2 SemanticsActionEvent dispatches once',
+            );
+
+            await finger.up();
+            await tester.pump();
+            expect(opened.client.dispatched.length, 1, reason: entry);
+          } finally {
+            semantics.dispose();
+          }
+        }
+      },
+    );
+
+    for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+      for (final entry in allFiveEntries) {
+        testWidgets(
+          'delayed platform SemanticsActionEvent from batch 1 is dropped after '
+          'batch 2 paints, while same-batch revision bump keeps node ID '
+          '($platform, $entry)',
+          (tester) async {
+            debugDefaultTargetPlatformOverride = platform;
+            try {
+              final opened = await openEntryPoint(
+                tester,
+                entry: entry,
+                platform: platform,
+              );
+            final semantics = tester.ensureSemantics();
+            try {
+              final node12 = tester.getSemantics(opened.target);
+              final staleEvent = SemanticsActionEvent(
+                type: SemanticsAction.tap,
+                viewId: tester.view.viewId,
+                nodeId: node12.id,
+              );
+
+              // Same-batch revision bump (12 -> 14 without pause ending) keeps
+              // the SemanticsNode ID stable and dispatches latest revision.
+              opened.client.state = opened.client.state.merge({'revision': 14});
+              opened.client.emitState();
+              opened.client.invalidateQueue();
+              await tester.idle();
+              await tester.pump();
+              await tester.pump(const Duration(milliseconds: 50));
+              final sameBatchNode = tester.getSemantics(opened.target);
+              expect(
+                sameBatchNode.id,
+                node12.id,
+                reason: '$platform/$entry: same-batch bump keeps node ID stable',
+              );
+
+              // Now confirm batch 1 ended (15) -> batch 2 paused (16) without
+              // painting intermediate empty frame.
+              opened.client.queueItems = [];
+              opened.client.queuePaused = false;
+              opened.client.queueReason = null;
+              opened.client.state = opened.client.state.merge({
+                'revision': 15,
+                if (opened.withSchedule)
+                  'schedule': {'paused': false, 'reason': null, 'revision': 4},
+              });
+              opened.client.emitState();
+              opened.client.invalidateQueue();
+              await tester.idle();
+
+              opened.client.queueItems = [
+                {'id': 'q-new', 'text': 'New item', 'status': 'pending'},
+              ];
+              opened.client.queuePaused = true;
+              opened.client.queueReason = 'cancelled';
+              opened.client.state = opened.client.state.merge({
+                'revision': 16,
+                if (opened.withSchedule)
+                  'schedule': {
+                    'paused': true,
+                    'reason': 'cancelled',
+                    'revision': 5,
+                  },
+              });
+              opened.client.emitState();
+              opened.client.invalidateQueue();
+              await tester.idle();
+              await tester.pump();
+              await tester.pump(const Duration(milliseconds: 50));
+              expect(find.text('New item'), findsOneWidget);
+
+              final node16 = tester.getSemantics(opened.target);
+              expect(node16.id, isNot(node12.id));
+              expect(
+                node16.getSemanticsData().hasAction(SemanticsAction.tap),
+                isTrue,
+              );
+
+              // Delivering the stale batch-1 platform event must dispatch nothing.
+              tester.binding.platformDispatcher.onSemanticsActionEvent!(
+                staleEvent,
+              );
+              await tester.pump();
+              await tester.pump(const Duration(milliseconds: 50));
+              expect(opened.client.dispatched, isEmpty);
+
+              // Fresh event for batch 2's new node ID dispatches 16 once.
+              tester.binding.platformDispatcher.onSemanticsActionEvent!(
+                SemanticsActionEvent(
+                  type: SemanticsAction.tap,
+                  viewId: tester.view.viewId,
+                  nodeId: node16.id,
+                ),
+              );
+              await tester.pump();
+              await tester.pump(const Duration(milliseconds: 50));
+              expect(opened.client.dispatched, [
+                ('queue-resume', 16, 'claude-code'),
+              ]);
+            } finally {
+              semantics.dispose();
+            }
+            } finally {
+              debugDefaultTargetPlatformOverride = null;
+            }
+          },
+        );
+      }
+    }
+
+    for (final entry in allFiveEntries) {
+      for (final key in const [
+        LogicalKeyboardKey.select,
+        LogicalKeyboardKey.gameButtonA,
+      ]) {
+        testWidgets(
+          'Android ${key.debugName} KeyRepeatEvent across batches never '
+          'dispatches new batch while fresh press succeeds ($entry)',
+          (tester) async {
+            debugDefaultTargetPlatformOverride = TargetPlatform.android;
+            try {
+              final opened = await openEntryPoint(
+                tester,
+                entry: entry,
+                platform: TargetPlatform.android,
+              );
+
+            // Navigate to the resume entry via natural keyboard traversal.
+            var focused = false;
+            if (entry == 'composer-resume') {
+              await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+              await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+              await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+              await tester.pump();
+              focused = focusIsInside(tester, opened.target);
+            } else {
+              for (var i = 0; i < 15; i++) {
+                await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+                await tester.pump();
+                if (focusIsInside(tester, opened.target)) {
+                  focused = true;
+                  break;
+                }
+              }
+            }
+            expect(focused, isTrue, reason: '$entry/${key.debugName}: focus');
+
+            // 1) Initial down dispatches batch 1 (revision 12).
+            await tester.sendKeyDownEvent(key);
+            await tester.idle();
+            expect(opened.client.dispatched, [
+              ('queue-resume', 12, 'claude-code'),
+            ]);
+
+            // Keep key held across batch 1 end (13) -> batch 2 pause (14).
+            final isWriterLock = entry == 'slot-b-writer-lock';
+            opened.client.queueItems = [];
+            opened.client.queuePaused = false;
+            opened.client.queueReason = null;
+            opened.client.state = opened.client.state.merge({
+              'status': isWriterLock ? 'outcome-unknown' : 'idle',
+              'stopEnabled': false,
+              'turnId': null,
+              'revision': 13,
+              if (opened.withSchedule)
+                'schedule': {'paused': false, 'reason': null, 'revision': 4},
+            });
+            opened.client.emitState();
+            opened.client.invalidateQueue();
+            await tester.idle();
+
+            opened.client.queueItems = [
+              {'id': 'q-new', 'text': 'New item', 'status': 'pending'},
+            ];
+            opened.client.queuePaused = true;
+            opened.client.queueReason = 'cancelled';
+            opened.client.state = opened.client.state.merge({
+              'status': isWriterLock ? 'outcome-unknown' : 'idle',
+              'stopEnabled': false,
+              'turnId': null,
+              'revision': 14,
+              if (opened.withSchedule)
+                'schedule': {
+                  'paused': true,
+                  'reason': 'cancelled',
+                  'revision': 5,
+                },
+            });
+            opened.client.emitState();
+            opened.client.invalidateQueue();
+            await tester.idle();
+
+            await tester.pump(const Duration(milliseconds: 16));
+            await tester.pump(const Duration(milliseconds: 35));
+            await tester.pump(const Duration(milliseconds: 520));
+            expect(find.text('New item'), findsOneWidget);
+            expect(
+              focusIsInside(tester, opened.target),
+              isTrue,
+              reason: '$entry/${key.debugName}: button retains focus across swap',
+            );
+
+            // Repeat and key-up of held key must NOT dispatch batch 2 (14).
+            await tester.sendKeyRepeatEvent(key);
+            await tester.pump();
+            await tester.sendKeyUpEvent(key);
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 50));
+            expect(opened.client.dispatched, [
+              ('queue-resume', 12, 'claude-code'),
+            ]);
+
+            // Fresh press after release dispatches batch 2 (14) once.
+            await tester.sendKeyEvent(key);
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 50));
+            expect(opened.client.dispatched, [
+              ('queue-resume', 12, 'claude-code'),
+              ('queue-resume', 14, 'claude-code'),
+            ]);
+            } finally {
+              debugDefaultTargetPlatformOverride = null;
+            }
+          },
+        );
+      }
+    }
+
+    testWidgets(
+      'Android Select/GameButtonA respect stale-frame repeat, 800ms cooling, '
+      'and empty TextField; iOS does not bind them as activation keys',
+      (tester) async {
+        // 1) Android: stale-frame first down + paint + repeat -> 0 dispatches;
+        //    800ms cooling after stop -> repeat blocked, fresh press after 800ms succeeds.
+        debugDefaultTargetPlatformOverride = TargetPlatform.android;
         try {
-          final node = tester.getSemantics(composerResume);
-          tester.semantics.tap(find.semantics.byLabel(node.label));
-        } finally {
-          semantics.dispose();
+        for (final key in const [
+          LogicalKeyboardKey.select,
+          LogicalKeyboardKey.gameButtonA,
+        ]) {
+          final env = await openSession(
+            tester,
+            platform: TargetPlatform.android,
+            agent: 'claude-code',
+            executionMode: 'claude-managed',
+            stopPausesQueue: true,
+            queuePaused: false,
+            live: LiveState.fromJson({
+              ...idleLive(12).json,
+              'status': 'running',
+              'executionMode': 'claude-managed',
+              'sendEnabled': false,
+              'stopEnabled': true,
+              'turnId': 'turn-android-key',
+            }),
+          );
+          final stopFinder = find.byKey(const ValueKey('composer-stop'));
+          tester.widget<ComposerCircleButton>(stopFinder).focusNode!
+              .requestFocus();
+          await tester.pump();
+
+          await tester.sendKeyDownEvent(key);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 50));
+          expect(env.client.stopCalls, 1);
+          expect(composerResume, findsOneWidget);
+
+          // Repeat during 800ms cooling and after 800ms while still held -> 0 dispatches.
+          await tester.sendKeyRepeatEvent(key);
+          await tester.pump(const Duration(milliseconds: 800));
+          await tester.sendKeyRepeatEvent(key);
+          await tester.sendKeyUpEvent(key);
+          await tester.pump();
+          expect(env.client.dispatched, isEmpty);
+
+          // Empty TextField focused: key must not trigger resume.
+          await tester.tap(find.byType(TextField));
+          await tester.pump();
+          await tester.sendKeyEvent(key);
+          await tester.pump();
+          expect(env.client.dispatched, isEmpty);
+
+          // Fresh press on focused ▶ after 800ms dispatches once.
+          tester.widget<ComposerCircleButton>(composerResume).focusNode!
+              .requestFocus();
+          await tester.pump();
+          await tester.sendKeyEvent(key);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 50));
+          expect(env.client.dispatched, [('queue-resume', 13, 'claude-code')]);
+          // Stale-frame first press after rev 14 arrived unrepainted, followed by
+          // repaint and repeat -> still 0 dispatches; fresh press dispatches once.
+          final staleOpened = await openEntryPoint(
+            tester,
+            entry: 'composer-resume',
+            platform: TargetPlatform.android,
+          );
+          tester.widget<ComposerCircleButton>(composerResume).focusNode!
+              .requestFocus();
+          await tester.pump();
+          staleOpened.client.queueItems = [];
+          staleOpened.client.queuePaused = false;
+          staleOpened.client.queueReason = null;
+          staleOpened.client.state = staleOpened.client.state.merge({
+            'revision': 13,
+            'schedule': {'paused': false, 'reason': null, 'revision': 4},
+          });
+          staleOpened.client.emitState();
+          staleOpened.client.invalidateQueue();
+          await tester.idle();
+          staleOpened.client.queueItems = [
+            {'id': 'q-new', 'text': 'New item', 'status': 'pending'},
+          ];
+          staleOpened.client.queuePaused = true;
+          staleOpened.client.queueReason = 'cancelled';
+          staleOpened.client.state = staleOpened.client.state.merge({
+            'revision': 14,
+            'schedule': {'paused': true, 'reason': 'cancelled', 'revision': 5},
+          });
+          staleOpened.client.emitState();
+          staleOpened.client.invalidateQueue();
+          await tester.idle();
+
+          await tester.sendKeyDownEvent(key);
+          await tester.idle();
+          expect(staleOpened.client.dispatched, isEmpty);
+          await tester.pump(const Duration(milliseconds: 16));
+          await tester.pump(const Duration(milliseconds: 35));
+          await tester.pump(const Duration(milliseconds: 520));
+          await tester.sendKeyRepeatEvent(key);
+          await tester.sendKeyUpEvent(key);
+          await tester.pump();
+          expect(staleOpened.client.dispatched, isEmpty);
+
+          await tester.sendKeyEvent(key);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 50));
+          expect(staleOpened.client.dispatched, [
+            ('queue-resume', 14, 'claude-code'),
+          ]);
+        }
+
+        // 2) iOS: Select and GameButtonA are NOT default activation keys.
+        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+        final iosOpened = await openEntryPoint(
+          tester,
+          entry: 'composer-resume',
+          platform: TargetPlatform.iOS,
+        );
+        final iosFocus = tester
+            .widget<ComposerCircleButton>(composerResume)
+            .focusNode!;
+        iosFocus.requestFocus();
+        await tester.pump();
+        for (final (physical, logical) in const [
+          (PhysicalKeyboardKey.select, LogicalKeyboardKey.select),
+          (PhysicalKeyboardKey.gameButtonA, LogicalKeyboardKey.gameButtonA),
+        ]) {
+          final result = iosFocus.onKeyEvent!(
+            iosFocus,
+            KeyDownEvent(
+              physicalKey: physical,
+              logicalKey: logical,
+              timeStamp: Duration.zero,
+            ),
+          );
+          expect(result, KeyEventResult.ignored);
         }
         await tester.pump();
-        await tester.pump(const Duration(milliseconds: 50));
-        expect(env.client.dispatched, [('queue-resume', 14, 'claude-code')]);
+        expect(iosOpened.client.dispatched, isEmpty);
 
-        await finger.up();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pump();
-        expect(env.client.dispatched.length, 1);
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(iosOpened.client.dispatched, [
+          ('queue-resume', 12, 'claude-code'),
+        ]);
+        } finally {
+          debugDefaultTargetPlatformOverride = null;
+        }
       },
     );
   });

@@ -809,6 +809,8 @@ class _ChatComposerState extends State<ChatComposer>
           borderSide: palette.borderSide,
           guardRingProgress: progress,
           guardRingColor: showRing ? palette.ring : null,
+          semanticsScope: composer.sessionKey,
+          semanticsGeneration: composer.displayedResumeGeneration,
           onPressed: _isResumeReady ? _triggerResume : null,
           onSemanticTap: _isResumeReady
               ? () => _triggerResume(fromPointer: false)
@@ -870,6 +872,8 @@ class ComposerCircleButton extends StatelessWidget {
     this.guardRingProgress,
     this.guardRingColor,
     this.focusNode,
+    this.semanticsScope,
+    this.semanticsGeneration,
     this.onPressed,
     this.onSemanticTap,
     this.onLongPress,
@@ -887,6 +891,8 @@ class ComposerCircleButton extends StatelessWidget {
   final double? guardRingProgress;
   final Color? guardRingColor;
   final FocusNode? focusNode;
+  final String? semanticsScope;
+  final int? semanticsGeneration;
   final VoidCallback? onPressed;
   final VoidCallback? onSemanticTap;
   final VoidCallback? onLongPress;
@@ -933,13 +939,13 @@ class ComposerCircleButton extends StatelessWidget {
         child: Center(child: glyph),
       ),
     );
-    return Semantics(
-      button: true,
+    return QueueResumeSemanticsTarget(
+      scope: semanticsScope,
+      generation: semanticsGeneration,
       enabled: enabled,
       label: semanticLabel,
       onTap: onSemanticTap ?? onPressed,
       onLongPress: onLongPress,
-      excludeSemantics: true,
       child: InkResponse(
         focusNode: focusNode,
         onTap: onPressed,

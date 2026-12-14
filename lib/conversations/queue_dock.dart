@@ -186,28 +186,27 @@ class _QueueDockState extends State<QueueDock> {
           onPressed: () => controls.load(capabilities: false),
         )
       else if (showResume)
-        Semantics(
-          container: true,
-          button: true,
-          enabled: resumeEnabled,
-          label: s.resumeQueue,
-          onTap: resumeEnabled
-              ? () => _activateResume(fromPointer: false)
-              : null,
-          excludeSemantics: true,
-          child: Listener(
-            behavior: HitTestBehavior.translucent,
-            onPointerDown: (event) => _resumeGuard.handlePointerDown(
-              event,
-              ready: resumeEnabled,
-              displayedGeneration: resumeDisplayedGeneration,
-              liveGeneration: resumeLiveGeneration?.call(),
-            ),
-            onPointerUp: (event) => _resumeGuard.handlePointerUp(
-              event,
-              liveGeneration: resumeLiveGeneration?.call(),
-            ),
-            onPointerCancel: _resumeGuard.handlePointerCancel,
+        Listener(
+          behavior: HitTestBehavior.translucent,
+          onPointerDown: (event) => _resumeGuard.handlePointerDown(
+            event,
+            ready: resumeEnabled,
+            displayedGeneration: resumeDisplayedGeneration,
+            liveGeneration: resumeLiveGeneration?.call(),
+          ),
+          onPointerUp: (event) => _resumeGuard.handlePointerUp(
+            event,
+            liveGeneration: resumeLiveGeneration?.call(),
+          ),
+          onPointerCancel: _resumeGuard.handlePointerCancel,
+          child: QueueResumeSemanticsTarget(
+            scope: scheduleResume?.guardScope ?? controls.c.session.id,
+            generation: resumeDisplayedGeneration,
+            enabled: resumeEnabled,
+            label: s.resumeQueue,
+            onTap: resumeEnabled
+                ? () => _activateResume(fromPointer: false)
+                : null,
             child: _queueDockAction(
               context,
               key: const ValueKey('queue-dock-resume'),

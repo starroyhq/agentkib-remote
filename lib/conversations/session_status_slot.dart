@@ -591,26 +591,25 @@ class _SlotActionButtonState extends State<_SlotActionButton> {
       ),
     );
 
-    return Semantics(
-      container: true,
-      button: true,
-      enabled: enabled,
-      label: action.label,
-      onTap: enabled ? () => _activate(fromPointer: false) : null,
-      excludeSemantics: true,
-      child: Listener(
-        behavior: HitTestBehavior.translucent,
-        onPointerDown: (event) => _guard.handlePointerDown(
-          event,
-          ready: enabled,
-          displayedGeneration: action.displayedGeneration,
-          liveGeneration: action.liveGeneration?.call(),
-        ),
-        onPointerUp: (event) => _guard.handlePointerUp(
-          event,
-          liveGeneration: action.liveGeneration?.call(),
-        ),
-        onPointerCancel: _guard.handlePointerCancel,
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (event) => _guard.handlePointerDown(
+        event,
+        ready: enabled,
+        displayedGeneration: action.displayedGeneration,
+        liveGeneration: action.liveGeneration?.call(),
+      ),
+      onPointerUp: (event) => _guard.handlePointerUp(
+        event,
+        liveGeneration: action.liveGeneration?.call(),
+      ),
+      onPointerCancel: _guard.handlePointerCancel,
+      child: QueueResumeSemanticsTarget(
+        scope: action.guardScope,
+        generation: action.displayedGeneration,
+        enabled: enabled,
+        label: action.label,
+        onTap: enabled ? () => _activate(fromPointer: false) : null,
         child: InkWell(
           key: action.key,
           focusNode: _focusNode,
