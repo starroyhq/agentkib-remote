@@ -49,11 +49,13 @@ void main() {
         ),
       ),
     );
+    expect(find.byType(AppActivityIndicator), findsNothing);
     expect(find.byType(LiquidGlassActivityIndicator), findsNothing);
     await tester.pump(const Duration(milliseconds: 300));
 
-    final indicator = find.byType(LiquidGlassActivityIndicator);
+    final indicator = find.byType(AppActivityIndicator);
     expect(tester.getSize(indicator), const Size.square(18));
+    expect(find.byType(LiquidGlassActivityIndicator), findsNothing);
     expect(find.byType(UiKitView), findsNothing);
     expect(creations, isEmpty);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -72,9 +74,10 @@ void main() {
       ),
     );
 
-    final indicator = find.byType(LiquidGlassActivityIndicator);
+    final indicator = find.byType(AppActivityIndicator);
     expect(tester.getSize(indicator), const Size.square(14));
-    expect(tester.widget<LiquidGlassActivityIndicator>(indicator).color, color);
+    expect(tester.widget<AppActivityIndicator>(indicator).color, color);
+    expect(find.byType(LiquidGlassActivityIndicator), findsNothing);
     expect(find.byType(UiKitView), findsNothing);
     expect(creations, isEmpty);
   });

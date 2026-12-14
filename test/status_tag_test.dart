@@ -89,7 +89,15 @@ void main() {
   ) async {
     await pumpComponent(tester, const StatusTag(AppStatus.running));
     expect(find.byType(StatusMarkRing), findsOneWidget);
-    expect(tester.hasRunningAnimations, isTrue);
+    expect(tester.hasRunningAnimations, isFalse);
+    expect(StatusMarkClock.isRunning, isTrue);
+    final startStep = StatusMarkClock.phase.value;
+    await tester.pump(StatusMarkClock.stepInterval);
+    expect(
+      StatusMarkClock.phase.value,
+      (startStep + 1) % StatusMarkClock.stepsPerTurn,
+    );
+
     await pumpComponent(
       tester,
       const StatusTag(AppStatus.running),
@@ -97,9 +105,12 @@ void main() {
     );
     expect(find.byType(StatusMarkRing), findsOneWidget);
     expect(tester.hasRunningAnimations, isFalse);
+    expect(StatusMarkClock.isRunning, isFalse);
+
     await pumpComponent(tester, const StatusTag(AppStatus.completed));
     expect(find.byType(StatusMarkRing), findsNothing);
     expect(tester.hasRunningAnimations, isFalse);
+    expect(StatusMarkClock.isRunning, isFalse);
   });
 
   test('statuses map to the documented colour families', () {

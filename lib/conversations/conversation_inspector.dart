@@ -11,6 +11,7 @@ import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
 import '../ui/inspector_header.dart';
+import '../ui/motion_visibility.dart';
 import '../ui/tool_activity.dart';
 import 'advanced_screen.dart';
 import 'conversation_controller.dart';
@@ -111,20 +112,23 @@ class _ConversationInspectorState extends ConsumerState<ConversationInspector> {
                 padding: EdgeInsetsDirectional.only(
                   end: wide && controller != null ? width : 0,
                 ),
-                child: ExcludeFocus(
-                  excluding: modal,
-                  child: ExcludeSemantics(
+                child: MotionPauseScope(
+                  paused: modal,
+                  child: ExcludeFocus(
                     excluding: modal,
-                    child: LiquidGlassTheme(
-                      // Render the conversation under the barrier in Flutter.
-                      data: modal && glass.mode != LiquidGlassMode.opaque
-                          ? glass.copyWith(mode: LiquidGlassMode.fallback)
-                          : glass,
-                      child: ConversationInspectorNavigation._(
-                        available: wide,
-                        openFiles: () => _open(_Section.files),
-                        openDetails: () => _open(_Section.details),
-                        child: widget.child,
+                    child: ExcludeSemantics(
+                      excluding: modal,
+                      child: LiquidGlassTheme(
+                        // Render the conversation under the barrier in Flutter.
+                        data: modal && glass.mode != LiquidGlassMode.opaque
+                            ? glass.copyWith(mode: LiquidGlassMode.fallback)
+                            : glass,
+                        child: ConversationInspectorNavigation._(
+                          available: wide,
+                          openFiles: () => _open(_Section.files),
+                          openDetails: () => _open(_Section.details),
+                          child: widget.child,
+                        ),
                       ),
                     ),
                   ),
@@ -320,29 +324,32 @@ class _InspectorPaneState extends State<_InspectorPane> {
                                 ),
                         // Barriers of routes in this Navigator should only
                         // block semantics of pages in this pane.
-                        child: Semantics(
-                          container: true,
-                          explicitChildNodes: true,
-                          child: Navigator(
-                            key: ValueKey(section),
-                            onGenerateRoute: (_) => MaterialPageRoute<void>(
-                              builder: (context) => switch (section) {
-                                _Section.files => FilesScreen(
-                                  host: controller.host,
-                                  workspaceId: controller.session.workspaceId,
-                                  sessionId: controller.session.id,
-                                  openDirectory: true,
-                                ),
-                                _Section.tools => Scaffold(
-                                  appBar: InspectorHeaderScope.maybeBuild(
-                                    context,
+                        child: MotionPauseScope(
+                          paused: ModalRoute.isCurrentOf(context) == false,
+                          child: Semantics(
+                            container: true,
+                            explicitChildNodes: true,
+                            child: Navigator(
+                              key: ValueKey(section),
+                              onGenerateRoute: (_) => MaterialPageRoute<void>(
+                                builder: (context) => switch (section) {
+                                  _Section.files => FilesScreen(
+                                    host: controller.host,
+                                    workspaceId: controller.session.workspaceId,
+                                    sessionId: controller.session.id,
+                                    openDirectory: true,
                                   ),
-                                  body: _InspectorTools(controller),
-                                ),
-                                _Section.details => AdvancedScreen(
-                                  controller: controller,
-                                ),
-                              },
+                                  _Section.tools => Scaffold(
+                                    appBar: InspectorHeaderScope.maybeBuild(
+                                      context,
+                                    ),
+                                    body: _InspectorTools(controller),
+                                  ),
+                                  _Section.details => AdvancedScreen(
+                                    controller: controller,
+                                  ),
+                                },
+                              ),
                             ),
                           ),
                         ),

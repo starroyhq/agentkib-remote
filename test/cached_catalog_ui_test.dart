@@ -8,6 +8,7 @@ import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/inbox/inbox_controller.dart';
 import 'package:agentkib_remote/inbox/inbox_screen.dart';
 import 'package:agentkib_remote/search/search_screen.dart';
+import 'package:agentkib_remote/ui/activity_indicator.dart';
 import 'package:agentkib_remote/ui/common.dart';
 import 'package:agentkib_remote/ui/computer_switcher.dart';
 import 'package:agentkib_remote/ui/session_row.dart';
@@ -366,7 +367,7 @@ void main() {
     expect(find.byType(LinearProgressIndicator), findsNothing);
     expect(find.byType(DelayedSpinner), findsOneWidget);
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.byType(LiquidGlassActivityIndicator), findsOneWidget);
+    expect(find.byType(AppActivityIndicator), findsOneWidget);
   });
 
   testWidgets('explicit authorization failure hides cached conversations', (
@@ -430,9 +431,9 @@ void main() {
       expect(find.text('All caught up'), findsNothing);
       expect(find.byType(LinearProgressIndicator), findsNothing);
       // DelayedSpinner waits 300ms before showing the adaptive spinner.
-      expect(find.byType(LiquidGlassActivityIndicator), findsNothing);
+      expect(find.byType(AppActivityIndicator), findsNothing);
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.byType(LiquidGlassActivityIndicator), findsOneWidget);
+      expect(find.byType(AppActivityIndicator), findsOneWidget);
 
       router.go('/sessions');
       await tester.pump();

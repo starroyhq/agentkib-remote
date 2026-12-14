@@ -6,9 +6,9 @@ import 'package:agentkib_remote/conversations/conversation_controller.dart';
 import 'package:agentkib_remote/conversations/conversation_state_store.dart';
 import 'package:agentkib_remote/core/strings.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
+import 'package:agentkib_remote/ui/activity_indicator.dart';
 import 'package:agentkib_remote/ui/pickers.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -462,7 +462,7 @@ void main() {
     expect(
       find.descendant(
         of: find.byKey(const ValueKey('message-send-spinner')),
-        matching: find.byType(LiquidGlassActivityIndicator),
+        matching: find.byType(AppActivityIndicator),
       ),
       findsOneWidget,
     );

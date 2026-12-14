@@ -10,6 +10,7 @@ import 'package:agentkib_remote/hosts/computers_screen.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/inbox/inbox_controller.dart';
 import 'package:agentkib_remote/inbox/inbox_screen.dart';
+import 'package:agentkib_remote/ui/activity_indicator.dart';
 import 'package:agentkib_remote/ui/app_theme.dart';
 import 'package:agentkib_remote/ui/common.dart';
 import 'package:agentkib_remote/ui/computer_row.dart';
@@ -177,6 +178,7 @@ void _expectQuiet(WidgetTester tester) {
   expect(find.byType(LinearProgressIndicator), findsNothing);
   expect(find.byType(CircularProgressIndicator), findsNothing);
   expect(find.byType(CupertinoActivityIndicator), findsNothing);
+  expect(find.byType(AppActivityIndicator), findsNothing);
   expect(find.byType(LiquidGlassActivityIndicator), findsNothing);
   expect(find.byType(ErrorNotice), findsNothing);
   expect(find.byType(SnackBar), findsNothing);
@@ -396,6 +398,7 @@ void main() {
     expect(find.byType(LinearProgressIndicator), findsNothing);
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.byType(CupertinoActivityIndicator), findsOneWidget);
+    expect(find.byType(AppActivityIndicator), findsNothing);
     expect(find.byType(LiquidGlassActivityIndicator), findsNothing);
     expect(find.byType(CircularProgressIndicator), findsNothing);
     expect(tester.getTopLeft(item), position);
@@ -416,12 +419,14 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
       expect(host.busy, isTrue);
       expect(find.byType(RefreshProgressIndicator), findsOneWidget);
+      expect(find.byType(AppActivityIndicator), findsNothing);
       expect(find.byType(LiquidGlassActivityIndicator), findsNothing);
 
       gate.completeError(const ApiException('network_unknown'));
       await tester.pumpAndSettle();
       expect(host.busy, isFalse);
       expect(find.byType(RefreshProgressIndicator), findsNothing);
+      expect(find.byType(AppActivityIndicator), findsNothing);
       expect(find.byType(LiquidGlassActivityIndicator), findsNothing);
       expect(find.byType(ErrorNotice), findsOneWidget);
       expect(find.text('Approve the build'), findsOneWidget);
@@ -442,11 +447,11 @@ void main() {
       name: 'Studio',
     );
     await _mount(tester, host, settle: false);
-    // U44: quiet under 300ms, native LiquidGlassActivityIndicator at 300ms.
+    // U44: quiet under 300ms, stepped AppActivityIndicator at 300ms.
     expect(find.byType(LinearProgressIndicator), findsNothing);
-    expect(find.byType(LiquidGlassActivityIndicator), findsNothing);
+    expect(find.byType(AppActivityIndicator), findsNothing);
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.byType(LiquidGlassActivityIndicator), findsOneWidget);
+    expect(find.byType(AppActivityIndicator), findsOneWidget);
     expect(find.text('Approve the build'), findsNothing);
     expect(find.byKey(const ValueKey('inbox-all-clear')), findsNothing);
 

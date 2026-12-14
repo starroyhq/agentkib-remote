@@ -1,11 +1,15 @@
+import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
 import '../core/strings.dart';
 import 'app_theme.dart';
+import 'motion_visibility.dart';
 import 'tokens.dart';
+
+export 'motion_visibility.dart' show reduceMotionOf;
 
 /// A status that a row, card or strip reports. Colour never stands alone:
 /// every status has a label, and [StatusTag] always shows it.
@@ -38,12 +42,6 @@ enum AppStatus {
   }
 }
 
-/// Whether moving decorations should hold still: the app preference and the
-/// system setting both count.
-bool reduceMotionOf(BuildContext context) =>
-    LiquidGlassTheme.of(context).reduceMotion ||
-    MediaQuery.disableAnimationsOf(context);
-
 /// The mark before a status label: a dot, or a turning ring for work in
 /// progress. The ring holds still when motion is reduced.
 class StatusMark extends StatelessWidget {
@@ -73,11 +71,89 @@ class StatusMark extends StatelessWidget {
       dimension: ring,
       child: _Turning(
         still: reduceMotionOf(context),
-        // A three-quarter ring keeps one shape while it turns, drawn directly
-        // without a Material progress indicator.
-        child: StatusMarkRing(color: color, strokeWidth: ring / 6),
+        color: color,
+        strokeWidth: ring / 6,
       ),
     );
+  }
+}
+
+/// Shared low-frequency stepped phase clock for ambient spinning indicators
+/// ([StatusMark] rings and [AppActivityIndicator] spinners).
+///
+/// One timer drives all visible indicators across the app in unison at
+/// 12 steps per second (one 360-degree turn per second, within the 12-24 fps
+/// power budget), pauses synchronously whenever the app leaves
+/// [AppLifecycleState.resumed], and cancels immediately when no indicator is
+/// actively visible.
+abstract final class StatusMarkClock {
+  static const int stepsPerTurn = 12;
+  static const Duration stepInterval = Duration(microseconds: 83333);
+
+  static final _phase = ValueNotifier<int>(0);
+  static final _subscribers = <Object>{};
+  static final _lifecycleObserver = _ClockLifecycleObserver();
+  static bool _observingLifecycle = false;
+  static AppLifecycleState? _lifecycleState;
+  static Timer? _timer;
+
+  static ValueListenable<int> get phase => _phase;
+
+  @visibleForTesting
+  static int get activeCount => _subscribers.length;
+
+  @visibleForTesting
+  static bool get isRunning => _timer != null;
+
+  static bool get _lifecycleActive =>
+      _lifecycleState == null || _lifecycleState == AppLifecycleState.resumed;
+
+  static void subscribe(Object token) {
+    if (!_subscribers.add(token)) return;
+    if (!_observingLifecycle) {
+      _observingLifecycle = true;
+      _lifecycleState = WidgetsBinding.instance.lifecycleState;
+      WidgetsBinding.instance.addObserver(_lifecycleObserver);
+    }
+    _syncTimer();
+  }
+
+  static void unsubscribe(Object token) {
+    if (!_subscribers.remove(token)) return;
+    if (_subscribers.isEmpty) {
+      _stopTimer();
+      if (_observingLifecycle) {
+        _observingLifecycle = false;
+        WidgetsBinding.instance.removeObserver(_lifecycleObserver);
+      }
+    }
+  }
+
+  static void _onLifecycleChanged(AppLifecycleState state) {
+    _lifecycleState = state;
+    _syncTimer();
+  }
+
+  static void _syncTimer() {
+    if (_subscribers.isEmpty || !_lifecycleActive) {
+      _stopTimer();
+      return;
+    }
+    _timer ??= Timer.periodic(stepInterval, (_) {
+      _phase.value = (_phase.value + 1) % stepsPerTurn;
+    });
+  }
+
+  static void _stopTimer() {
+    _timer?.cancel();
+    _timer = null;
+  }
+}
+
+class _ClockLifecycleObserver with WidgetsBindingObserver {
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    StatusMarkClock._onLifecycleChanged(state);
   }
 }
 
@@ -87,14 +163,22 @@ class StatusMarkRing extends StatelessWidget {
     super.key,
     required this.color,
     required this.strokeWidth,
+    this.step,
   });
 
   final Color color;
   final double strokeWidth;
+  final ValueListenable<int>? step;
 
   @override
-  Widget build(BuildContext context) => CustomPaint(
-    painter: _StatusMarkRingPainter(color: color, strokeWidth: strokeWidth),
+  Widget build(BuildContext context) => RepaintBoundary(
+    child: CustomPaint(
+      painter: _StatusMarkRingPainter(
+        color: color,
+        strokeWidth: strokeWidth,
+        step: step,
+      ),
+    ),
   );
 }
 
@@ -102,10 +186,12 @@ class _StatusMarkRingPainter extends CustomPainter {
   const _StatusMarkRingPainter({
     required this.color,
     required this.strokeWidth,
-  });
+    this.step,
+  }) : super(repaint: step);
 
   final Color color;
   final double strokeWidth;
+  final ValueListenable<int>? step;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -115,9 +201,13 @@ class _StatusMarkRingPainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = strokeWidth
       ..strokeCap = StrokeCap.round;
+    final startAngle =
+        -math.pi / 2 +
+        ((step?.value ?? 0) % StatusMarkClock.stepsPerTurn) *
+            (2 * math.pi / StatusMarkClock.stepsPerTurn);
     canvas.drawArc(
       rect.deflate(strokeWidth / 2),
-      -math.pi / 2,
+      startAngle,
       math.pi * 1.5,
       false,
       paint,
@@ -126,51 +216,57 @@ class _StatusMarkRingPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_StatusMarkRingPainter oldDelegate) =>
-      oldDelegate.color != color || oldDelegate.strokeWidth != strokeWidth;
+      oldDelegate.color != color ||
+      oldDelegate.strokeWidth != strokeWidth ||
+      oldDelegate.step != step;
 }
 
-/// Turns [child] once a second unless [still].
+/// Drives a [StatusMarkRing] from [StatusMarkClock] only while visible,
+/// uncovered, in the foreground, and not in reduced-motion mode.
 class _Turning extends StatefulWidget {
-  const _Turning({required this.still, required this.child});
+  const _Turning({
+    required this.still,
+    required this.color,
+    required this.strokeWidth,
+  });
   final bool still;
-  final Widget child;
+  final Color color;
+  final double strokeWidth;
 
   @override
   State<_Turning> createState() => _TurningState();
 }
 
-class _TurningState extends State<_Turning>
-    with SingleTickerProviderStateMixin {
-  late final _turns = AnimationController(
-    vsync: this,
-    duration: const Duration(seconds: 1),
-  );
+class _TurningState extends State<_Turning> {
+  final _token = Object();
+  bool _subscribed = false;
 
-  @override
-  void initState() {
-    super.initState();
-    if (!widget.still) _turns.repeat();
-  }
-
-  @override
-  void didUpdateWidget(_Turning oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.still) {
-      _turns.stop();
-    } else if (!_turns.isAnimating) {
-      _turns.repeat();
+  void _sync(bool active) {
+    if (active == _subscribed) return;
+    _subscribed = active;
+    if (active) {
+      StatusMarkClock.subscribe(_token);
+    } else {
+      StatusMarkClock.unsubscribe(_token);
     }
   }
 
   @override
   void dispose() {
-    _turns.dispose();
+    _sync(false);
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) =>
-      RotationTransition(turns: _turns, child: widget.child);
+  Widget build(BuildContext context) => MotionVisibility(
+    enabled: !widget.still,
+    onActiveChanged: _sync,
+    builder: (context, active) => StatusMarkRing(
+      color: widget.color,
+      strokeWidth: widget.strokeWidth,
+      step: active ? StatusMarkClock.phase : null,
+    ),
+  );
 }
 
 /// A capsule with a status mark and its label, coloured by the status

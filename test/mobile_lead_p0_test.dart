@@ -8,10 +8,10 @@ import 'package:agentkib_remote/core/preferences.dart';
 import 'package:agentkib_remote/core/providers.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/l10n/app_localizations.dart';
+import 'package:agentkib_remote/ui/activity_indicator.dart';
 import 'package:agentkib_remote/ui/app_theme.dart';
 import 'package:agentkib_remote/ui/tool_activity.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -516,7 +516,7 @@ void main() {
         expect(
           find.descendant(
             of: find.byKey(const ValueKey('message-send-spinner')),
-            matching: find.byType(LiquidGlassActivityIndicator),
+            matching: find.byType(AppActivityIndicator),
           ),
           findsOneWidget,
         );

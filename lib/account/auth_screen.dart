@@ -15,6 +15,7 @@ import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
 import '../ui/common.dart';
 import '../ui/form_fields.dart';
+import '../ui/status_tag.dart' show reduceMotionOf;
 import '../ui/tokens.dart';
 import '../core/strings.dart';
 
@@ -252,7 +253,9 @@ class _AccountAuthenticationScreenState
         unawaited(
           Scrollable.ensureVisible(
             target,
-            duration: const Duration(milliseconds: 200),
+            duration: reduceMotionOf(target)
+                ? Duration.zero
+                : const Duration(milliseconds: 200),
             alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
           ),
         );

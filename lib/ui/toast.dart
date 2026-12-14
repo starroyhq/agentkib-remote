@@ -5,11 +5,11 @@ import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart
 
 import 'app_theme.dart';
 import 'duo_layout.dart';
+import 'motion_visibility.dart';
 import 'solid_surface.dart';
-import 'status_tag.dart';
 import 'tokens.dart';
 
-OverlayEntry? _shown;
+VoidCallback? _dismissShown;
 
 /// Shows [message] in a solid capsule below the top controls for a few
 /// seconds, such as "Connected to Studio" or "Copied". A newer toast
@@ -23,9 +23,20 @@ void showAppToast(
 }) {
   final overlay = Overlay.maybeOf(context, rootOverlay: true);
   if (overlay == null) return;
-  // A toast whose overlay went away is no longer mounted; leave it.
-  if (_shown case final previous? when previous.mounted) previous.remove();
+  // Share one single-shot dismissal gate between replacement and completion so
+  // an entry whose removal is already queued can never be removed twice, while
+  // still removing an inserted entry replaced before its first mount frame.
+  _dismissShown?.call();
   late final OverlayEntry entry;
+  var inserted = false;
+  var removed = false;
+  void dismiss() {
+    if (!inserted || removed) return;
+    removed = true;
+    if (identical(_dismissShown, dismiss)) _dismissShown = null;
+    entry.remove();
+  }
+
   entry = OverlayEntry(
     builder: (_) => LiquidGlassOverlayGuard(
       child: _Toast(
@@ -33,15 +44,13 @@ void showAppToast(
         icon: icon,
         success: success,
         duration: duration,
-        onDone: () {
-          if (identical(_shown, entry)) _shown = null;
-          if (entry.mounted) entry.remove();
-        },
+        onDone: dismiss,
       ),
     ),
   );
-  _shown = entry;
   overlay.insert(entry);
+  inserted = true;
+  _dismissShown = dismiss;
 }
 
 class _Toast extends StatefulWidget {
@@ -67,22 +76,65 @@ class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
     vsync: this,
     duration: const Duration(milliseconds: 220),
   );
+  late final _curve = CurvedAnimation(
+    parent: controller,
+    curve: Curves.easeOut,
+  );
   Timer? timer;
+  bool _started = false;
+  bool _exiting = false;
+  bool _finished = false;
 
-  @override
-  void initState() {
-    super.initState();
-    controller.forward();
-    timer = Timer(widget.duration, () async {
-      if (!mounted) return;
-      await controller.reverse();
-      widget.onDone();
+  void _finish() {
+    if (_finished) return;
+    _finished = true;
+    timer?.cancel();
+    timer = null;
+    if (mounted) widget.onDone();
+  }
+
+  void _beginExit() {
+    if (!mounted || _exiting || _finished) return;
+    _exiting = true;
+    if (reduceMotionOf(context)) {
+      _finish();
+      return;
+    }
+    controller.reverse().whenCompleteOrCancel(() {
+      if (!mounted || _finished) return;
+      scheduleMicrotask(_finish);
     });
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final still = reduceMotionOf(context);
+    if (!_started) {
+      _started = true;
+      if (still) {
+        controller.value = 1;
+      } else {
+        controller.forward();
+      }
+      timer = Timer(widget.duration, _beginExit);
+      return;
+    }
+    if (still) {
+      if (_exiting) {
+        if (controller.isAnimating) controller.stop();
+        scheduleMicrotask(_finish);
+      } else if (controller.isAnimating) {
+        controller.value = 1;
+      }
+    }
+  }
+
+  @override
   void dispose() {
+    _finished = true;
     timer?.cancel();
+    _curve.dispose();
     controller.dispose();
     super.dispose();
   }
@@ -91,7 +143,6 @@ class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
     final still = reduceMotionOf(context);
-    final curve = CurvedAnimation(parent: controller, curve: Curves.easeOut);
     final toast = AppSolidSurface(
       radius: AppRadius.xl,
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
@@ -137,18 +188,18 @@ class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
             child: Material(
               type: MaterialType.transparency,
               child: IgnorePointer(
-                child: FadeTransition(
-                  opacity: curve,
-                  child: still
-                      ? toast
-                      : SlideTransition(
+                child: still
+                    ? toast
+                    : FadeTransition(
+                        opacity: _curve,
+                        child: SlideTransition(
                           position: Tween(
                             begin: const Offset(0, -.4),
                             end: Offset.zero,
-                          ).animate(curve),
+                          ).animate(_curve),
                           child: toast,
                         ),
-                ),
+                      ),
               ),
             ),
           ),

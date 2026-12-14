@@ -493,7 +493,7 @@ class _ConversationStatusStripState extends State<ConversationStatusStrip>
         : status;
     // A zero-length AnimatedSize finishes inside its own layout, which Flutter
     // rejects; with reduced motion the band simply appears.
-    if (MediaQuery.disableAnimationsOf(context)) return band;
+    if (reduceMotionOf(context)) return band;
     return AnimatedSize(
       duration: const Duration(milliseconds: 180),
       curve: Curves.easeOut,

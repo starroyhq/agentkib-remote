@@ -6,6 +6,7 @@ import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart
 import '../core/strings.dart';
 import 'app_theme.dart';
 import 'duo_layout.dart';
+import 'motion_visibility.dart';
 import 'tokens.dart';
 
 bool usesSidebar(BuildContext context) {
@@ -216,23 +217,26 @@ class _AppSplitViewState extends State<AppSplitView> {
             Padding(
               key: const ValueKey('adaptive-detail'),
               padding: paneInsets(window, detailBounds),
-              child: ExcludeFocus(
-                excluding: overlay,
-                child: ExcludeSemantics(
+              child: MotionPauseScope(
+                paused: overlay,
+                child: ExcludeFocus(
                   excluding: overlay,
-                  child: LiquidGlassTheme(
-                    // Keep native controls beneath the overlay barrier in
-                    // Flutter so the floating sidebar and scrim stay above them.
-                    data: overlay && glass.mode != LiquidGlassMode.opaque
-                        ? glass.copyWith(mode: LiquidGlassMode.fallback)
-                        : glass,
-                    child: MediaQuery(
-                      data: paneMediaQuery(media, detailBounds),
-                      child: DuoRailScope(
-                        controller: _rail,
-                        active: duo.hasVerticalBar,
-                        showBack: !visible,
-                        child: widget.child,
+                  child: ExcludeSemantics(
+                    excluding: overlay,
+                    child: LiquidGlassTheme(
+                      // Keep native controls beneath the overlay barrier in
+                      // Flutter so the floating sidebar and scrim stay above them.
+                      data: overlay && glass.mode != LiquidGlassMode.opaque
+                          ? glass.copyWith(mode: LiquidGlassMode.fallback)
+                          : glass,
+                      child: MediaQuery(
+                        data: paneMediaQuery(media, detailBounds),
+                        child: DuoRailScope(
+                          controller: _rail,
+                          active: duo.hasVerticalBar,
+                          showBack: !visible,
+                          child: widget.child,
+                        ),
                       ),
                     ),
                   ),

@@ -8,9 +8,9 @@ import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/inbox/inbox_controller.dart';
 import 'package:agentkib_remote/inbox/inbox_screen.dart';
 import 'package:agentkib_remote/main.dart';
+import 'package:agentkib_remote/ui/activity_indicator.dart';
 import 'package:agentkib_remote/ui/sheets.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -1665,7 +1665,7 @@ void main() {
         expect(inbox.loading, isTrue);
         expect(inbox.statusUnconfirmed, isTrue);
         await tester.pump(const Duration(milliseconds: 300));
-        expect(find.byType(LiquidGlassActivityIndicator), findsOneWidget);
+        expect(find.byType(AppActivityIndicator), findsOneWidget);
         expect(find.byKey(const ValueKey('inbox-status')), findsNothing);
         expect(find.byKey(const ValueKey('inbox-all-clear')), findsNothing);
         client.liveGate!.complete();

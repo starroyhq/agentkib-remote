@@ -879,8 +879,7 @@ Future<T?> _showPaneDialog<T>({
   final localGlass = glass == LiquidGlassTheme.of(navigator.context)
       ? null
       : glass;
-  final reduceMotion =
-      glass.reduceMotion || MediaQuery.disableAnimationsOf(context);
+  final reduceMotion = reduceMotionOf(context);
   return navigator.push<T>(
     _PanePopupRoute<T>(
       builder: builder,
