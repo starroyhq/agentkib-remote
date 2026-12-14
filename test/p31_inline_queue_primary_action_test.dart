@@ -79,6 +79,7 @@ class _P31Client extends FakeHostClient {
   Future<ControlResult> Function(ControlContext context)? onStopOverride;
   Future<ControlResult> Function(String action, ControlContext context)?
   onSessionAction;
+  Future<SessionCapabilities> Function()? onCapabilitiesOverride;
   Future<SessionQueue> Function()? onQueueOverride;
   final List<(String action, int expectedRevision, String agent)> dispatched =
       [];
@@ -116,6 +117,7 @@ class _P31Client extends FakeHostClient {
     String sessionId, {
     String agent = 'codex',
   }) async {
+    if (onCapabilitiesOverride != null) return onCapabilitiesOverride!();
     final actions =
         queueActions ??
         [
@@ -239,7 +241,10 @@ class _P31Client extends FakeHostClient {
     );
   }
 
-  void invalidateQueue([String sessionId = 'session-test']) {
+  void invalidateQueue([
+    String sessionId = 'session-test',
+    List<String> domains = const ['queue'],
+  ]) {
     final event = SessionStreamEvent.fromJson({
       'protocolVersion': 2,
       'subscriptionId': 'subscription',
@@ -249,9 +254,7 @@ class _P31Client extends FakeHostClient {
       'seq': state.revision,
       'cursor': '${state.revision}',
       'type': 'invalidate',
-      'payload': {
-        'domains': ['queue'],
-      },
+      'payload': {'domains': domains},
     });
     updates.add(
       ConversationUpdate(
@@ -5210,6 +5213,416 @@ void main() {
               } finally {
                 semantics.dispose();
               }
+            }
+          } finally {
+            debugDefaultTargetPlatformOverride = null;
+          }
+        }
+      },
+    );
+
+    testWidgets(
+      'live schedule paused=false immediately retires generation and blocks '
+      'stale actions even while capability and queue rereads remain in flight',
+      (tester) async {
+        for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+          debugDefaultTargetPlatformOverride = platform;
+          try {
+            for (final useReady in [false, true]) {
+              for (final input in ['held-touch', 'delayed-semantics']) {
+                final label =
+                    '$platform/${useReady ? 'ready' : 'state+inv'}/$input';
+                final client = await openLegacyDockSession(
+                  tester,
+                  platform: platform,
+                  withSchedule: true,
+                );
+                final controls = tester
+                    .widget<QueueDock>(find.byType(QueueDock))
+                    .controls;
+                final initialGen = controls.queuePauseGeneration;
+
+                final semantics = tester.ensureSemantics();
+                try {
+                  final node12 = tester.getSemantics(dockResume);
+                  TestGesture? held;
+                  if (input == 'held-touch') {
+                    held = await tester.startGesture(
+                      tester.getCenter(dockResume),
+                    );
+                  }
+                  await tester.pump(const Duration(milliseconds: 30));
+
+                  // Hold both capability and queue rereads in flight while live
+                  // explicitly unpauses schedule (paused: false, revision: 4).
+                  final capCompleter = Completer<SessionCapabilities>();
+                  final queueCompleter = Completer<SessionQueue>();
+                  var capRequested = false;
+                  var queueRequested = false;
+                  client.onCapabilitiesOverride = () {
+                    capRequested = true;
+                    return capCompleter.future;
+                  };
+                  client.onQueueOverride = () {
+                    queueRequested = true;
+                    return queueCompleter.future;
+                  };
+                  client.queueItems = const [];
+                  client.queuePaused = false;
+                  client.queueReason = null;
+                  client.state = client.state.merge({
+                    'revision': 14,
+                    'schedule': {
+                      'paused': false,
+                      'reason': null,
+                      'revision': 4,
+                    },
+                  });
+                  if (useReady) {
+                    client.ready();
+                  } else {
+                    client.emitState();
+                    client.invalidateQueue(testSession().id, const [
+                      'capabilities',
+                      'queue',
+                    ]);
+                  }
+                  await tester.idle();
+
+                  if (!useReady) {
+                    expect(capRequested, isTrue, reason: label);
+                  }
+                  expect(queueRequested, isTrue, reason: label);
+                  expect(controls.queueFresh, isFalse, reason: label);
+                  expect(controls.isQueuePaused, isFalse, reason: label);
+                  expect(controls.canResumeSchedule, isFalse, reason: label);
+                  expect(
+                    controls.queuePauseGeneration,
+                    greaterThan(initialGen),
+                    reason:
+                        '$label: explicit schedule.paused=false must advance generation immediately',
+                  );
+
+                  // Release held pointer or deliver old semantics tap BEFORE repaint.
+                  if (input == 'held-touch') {
+                    await held!.up();
+                  } else {
+                    tester.binding.platformDispatcher.onSemanticsActionEvent!(
+                      SemanticsActionEvent(
+                        type: SemanticsAction.tap,
+                        viewId: tester.view.viewId,
+                        nodeId: node12.id,
+                      ),
+                    );
+                  }
+                  await tester.idle();
+                  expect(
+                    client.dispatched,
+                    isEmpty,
+                    reason:
+                        '$label: stale action must never dispatch once live schedule is unpaused',
+                  );
+
+                  // Cleanly settle pending completers before teardown.
+                  client.onCapabilitiesOverride = null;
+                  client.onQueueOverride = null;
+                  if (!capCompleter.isCompleted) {
+                    capCompleter.complete(
+                      await client.sessionCapabilities(
+                        testSession().id,
+                        agent: 'claude-code',
+                      ),
+                    );
+                  }
+                  if (!queueCompleter.isCompleted) {
+                    queueCompleter.complete(
+                      await client.sessionQueue(
+                        testSession().id,
+                        agent: 'claude-code',
+                      ),
+                    );
+                  }
+                  await tester.idle();
+                  await tester.pumpAndSettle();
+                  expect(client.dispatched, isEmpty, reason: label);
+                } finally {
+                  semantics.dispose();
+                }
+              }
+            }
+          } finally {
+            debugDefaultTargetPlatformOverride = null;
+          }
+        }
+      },
+    );
+
+    testWidgets(
+      'same paused schedule revision returning after temporary null accepts '
+      'equivalent first activation before repaint while rejecting new revision, '
+      'changed head, in-flight read, or lost eligibility',
+      (tester) async {
+        for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+          debugDefaultTargetPlatformOverride = platform;
+          try {
+            // 1) Rev 12 (sched rev 3) -> rev 13 (schedule: null, painted 16ms)
+            //    -> rev 14 (same sched rev 3, equivalent [q1, q2]): before
+            //    repaint, all inputs succeed once with staleAction == false.
+            for (final useReady in [false, true]) {
+              for (final input in [
+                'held-touch',
+                'fresh-tap',
+                'delayed-semantics',
+                'enter',
+                'space',
+              ]) {
+                final label =
+                    '$platform/${useReady ? 'ready' : 'state+inv'}/$input';
+                final client = await openLegacyDockSession(
+                  tester,
+                  platform: platform,
+                  withSchedule: true,
+                );
+                final controls = tester
+                    .widget<QueueDock>(find.byType(QueueDock))
+                    .controls;
+                final initialGen = controls.queuePauseGeneration;
+
+                final semantics = tester.ensureSemantics();
+                try {
+                  final node12 = tester.getSemantics(dockResume);
+
+                  // Rev 13: clear schedule to null, complete equivalent reread,
+                  // paint one 16ms frame so QueueDock switches to legacy closure.
+                  client.state = client.state.merge({
+                    'revision': 13,
+                    'schedule': null,
+                  });
+                  if (useReady) {
+                    client.ready();
+                  } else {
+                    client.emitState();
+                    client.invalidateQueue();
+                  }
+                  await tester.idle();
+                  await tester.pump(const Duration(milliseconds: 16));
+                  expect(
+                    tester
+                        .widget<QueueDock>(find.byType(QueueDock))
+                        .scheduleResumeAction,
+                    isNull,
+                    reason: label,
+                  );
+                  expect(
+                    tester.getSemantics(dockResume).id,
+                    node12.id,
+                    reason: label,
+                  );
+
+                  TestGesture? held;
+                  if (input == 'held-touch') {
+                    held = await tester.startGesture(
+                      tester.getCenter(dockResume),
+                    );
+                    await tester.pump(const Duration(milliseconds: 30));
+                  } else if (input == 'enter' || input == 'space') {
+                    var focused = false;
+                    for (var i = 0; i < 12; i++) {
+                      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+                      await tester.pump();
+                      if (focusIsInside(tester, dockResume)) {
+                        focused = true;
+                        break;
+                      }
+                    }
+                    expect(focused, isTrue, reason: label);
+                  }
+
+                  // Rev 14: exact same paused schedule revision 3 returns with
+                  // equivalent [q1, q2]; drain microtasks only (no repaint).
+                  client.state = client.state.merge({
+                    'revision': 14,
+                    'schedule': {
+                      'paused': true,
+                      'reason': 'cancelled',
+                      'revision': 3,
+                    },
+                  });
+                  if (useReady) {
+                    client.ready();
+                  } else {
+                    client.emitState();
+                    client.invalidateQueue();
+                  }
+                  await tester.idle();
+
+                  expect(controls.queueRevision, 14, reason: label);
+                  expect(controls.queueFresh, isTrue, reason: label);
+                  expect(controls.canResumeSchedule, isTrue, reason: label);
+                  expect(
+                    controls.queuePauseGeneration,
+                    initialGen,
+                    reason: label,
+                  );
+                  expect(
+                    tester.getSemantics(dockResume).id,
+                    node12.id,
+                    reason: label,
+                  );
+
+                  switch (input) {
+                    case 'held-touch':
+                      await held!.up();
+                    case 'fresh-tap':
+                      await tester.tap(dockResume);
+                    case 'delayed-semantics':
+                      tester.binding.platformDispatcher.onSemanticsActionEvent!(
+                        SemanticsActionEvent(
+                          type: SemanticsAction.tap,
+                          viewId: tester.view.viewId,
+                          nodeId: node12.id,
+                        ),
+                      );
+                    case 'enter':
+                      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+                    case 'space':
+                      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+                  }
+                  await tester.idle();
+                  await tester.pump(const Duration(milliseconds: 40));
+
+                  expect(controls.staleAction, isFalse, reason: label);
+                  expect(
+                    client.dispatched,
+                    [('queue-resume', 14, 'claude-code')],
+                    reason:
+                        '$label: equivalent same-revision schedule return must succeed on first activation',
+                  );
+                } finally {
+                  semantics.dispose();
+                }
+              }
+            }
+
+            // 2) Negative controls after rev 13 (schedule: null, painted):
+            //    new schedule rev 4, swapped head, in-flight reread, or lost
+            //    eligibility must still reject before repaint.
+            for (final controlCase in [
+              'new-sched-rev',
+              'swapped-head',
+              'inflight-read',
+              'requires-reconcile',
+              'lost-capability',
+            ]) {
+              final label = '$platform/return-control/$controlCase';
+              final client = await openLegacyDockSession(
+                tester,
+                platform: platform,
+                withSchedule: true,
+              );
+              client.state = client.state.merge({
+                'revision': 13,
+                'schedule': null,
+              });
+              client.emitState();
+              client.invalidateQueue();
+              await tester.idle();
+              await tester.pump(const Duration(milliseconds: 16));
+
+              final pendingRead = Completer<SessionQueue>();
+              switch (controlCase) {
+                case 'new-sched-rev':
+                  client.state = client.state.merge({
+                    'revision': 14,
+                    'schedule': {
+                      'paused': true,
+                      'reason': 'cancelled',
+                      'revision': 4,
+                    },
+                  });
+                case 'swapped-head':
+                  client.queueItems = const [
+                    {
+                      'id': 'q2',
+                      'text': 'Second queued item',
+                      'status': 'pending',
+                    },
+                    {
+                      'id': 'q1',
+                      'text': 'First queued item',
+                      'status': 'pending',
+                    },
+                  ];
+                  client.state = client.state.merge({
+                    'revision': 14,
+                    'schedule': {
+                      'paused': true,
+                      'reason': 'cancelled',
+                      'revision': 3,
+                    },
+                  });
+                case 'inflight-read':
+                  client.onQueueOverride = () => pendingRead.future;
+                  client.state = client.state.merge({
+                    'revision': 14,
+                    'schedule': {
+                      'paused': true,
+                      'reason': 'cancelled',
+                      'revision': 3,
+                    },
+                  });
+                case 'requires-reconcile':
+                  client.state = client.state.merge({
+                    'revision': 14,
+                    'schedule': {
+                      'paused': true,
+                      'reason': 'cancelled',
+                      'revision': 3,
+                      'requiresReconcile': true,
+                    },
+                  });
+                case 'lost-capability':
+                  client.queueResumeAvailable = false;
+                  client.state = client.state.merge({
+                    'revision': 14,
+                    'schedule': {
+                      'paused': true,
+                      'reason': 'cancelled',
+                      'revision': 3,
+                    },
+                  });
+              }
+              if (controlCase == 'lost-capability') {
+                client.emitState();
+                client.invalidateQueue(testSession().id, const [
+                  'capabilities',
+                  'queue',
+                ]);
+              } else {
+                client.emitState();
+                client.invalidateQueue();
+              }
+              await tester.idle();
+
+              await tester.tap(dockResume);
+              await tester.idle();
+              expect(
+                client.dispatched,
+                isEmpty,
+                reason: '$label: must reject before repaint',
+              );
+
+              if (controlCase == 'inflight-read') {
+                client.onQueueOverride = null;
+                pendingRead.complete(
+                  await client.sessionQueue(
+                    testSession().id,
+                    agent: 'claude-code',
+                  ),
+                );
+                await tester.idle();
+              }
+              await tester.pumpAndSettle();
             }
           } finally {
             debugDefaultTargetPlatformOverride = null;

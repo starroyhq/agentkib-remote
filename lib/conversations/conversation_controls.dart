@@ -416,6 +416,7 @@ class ConversationControls extends ChangeNotifier {
   /// Only a verified snapshot can retire a pause. Temporary loss of actions
   /// (refresh, takeover or reconciliation) does not establish that it ended.
   bool get queuePauseEnded {
+    if (schedule?.paused == false) return true;
     final pending = hasPendingQueue;
     if (pending == null) return false;
     final paused = schedule?.paused ?? (queue!.paused || queue!.requiresResume);
@@ -512,7 +513,9 @@ class ConversationControls extends ChangeNotifier {
   /// Whether this device may dispatch `queue-resume` against the current
   /// [LiveState.revision] for a paused schedule.
   bool get canResumeSchedule {
-    if (resumingQueue || schedule?.requiresReconcile == true) return false;
+    if (resumingQueue || !isQueuePaused || isScheduledQuotaContinuation) {
+      return false;
+    }
     if (!queueOffers('resume')) return false;
     return advancedActionAvailable(
       c,
@@ -748,8 +751,7 @@ class ConversationControls extends ChangeNotifier {
         !queueFresh ||
         currentRevision == null ||
         !(current.paused || current.requiresResume) ||
-        schedule?.paused == true ||
-        !allowed('queue-resume', revision: currentRevision)) {
+        !current.items.any(pendingItem)) {
       _showStaleQueue(context);
       return;
     }
@@ -758,7 +760,16 @@ class ConversationControls extends ChangeNotifier {
       _showStaleQueue(context);
       return;
     }
-    if (!current.items.any(pendingItem)) {
+    final activeSchedule = schedule;
+    if (activeSchedule != null) {
+      if (!activeSchedule.paused || !canResumeSchedule) {
+        _showStaleQueue(context);
+        return;
+      }
+      await resumeSchedule(context, expectedPauseGeneration: expectedGeneration);
+      return;
+    }
+    if (!allowed('queue-resume', revision: currentRevision)) {
       _showStaleQueue(context);
       return;
     }
