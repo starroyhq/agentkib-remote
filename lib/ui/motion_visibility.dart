@@ -144,6 +144,10 @@ class _MotionVisibilityState extends State<MotionVisibility>
     _lifecycleState = WidgetsBinding.instance.lifecycleState;
     WidgetsBinding.instance.addObserver(this);
     _FrameVisibilityObserver.add(_recheckAfterFrame);
+    // Run a one-shot post-layout check at the end of the mounting frame so the
+    // very first MotionVisibility in a process still corrects offscreen mounts
+    // even if SchedulerBinding snapshotted persistent callbacks before build.
+    _scheduleRebuildCheck();
   }
 
   @override

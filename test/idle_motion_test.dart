@@ -7,11 +7,13 @@ import 'package:agentkib_remote/hosts/host_repository.dart';
 import 'package:agentkib_remote/l10n/app_localizations.dart';
 import 'package:agentkib_remote/ui/activity_indicator.dart';
 import 'package:agentkib_remote/ui/app_theme.dart';
+import 'package:agentkib_remote/ui/common.dart';
 import 'package:agentkib_remote/ui/editor_popup.dart';
 import 'package:agentkib_remote/ui/motion_visibility.dart';
 import 'package:agentkib_remote/ui/status_tag.dart';
 import 'package:agentkib_remote/ui/toast.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -63,6 +65,22 @@ class _SpokeSpyCanvas extends Fake implements Canvas {
   void drawLine(Offset p1, Offset p2, Paint paint) {
     spokeAlphas.add(paint.color.a);
   }
+}
+
+Future<int> _advanceAndDrawScheduledFrames(
+  WidgetTester tester, {
+  required int steps,
+  Duration step = const Duration(milliseconds: 10),
+}) async {
+  var drawn = 0;
+  for (var i = 0; i < steps; i++) {
+    await tester.binding.delayed(step);
+    if (SchedulerBinding.instance.hasScheduledFrame) {
+      drawn++;
+      await tester.pump();
+    }
+  }
+  return drawn;
 }
 
 Widget _wrapGlass(
@@ -124,6 +142,7 @@ void main() {
       );
       final painter = ringPaint.painter!;
       var ticks = 0;
+      var painterRepaints = 0;
       final distinctAngles = <int>{};
       void captureAngle() {
         final spy = _ArcSpyCanvas();
@@ -138,15 +157,22 @@ void main() {
         captureAngle();
       }
 
+      void onPainterRepaint() => painterRepaints++;
+
       StatusMarkClock.phase.addListener(onTick);
-      addTearDown(() => StatusMarkClock.phase.removeListener(onTick));
+      painter.addListener(onPainterRepaint);
+      addTearDown(() {
+        StatusMarkClock.phase.removeListener(onTick);
+        painter.removeListener(onPainterRepaint);
+      });
 
       // Fixed wall-clock stepping (100 x 10ms = 1000ms) independent of
-      // StatusMarkClock constants: verifies exact 12 fps cadence and 12 angles.
-      for (var i = 0; i < 100; i++) {
-        await tester.pump(const Duration(milliseconds: 10));
-      }
+      // StatusMarkClock constants: verifies exact 12 fps cadence, 12 painter
+      // repaint notifications, 12 scheduled frames, and 12 painted angles.
+      final drawn = await _advanceAndDrawScheduledFrames(tester, steps: 100);
       expect(ticks, 12);
+      expect(painterRepaints, 12);
+      expect(drawn, 12);
       expect(distinctAngles, hasLength(12));
       expect(rotationRebuilds, 0);
 
@@ -184,6 +210,7 @@ void main() {
       );
       final painter = spinnerPaint.painter!;
       var ticks = 0;
+      var painterRepaints = 0;
       final brightestSpokes = <int>{};
       void onTick() {
         ticks++;
@@ -199,13 +226,19 @@ void main() {
         brightestSpokes.add(bestIndex);
       }
 
-      StatusMarkClock.phase.addListener(onTick);
-      addTearDown(() => StatusMarkClock.phase.removeListener(onTick));
+      void onPainterRepaint() => painterRepaints++;
 
-      for (var i = 0; i < 100; i++) {
-        await tester.pump(const Duration(milliseconds: 10));
-      }
+      StatusMarkClock.phase.addListener(onTick);
+      painter.addListener(onPainterRepaint);
+      addTearDown(() {
+        StatusMarkClock.phase.removeListener(onTick);
+        painter.removeListener(onPainterRepaint);
+      });
+
+      final drawn = await _advanceAndDrawScheduledFrames(tester, steps: 100);
       expect(ticks, 12);
+      expect(painterRepaints, 12);
+      expect(drawn, 12);
       expect(brightestSpokes, hasLength(12));
 
       // Enabling reduceMotion freezes the spinner on static spokes with 0 ticks.
@@ -846,7 +879,10 @@ void main() {
         duration: const Duration(milliseconds: 500),
       );
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 550));
+      await tester.pump(const Duration(milliseconds: 220));
+      expect(find.text('System toggle mid-exit'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 280));
+      await tester.pump(const Duration(milliseconds: 50));
       disableAnim.value = true;
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
@@ -872,6 +908,278 @@ void main() {
       await tester.pump();
       expect(find.text('Saved mid-entry'), findsNothing);
       expect(tester.hasRunningAnimations, isFalse);
+    },
+  );
+
+  testWidgets(
+    'AppActivityIndicator pauses when only its transparent outer padding overlaps top or bottom viewport edge and resumes once graphic enters',
+    (tester) async {
+      // 1) Bottom edge: 120px viewport, outer 44x44 at 115..159 (5px margin),
+      // centered 20x20 CustomPaint at 127..147 (completely offscreen).
+      final bottomScroll = ScrollController();
+      addTearDown(bottomScroll.dispose);
+      await tester.pumpWidget(
+        _wrapGlass(
+          SizedBox(
+            height: 120,
+            child: SingleChildScrollView(
+              controller: bottomScroll,
+              child: const Column(
+                children: [
+                  SizedBox(height: 115),
+                  AppActivityIndicator(size: 44),
+                  SizedBox(height: 200),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+
+      var ticks = 0;
+      void onTick() => ticks++;
+      StatusMarkClock.phase.addListener(onTick);
+      addTearDown(() => StatusMarkClock.phase.removeListener(onTick));
+
+      expect(StatusMarkClock.activeCount, 0);
+      expect(StatusMarkClock.isRunning, isFalse);
+      expect(await _advanceAndDrawScheduledFrames(tester, steps: 100), 0);
+      expect(ticks, 0);
+
+      // Scroll slightly so the 20x20 painted graphic partially enters (112..132).
+      bottomScroll.jumpTo(15);
+      await tester.pump();
+      await tester.pump();
+      expect(StatusMarkClock.activeCount, 1);
+      expect(StatusMarkClock.isRunning, isTrue);
+      expect(await _advanceAndDrawScheduledFrames(tester, steps: 100), 12);
+      expect(ticks, 12);
+
+      // 2) Top edge (catalog SliverList + DelayedSpinner size 32, vertical
+      // padding 8, offset 37 -> outer -29..3, painted 20x20 at -23..-3).
+      final topScroll = ScrollController();
+      addTearDown(topScroll.dispose);
+      await tester.pumpWidget(
+        _wrapGlass(
+          SizedBox(
+            height: 120,
+            child: CustomScrollView(
+              controller: topScroll,
+              slivers: const [
+                SliverList(
+                  delegate: SliverChildListDelegate.fixed([
+                    Padding(
+                      padding: EdgeInsets.symmetric(vertical: 8),
+                      child: DelayedSpinner(size: 32),
+                    ),
+                    SizedBox(height: 300),
+                  ]),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      topScroll.jumpTo(37);
+      await tester.pump();
+      await tester.pump();
+
+      ticks = 0;
+      expect(StatusMarkClock.activeCount, 0);
+      expect(StatusMarkClock.isRunning, isFalse);
+      expect(await _advanceAndDrawScheduledFrames(tester, steps: 100), 0);
+      expect(ticks, 0);
+
+      // Scroll back slightly so painted graphic partially enters (-6..14).
+      topScroll.jumpTo(20);
+      await tester.pump();
+      await tester.pump();
+      expect(StatusMarkClock.activeCount, 1);
+      expect(StatusMarkClock.isRunning, isTrue);
+      expect(await _advanceAndDrawScheduledFrames(tester, steps: 100), 12);
+      expect(ticks, 12);
+    },
+  );
+
+  testWidgets(
+    'replacing showAppToast during reduced-motion expiry or mid-exit cancellation removes old entry only once and keeps new toast alive',
+    (tester) async {
+      for (final mode in [
+        (name: 'app reduceMotion', app: true, sys: false),
+        (name: 'system disableAnimations', app: false, sys: true),
+      ]) {
+        final reduce = ValueNotifier<bool>(mode.app);
+        final disableAnim = ValueNotifier<bool>(mode.sys);
+        addTearDown(reduce.dispose);
+        addTearDown(disableAnim.dispose);
+        late BuildContext hostContext;
+
+        await tester.pumpWidget(
+          ValueListenableBuilder<bool>(
+            valueListenable: reduce,
+            builder: (_, reduced, _) => ValueListenableBuilder<bool>(
+              valueListenable: disableAnim,
+              builder: (_, disabled, _) => _wrapGlass(
+                Builder(
+                  builder: (context) {
+                    hostContext = context;
+                    return const SizedBox.shrink();
+                  },
+                ),
+                reduceMotion: reduced,
+                disableAnimations: disabled,
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        // Sequence 1: reduced motion active from start; A lasts 500ms, B
+        // replaces A at 499ms without pumping a frame, then clock advances 2ms
+        // so A's expiry timer fires before A unmounts.
+        showAppToast(
+          hostContext,
+          'Toast A (${mode.name})',
+          duration: const Duration(milliseconds: 500),
+        );
+        await tester.pump();
+        expect(find.text('Toast A (${mode.name})'), findsOneWidget);
+
+        await tester.binding.delayed(const Duration(milliseconds: 499));
+        showAppToast(
+          hostContext,
+          'Toast B (${mode.name})',
+          duration: const Duration(milliseconds: 500),
+        );
+        await tester.binding.delayed(const Duration(milliseconds: 2));
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+        expect(find.text('Toast A (${mode.name})'), findsNothing);
+        expect(find.text('Toast B (${mode.name})'), findsOneWidget);
+
+        // B stays alive until its own duration expires, then dismisses cleanly.
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(find.text('Toast B (${mode.name})'), findsOneWidget);
+        await tester.pump(const Duration(milliseconds: 120));
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+        expect(find.text('Toast B (${mode.name})'), findsNothing);
+
+        // Sequence 2: A exits normally, reduced motion toggles +50ms into
+        // reverse(), and a same-frame post-frame callback shows B.
+        reduce.value = false;
+        disableAnim.value = false;
+        await tester.pump();
+
+        showAppToast(
+          hostContext,
+          'Toast C (${mode.name})',
+          duration: const Duration(milliseconds: 500),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 220));
+        expect(find.text('Toast C (${mode.name})'), findsOneWidget);
+        await tester.pump(const Duration(milliseconds: 280));
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(find.text('Toast C (${mode.name})'), findsOneWidget);
+
+        reduce.value = mode.app;
+        disableAnim.value = mode.sys;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          showAppToast(
+            hostContext,
+            'Toast D (${mode.name})',
+            duration: const Duration(milliseconds: 500),
+          );
+        });
+        await tester.pump();
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+        expect(find.text('Toast C (${mode.name})'), findsNothing);
+        expect(find.text('Toast D (${mode.name})'), findsOneWidget);
+
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(find.text('Toast D (${mode.name})'), findsOneWidget);
+        await tester.pump(const Duration(milliseconds: 120));
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+        expect(find.text('Toast D (${mode.name})'), findsNothing);
+      }
+    },
+  );
+
+  testWidgets(
+    'MotionVisibility frame observer schedules zero idle frames across steady states with a non-animated child',
+    (tester) async {
+      var phaseTicks = 0;
+      void onPhase() => phaseTicks++;
+      StatusMarkClock.phase.addListener(onPhase);
+      addTearDown(() => StatusMarkClock.phase.removeListener(onPhase));
+
+      Future<void> assertZeroIdleFrames() async {
+        final drawn = await _advanceAndDrawScheduledFrames(tester, steps: 120);
+        expect(drawn, 0);
+        expect(phaseTicks, 0);
+        expect(StatusMarkClock.activeCount, 0);
+        expect(SchedulerBinding.instance.hasScheduledFrame, isFalse);
+      }
+
+      Widget buildIdle({
+        bool tickerEnabled = true,
+        bool paused = false,
+        bool reduceMotion = false,
+        bool disableAnimations = false,
+        double topSpacer = 0,
+      }) => _wrapGlass(
+        TickerMode(
+          enabled: tickerEnabled,
+          child: MotionPauseScope(
+            paused: paused,
+            child: SizedBox(
+              height: 120,
+              child: SingleChildScrollView(
+                child: Column(
+                  children: [
+                    SizedBox(height: topSpacer),
+                    MotionVisibility(
+                      builder: (_, _) => const SizedBox.square(dimension: 20),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        reduceMotion: reduceMotion,
+        disableAnimations: disableAnimations,
+      );
+
+      // Visible steady state + after an external frame.
+      await tester.pumpWidget(buildIdle());
+      await tester.pump();
+      await assertZeroIdleFrames();
+      await tester.pump();
+      await assertZeroIdleFrames();
+
+      // TickerMode disabled, MotionPauseScope, offscreen, app/system reduce,
+      // and disposed.
+      for (final tree in [
+        buildIdle(tickerEnabled: false),
+        buildIdle(paused: true),
+        buildIdle(topSpacer: 400),
+        buildIdle(reduceMotion: true),
+        buildIdle(disableAnimations: true),
+        const SizedBox.shrink(),
+      ]) {
+        await tester.pumpWidget(tree);
+        await tester.pump();
+        await tester.pump();
+        await assertZeroIdleFrames();
+      }
     },
   );
 

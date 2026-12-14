@@ -9,7 +9,7 @@ import 'motion_visibility.dart';
 import 'solid_surface.dart';
 import 'tokens.dart';
 
-OverlayEntry? _shown;
+VoidCallback? _dismissShown;
 
 /// Shows [message] in a solid capsule below the top controls for a few
 /// seconds, such as "Connected to Studio" or "Copied". A newer toast
@@ -23,9 +23,18 @@ void showAppToast(
 }) {
   final overlay = Overlay.maybeOf(context, rootOverlay: true);
   if (overlay == null) return;
-  // A toast whose overlay went away is no longer mounted; leave it.
-  if (_shown case final previous? when previous.mounted) previous.remove();
+  // Share one single-shot dismissal gate between replacement and completion so
+  // an entry whose removal is already queued can never be removed twice.
+  _dismissShown?.call();
   late final OverlayEntry entry;
+  var removed = false;
+  void dismiss() {
+    if (removed) return;
+    removed = true;
+    if (identical(_dismissShown, dismiss)) _dismissShown = null;
+    if (entry.mounted) entry.remove();
+  }
+
   entry = OverlayEntry(
     builder: (_) => LiquidGlassOverlayGuard(
       child: _Toast(
@@ -33,14 +42,11 @@ void showAppToast(
         icon: icon,
         success: success,
         duration: duration,
-        onDone: () {
-          if (identical(_shown, entry)) _shown = null;
-          if (entry.mounted) entry.remove();
-        },
+        onDone: dismiss,
       ),
     ),
   );
-  _shown = entry;
+  _dismissShown = dismiss;
   overlay.insert(entry);
 }
 

@@ -59,15 +59,15 @@ class _AppActivityIndicatorState extends State<AppActivityIndicator> {
     final radius =
         (widget.style == LiquidGlassActivityIndicatorStyle.large ? 14.0 : 10.0)
             .clamp(0.0, widget.size / 2);
-    return MotionVisibility(
-      onActiveChanged: _sync,
-      builder: (context, active) => Semantics(
-        label: widget.semanticLabel,
-        child: ExcludeSemantics(
-          child: SizedBox.square(
-            dimension: widget.size,
-            child: Center(
-              child: RepaintBoundary(
+    return Semantics(
+      label: widget.semanticLabel,
+      child: ExcludeSemantics(
+        child: SizedBox.square(
+          dimension: widget.size,
+          child: Center(
+            child: MotionVisibility(
+              onActiveChanged: _sync,
+              builder: (context, active) => RepaintBoundary(
                 child: CustomPaint(
                   size: Size.square(radius * 2),
                   painter: _SteppedActivityPainter(
