@@ -775,12 +775,12 @@ class AgentKibClient {
   }
 
   void _scheduleDirectRefresh() {
-    _directTimer?.cancel();
-    _directTimer = null;
     if (_closed ||
         !_foreground ||
         _routed == null ||
         _access?.approved != true) {
+      _directTimer?.cancel();
+      _directTimer = null;
       return;
     }
     var delay = directRefreshInterval;
@@ -788,19 +788,21 @@ class AgentKibClient {
       final host = _hostBackoff.remaining;
       final probes = _hostBackoff._waitForStart(_hostBackoff._probeStarts);
       final wait = host > probes ? host : probes;
-      // A new LAN scan would join either outstanding flight. Its last owner
-      // rechecks both budgets on exit, even if Retry-After has already passed.
-      // A relay-only 429 can still retry without waiting for an unrelated LAN.
-      if (_limitedCandidatePending &&
-          (_recoveryFlight != null || _directFlight != null)) {
-        return;
-      }
-      if (wait > Duration.zero || _limitedCandidatePending) {
+      if (wait > Duration.zero) {
+        // Keep the budget wake even if a LAN candidate is still draining.
+        // At expiry a free relay can retry while the LAN scan stays in flight.
         // Dart timers truncate fractional milliseconds. Never probe early.
         delay = Duration(milliseconds: (wait.inMicroseconds + 999) ~/ 1000);
+      } else if (_limitedCandidatePending) {
+        // The last flight to finish will schedule the deferred LAN scan.
+        // Keep any outstanding wake so the relay can still use it.
+        if (_recoveryFlight != null || _directFlight != null) return;
+        delay = Duration.zero;
       }
     }
+    _directTimer?.cancel();
     _directTimer = Timer(delay, () {
+      _directTimer = null;
       unawaited(_refreshDirect());
     });
   }

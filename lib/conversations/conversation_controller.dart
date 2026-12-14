@@ -1072,7 +1072,15 @@ class ConversationController extends ChangeNotifier {
   }
 
   String? get nextCursor => history.nextCursor;
-  Object? error;
+  Object? _error;
+  bool _errorFromHistoryReload = false;
+
+  Object? get error => _error;
+  set error(Object? value) {
+    _error = value;
+    _errorFromHistoryReload = false;
+  }
+
   ApiException? relaySendFailure;
   bool loading = false,
       loadingMore = false,
@@ -2645,6 +2653,9 @@ class ConversationController extends ChangeNotifier {
     )) {
       return false;
     }
+    if (_errorFromHistoryReload && history.isLatestPageRead(latestRead)) {
+      error = null;
+    }
     _confirmDraftHistory(page, latestRead);
     return true;
   }
@@ -2678,9 +2689,13 @@ class ConversationController extends ChangeNotifier {
         );
         _changed();
       } catch (e) {
-        if (_current(epoch) && request == _historyReloadEpoch) {
+        if (_current(epoch) &&
+            request == _historyReloadEpoch &&
+            history.generation == pageEpoch &&
+            history.isLatestPageRead(latestRead)) {
           _recordConnectionFailure(e, DiagnosticRequest.history);
           error = e;
+          _errorFromHistoryReload = true;
           _changed();
         }
       }

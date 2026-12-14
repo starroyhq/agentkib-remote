@@ -35,14 +35,18 @@ class _Network {
   final failedReads = <String>[];
   bool limitNextCatalog = false;
   bool limitNextLanAccess = false;
-  bool twoCandidates = false;
+  int candidateCount = 1;
   Completer<void>? secondLan;
+  bool lateSecondLanSucceeds = false;
   final sinceLanLimit = Stopwatch();
   Duration? nextLanAttempt;
   Completer<http.StreamedResponse>? publicAccess;
   Completer<void>? lanAccess;
   final clients = <_Transport>[];
   final requests = <(bool, String, String)>[];
+  final clock = Stopwatch()..start();
+  final accessStarts = <(bool, Duration)>[];
+  final directClients = <String>[];
   final changes = StreamController<void>.broadcast();
 
   JsonMap access(Uri origin) => {
@@ -52,16 +56,15 @@ class _Network {
     if (readOnly) 'device': {...approvedAccess().device!.json, 'send': false},
     if (origin.scheme == 'http')
       'bearerToken': 'synthetic'
-    else
+    else if (candidateCount > 0)
       'directConnection': {
         'version': 1,
         'controlOrigin': origin.origin,
         'previewOrigin': 'https://preview.synthetic.test',
         'candidates': [
-          {'address': '192.168.20.5', 'controlPort': 7443, 'previewPort': 7444},
-          if (twoCandidates)
+          for (var i = 0; i < candidateCount; i++)
             {
-              'address': '192.168.20.6',
+              'address': '192.168.20.${5 + i}',
               'controlPort': 7443,
               'previewPort': 7444,
             },
@@ -169,6 +172,9 @@ class _Transport extends http.BaseClient {
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     final path = request.url.path.replaceFirst('/api/web/v1/', '');
     network.requests.add((lan, request.method, path));
+    if (path == 'access') {
+      network.accessStarts.add((lan, network.clock.elapsed));
+    }
     if (network.dropSendReply && path == 'send' && request.method == 'POST') {
       final body = jsonDecode(await request.finalize().bytesToString());
       network.sendId = body['requestId'] as String;
@@ -194,6 +200,9 @@ class _Transport extends http.BaseClient {
     if (lan && path == 'access') {
       if (second && network.secondLan != null) {
         await network.secondLan!.future;
+        if (network.lateSecondLanSucceeds) {
+          return network.json(network.access(origin));
+        }
         throw http.ClientException('second LAN unavailable');
       }
       if (network.sinceLanLimit.isRunning) {
@@ -288,13 +297,13 @@ void main() {
     Duration timeout = const Duration(seconds: 2),
     Duration? probeTimeout,
     Duration refreshInterval = const Duration(hours: 1),
-    bool twoCandidates = false,
+    int candidateCount = 1,
     bool manualLan = false,
     bool historyUnavailable = false,
   }) async {
     network = _Network()
       ..historyUnavailable = historyUnavailable
-      ..twoCandidates = twoCandidates;
+      ..candidateCount = candidateCount;
     host = HostRepository(
       MemorySecrets(),
       networkChanges: network.changes.stream,
@@ -306,11 +315,14 @@ void main() {
         enableDirectConnections: true,
         publicHttpClientFactory: () =>
             network.transport(connection.baseUri, false),
-        directHttpClientFactory: (candidate, _) => network.transport(
-          connection.baseUri,
-          true,
-          second: candidate.address == '192.168.20.6',
-        ),
+        directHttpClientFactory: (candidate, _) {
+          network.directClients.add(candidate.address);
+          return network.transport(
+            connection.baseUri,
+            true,
+            second: candidate.address == '192.168.20.6',
+          );
+        },
         requestTimeout: timeout,
         directProbeTimeout: probeTimeout ?? timeout,
         directRefreshInterval: refreshInterval,
@@ -648,6 +660,58 @@ void main() {
     expect(conversation.draftText, 'synthetic draft');
   });
 
+  for (final later in ['none', 'operation error', 'current page']) {
+    test('a successful history retry after HTTP 503 (later: $later)', () async {
+      await start(manualLan: true, historyUnavailable: true);
+      network.failedReads.add('events');
+      await conversation.resume();
+      final failure = conversation.error;
+      expect(
+        failure,
+        isA<ApiException>().having((e) => e.statusCode, 'statusCode', 503),
+      );
+      expect(network.reads('events'), 2);
+      expect(conversation.historyWarnings, ['dsh-history-unavailable']);
+
+      network.historyUnavailable = false;
+      final history = network.historyRead = Completer<void>();
+      final retry = conversation.resume();
+      await _until('third history read', () => network.reads('events') == 3);
+      expect(conversation.error, same(failure));
+      final laterError = StateError('independent operation');
+      if (later == 'operation error') conversation.error = laterError;
+      final latestGate = Completer<void>();
+      Future<ConversationEventPage?>? latest;
+      if (later == 'current page') {
+        network.historyRead = latestGate;
+        latest = conversation.readLatestForReceipt();
+        await _until(
+          'current history read',
+          () => network.reads('events') == 4,
+        );
+      }
+      history.complete();
+      await retry;
+      if (latest != null) {
+        expect(conversation.error, same(failure));
+        latestGate.complete();
+        expect(await latest, isNotNull);
+      }
+
+      expect(
+        conversation.error,
+        later == 'operation error' ? same(laterError) : isNull,
+      );
+      expect(conversation.historyWarnings, isEmpty);
+      expect(network.reads('events'), latest == null ? 3 : 4);
+      expect(network.sessionStreams, 1);
+      expect(network.activeSessionStreams, 1);
+      expect(conversation.canSend, isTrue);
+      expect(conversation.draftText, 'synthetic draft');
+      expect(network.requests.where((r) => r.$2 == 'POST'), isEmpty);
+    });
+  }
+
   test('rate-limited resume can use LAN when the relay is down', () async {
     await start();
     network.limitNextCatalog = true;
@@ -789,6 +853,111 @@ void main() {
     },
   );
 
+  for (final relayLimited in [true, false]) {
+    test(
+      'relay recovery with a slow LAN and ${relayLimited ? "relay 429" : "LAN 429"}',
+      () async {
+        final candidates = relayLimited ? 3 : 2;
+        await start(
+          timeout: const Duration(seconds: 25),
+          probeTimeout: const Duration(seconds: 5),
+          refreshInterval: const Duration(seconds: 30),
+          candidateCount: candidates,
+        );
+        if (!relayLimited) {
+          network.limitNextCatalog = true;
+          await expectLater(
+            host.refresh(background: true),
+            throwsA(isA<ApiException>()),
+          );
+        }
+        background();
+        final first = network.lanAccess = Completer<void>();
+        final second = network.secondLan = Completer<void>();
+        final relay = network.publicAccess = Completer<http.StreamedResponse>();
+        final before = network.requests.length;
+        final initialAccessCount = network.accessStarts.length;
+        final initialDirectClientCount = network.directClients.length;
+        int attempts(bool direct) => network.requests
+            .skip(before)
+            .where((r) => r == (direct, 'GET', 'access'))
+            .length;
+        final resume = conversation.resume(fromLifecycle: true);
+        await _until(
+          'three parallel probes',
+          () => attempts(true) == 2 && attempts(false) == 1,
+        );
+
+        final client = host.client!;
+        final limited = network.clock.elapsed;
+        network.publicAccess = null;
+        if (relayLimited) {
+          relay.complete(
+            http.StreamedResponse(
+              const Stream.empty(),
+              429,
+              headers: {'retry-after': '1'},
+            ),
+          );
+          await _until(
+            'relay 429 applies',
+            () => client.requestBackoffRemaining > Duration.zero,
+          );
+          network.lanOnline = false;
+        } else {
+          final failed = client.routeFailures.first;
+          relay.complete(network.json({'error': 'offline'}, status: 503));
+          await failed.timeout(const Duration(seconds: 1));
+          network.limitNextLanAccess = true;
+        }
+        // In the first case A fails after the relay's 429. C is next in the
+        // scan, but cannot enter the transport before the deadline.
+        first.complete();
+        await _until(
+          'shared budget is active',
+          () => client.requestBackoffRemaining > Duration.zero,
+        );
+        // The replacement public grant has no candidates. Only the old LAN B
+        // can return after the public winner is installed.
+        network.candidateCount = 0;
+        if (relayLimited) {
+          await _until(
+            'third candidate considered',
+            () => network.directClients
+                .skip(initialDirectClientCount)
+                .contains('192.168.20.7'),
+          );
+          expect(attempts(true), 2);
+        }
+        await _until(
+          'public retry before B finishes',
+          () => attempts(false) == 2,
+        );
+        final secondPublic = network.accessStarts
+            .skip(initialAccessCount)
+            .where((attempt) => !attempt.$1)
+            .elementAt(1);
+        expect(
+          secondPublic.$2 - limited,
+          greaterThanOrEqualTo(const Duration(seconds: 1)),
+        );
+        await _until('public route is usable', () => conversation.canSend);
+        await resume;
+        expect(second.isCompleted, isFalse);
+        expect(attempts(true), 2);
+        expect(host.routeState, ConnectionRouteState.public);
+        network.lateSecondLanSucceeds = true;
+        second.complete();
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        expect(attempts(true), 2);
+        expect(host.routeState, ConnectionRouteState.public);
+        expect(network.activeSessionStreams, 1);
+        expect(conversation.draftText, 'synthetic draft');
+        expect(network.requests.where((r) => r.$2 == 'POST'), isEmpty);
+      },
+    );
+  }
+
   for (final slow in [
     'relay',
     'relay timeout',
@@ -802,7 +971,7 @@ void main() {
         timeout: const Duration(seconds: 25),
         probeTimeout: const Duration(seconds: 5),
         refreshInterval: const Duration(seconds: 30),
-        twoCandidates: dual,
+        candidateCount: dual ? 2 : 1,
       );
       network.limitNextCatalog = true;
       await expectLater(
