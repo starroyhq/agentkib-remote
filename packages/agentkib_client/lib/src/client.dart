@@ -233,7 +233,7 @@ class AgentKibClient {
   Completer<void> _foregroundSignal = Completer<void>();
   Timer? _directTimer, _networkTimer, _networkConfirmation;
   Completer<void>? _networkEvent;
-  Future<void>? _networkProbeFlight;
+  ({int epoch, int generation, Future<void> operation})? _networkProbeFlight;
   bool _networkWakeRecovery = false;
   int _accessReads = 0, _accessVersion = 0;
   int _routeEpoch = 0, _probeEpoch = 0;
@@ -525,11 +525,21 @@ class AgentKibClient {
   }
 
   Future<void> _checkNetwork({bool confirming = false}) {
-    if (_networkProbeFlight case final current?) return current;
+    final epoch = _routeEpoch, generation = _identityGeneration;
+    if (_networkProbeFlight case final flight?
+        when flight.epoch == epoch && flight.generation == generation) {
+      return flight.operation;
+    }
     final operation = _checkNetworkOnce(confirming: confirming);
-    _networkProbeFlight = operation;
+    _networkProbeFlight = (
+      epoch: epoch,
+      generation: generation,
+      operation: operation,
+    );
     return operation.whenComplete(() {
-      if (identical(_networkProbeFlight, operation)) _networkProbeFlight = null;
+      if (identical(_networkProbeFlight?.operation, operation)) {
+        _networkProbeFlight = null;
+      }
     });
   }
 
@@ -538,7 +548,7 @@ class AgentKibClient {
         !_foreground ||
         _routed == null ||
         _hostBackoff.remaining > Duration.zero ||
-        (_recoveryFlight != null &&
+        (_publicRecoveryInFlight &&
             _routeState != ConnectionRouteState.recovering) ||
         _access?.approved != true) {
       return;
@@ -646,9 +656,7 @@ class AgentKibClient {
     // Suspension cancelled the previous timer. If the host is still limiting
     // us, restore the wake-up even when there is no further network event.
     if (_hostBackoff.remaining > Duration.zero) {
-      if (_routeState == ConnectionRouteState.recovering) {
-        _scheduleDirectRefresh();
-      }
+      _deferProbesForBudget();
       return Future.value();
     }
     // LAN may win while the public verification is still in flight. A later
@@ -668,6 +676,7 @@ class AgentKibClient {
     final operation = () async {
       http.Client? probe;
       var transferred = false;
+      var deferredForBudget = false;
       try {
         await _restore();
         if (!current()) return;
@@ -675,7 +684,13 @@ class AgentKibClient {
         unawaited(_probeCandidates());
         probe = _routed!.publicFactory();
         _probes.add(probe);
-        final result = await _readAccessProbe(probe);
+        final result = await _readAccessProbe(
+          probe,
+          onBudgetWait: () {
+            deferredForBudget = true;
+            if (current()) _deferProbesForBudget();
+          },
+        );
         if (!current()) return;
         final next = result.access;
         final previous = _access;
@@ -752,7 +767,7 @@ class AgentKibClient {
         }
         await Future.wait([cookies, applied]);
       } catch (error) {
-        if (current() && !_isBudgetWait(error)) {
+        if (current() && !deferredForBudget && !_isBudgetWait(error)) {
           // Keep the old pool so an extant stream or response can still finish.
           if (forceOld) _publishRoute(ConnectionRouteState.recovering);
           _publishRouteFailure(
@@ -795,6 +810,13 @@ class AgentKibClient {
   bool get _candidateRetryReady =>
       _limitedCandidatePending && _directFlight == null && _canScanCandidates;
 
+  void _deferProbesForBudget({bool candidates = false}) {
+    if (_routeState != ConnectionRouteState.recovering) return;
+    _publicRetryAfterBudget = true;
+    if (candidates) _limitedCandidatePending = true;
+    _scheduleDirectRefresh();
+  }
+
   void _scheduleDirectRefresh() {
     _directTimer?.cancel();
     _directTimer = null;
@@ -805,12 +827,10 @@ class AgentKibClient {
       return;
     }
     Duration? budgetDelay;
-    if (_routeState == ConnectionRouteState.recovering) {
+    if (_routeState == ConnectionRouteState.recovering &&
+        (_publicRetryAfterBudget || _limitedCandidatePending)) {
       final wait = _probeStartWait();
       if (wait > Duration.zero) {
-        // Both routes share the deadline. Keep a relay wake even if a later
-        // LAN completion reschedules the timer after the deadline has passed.
-        _publicRetryAfterBudget = true;
         // Dart timers truncate fractional milliseconds. Never probe early.
         budgetDelay = Duration(
           milliseconds: (wait.inMicroseconds + 999) ~/ 1000,
@@ -828,9 +848,13 @@ class AgentKibClient {
 
   Future<void> _refreshDirect({required bool periodic}) async {
     if (_closed || !_foreground || _routed == null) return;
+    final epoch = _routeEpoch, generation = _identityGeneration;
     try {
       if (_routeState == ConnectionRouteState.recovering) {
-        if (_probeStartWait() > Duration.zero) return;
+        if (_probeStartWait() > Duration.zero) {
+          if (periodic) _publicRetryAfterBudget = true;
+          return;
+        }
         if (!_publicRecoveryInFlight && (periodic || _publicRetryAfterBudget)) {
           // A new public recovery also starts or joins the LAN scan.
           await _recoverRoute();
@@ -844,7 +868,10 @@ class AgentKibClient {
     } catch (_) {
       // The request failure itself triggers transport recovery when appropriate.
     } finally {
-      _scheduleDirectRefresh();
+      // A winning route or a new identity owns its replacement timer.
+      if (epoch == _routeEpoch && generation == _identityGeneration) {
+        _scheduleDirectRefresh();
+      }
     }
   }
 
@@ -943,8 +970,15 @@ class AgentKibClient {
         }
         _probes.add(probe);
         var transferred = false;
+        var deferredForBudget = false;
         try {
-          final result = await _probeAccess(probe);
+          final result = (await _readAccessProbe(
+            probe,
+            onBudgetWait: () {
+              deferredForBudget = true;
+              if (current() && !chosen) _deferProbesForBudget(candidates: true);
+            },
+          )).access;
           if (!current() || chosen) continue;
           if (!result.approved ||
               result.bootId != identity.bootId ||
@@ -986,18 +1020,8 @@ class AgentKibClient {
           _restartStreams();
           _scheduleDirectRefresh();
         } catch (error) {
-          // A shared quota says nothing about the reachability of this LAN.
-          if (_isBudgetWait(error)) {
-            // The public probe may already have failed and armed the ordinary
-            // periodic timer before this candidate reported a new deadline.
-            if (current() &&
-                !chosen &&
-                _routeState == ConnectionRouteState.recovering) {
-              _limitedCandidatePending = true;
-              _scheduleDirectRefresh();
-            }
-            return;
-          }
+          // A refused probe keeps its budget classification through cleanup.
+          if (deferredForBudget || _isBudgetWait(error)) return;
           if (current() && !chosen) {
             _publishRouteFailure(
               ConnectionRouteState.lan,
@@ -1022,9 +1046,6 @@ class AgentKibClient {
     });
     return operation;
   }
-
-  Future<Access> _probeAccess(http.Client probe) async =>
-      (await _readAccessProbe(probe)).access;
 
   Iterable<_SessionWatcher> _activeRouteWatchers() => _watchers.where(
     (watcher) =>
@@ -1059,8 +1080,12 @@ class AgentKibClient {
             } else {
               prepared[watcher] = stream;
             }
-          } catch (_) {
-            if (!watcher.stopped) refused = true;
+          } catch (error) {
+            if (watcher.stopped) return;
+            refused = true;
+            if (current() && error is ApiException && error.statusCode == 429) {
+              _deferProbesForBudget();
+            }
           }
         }),
       );
@@ -1361,6 +1386,7 @@ class AgentKibClient {
     http.Client probe, {
     bool rateDiagnostics = false,
     bool Function()? startupCurrent,
+    void Function()? onBudgetWait,
   }) async {
     final abort = CancellationToken();
     final uri = connection.endpoint(
@@ -1370,7 +1396,12 @@ class AgentKibClient {
 
     Future<http.StreamedResponse> readProbe() async {
       for (var retries = 0; ; retries++) {
-        _reserveProbeStart();
+        try {
+          _reserveProbeStart();
+        } on ApiException catch (error) {
+          if (_isBudgetWait(error)) onBudgetWait?.call();
+          rethrow;
+        }
         final request =
             http.AbortableRequest('GET', uri, abortTrigger: abort.whenCancelled)
               ..followRedirects = false
@@ -1408,6 +1439,9 @@ class AgentKibClient {
               response.headers['retry-after'],
               streamSlots: false,
             );
+            // Record the wake from the refusal. The deadline can pass while
+            // the response is being cancelled and the probe slot is held.
+            if (!abort.isCancelled) onBudgetWait?.call();
             await response.stream.listen(null).cancel();
             throw ApiException(_errors['rateLimited']!, statusCode: 429);
           }
