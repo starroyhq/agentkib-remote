@@ -571,15 +571,27 @@ final class GlassInteractionUITests: XCTestCase {
     // arbitrary Other element or a similarly named button behind the palette.
     let floating = app.otherElements.matching(identifier: "UIColorPickerView").firstMatch
     let title = floating.staticTexts.matching(NSPredicate(format: "label == %@", "Sample color")).firstMatch
+    let picker = app.otherElements["UIColorPicker"]
+    let hostTitle = "AgentKib acceptance"
+    let otherBar = app.navigationBars.matching(
+      NSPredicate(format: "identifier != %@ AND label != %@", hostTitle, hostTitle)
+    ).firstMatch
+    // A container may precede its title or disappear before the timeout.
+    // Seeing it rules out a missed touch, but does not satisfy the title check.
+    var sawContainer = false
     let presented = NSPredicate { _, _ in
-      navigation.exists || (floating.exists && title.exists)
+      let hasNavigation = navigation.exists
+      let hasFloating = !hasNavigation && floating.exists
+      if firstPresentation && !sawContainer {
+        sawContainer = hasNavigation || hasFloating || picker.exists || otherBar.exists
+      }
+      return hasNavigation || (hasFloating && title.exists)
     }
     let result = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: presented, object: nil)], timeout: 15)
     // The glass package also reproduces a missing first presentation in pure UIKit.
-    // A visible palette with a wrong title, and every reopening, remain strict.
-    if firstPresentation && result == .timedOut && !navigation.exists && !floating.exists
-        && !app.otherElements["UIColorPicker"].exists && app.buttons["Sample color"].isHittable
-        && app.navigationBars.count == 1 && app.navigationBars["AgentKib acceptance"].exists
+    if firstPresentation && result == .timedOut && !sawContainer
+        && !navigation.exists && !floating.exists && !picker.exists && app.buttons["Sample color"].isHittable
+        && app.navigationBars.count == 1 && app.navigationBars[hostTitle].exists
         && !app.alerts.firstMatch.exists {
       try app.isolateFirstTouch("first system palette did not appear")
     }
