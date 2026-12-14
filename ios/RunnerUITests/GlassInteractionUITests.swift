@@ -414,7 +414,10 @@ final class GlassInteractionUITests: XCTestCase {
 
   private func selectTab(_ title: String) {
     let item = app.tabBars.buttons[title].firstMatch
-    requireHittable(item)
+    let ready = app.waitForPageState("The native \(title) tab must be hittable", timeout: AppPageWait.nativeTabTarget) {
+      item.isHittable
+    }
+    guard ready else { return }
     item.tap()
     expectTab(title)
   }
@@ -927,11 +930,13 @@ private enum AppPageWait {
 private struct PageAccessibilitySnapshot {
   let frame: CGRect
   private let elements: [XCUIElementSnapshot]
+  private let tabElements: [XCUIElementSnapshot]
   private let visibleFrame: CGRect
 
   init(_ root: XCUIElementSnapshot) {
     frame = root.frame
     elements = root.descendants
+    tabElements = elements.filter { $0.elementType == .tabBar }.flatMap(\.descendants)
     let keyboardFrames = elements.filter {
       $0.elementType == .keyboard || ($0.elementType == .other &&
         ($0.identifier == "inputView" || $0.identifier == "SystemInputAssistantView"))
@@ -940,12 +945,7 @@ private struct PageAccessibilitySnapshot {
   }
 
   func nativeTab(_ name: String) -> XCUIElementSnapshot? {
-    for bar in elements where bar.elementType == .tabBar {
-      if let button = bar.descendants.first(where: { $0.matchesButton(name) }) {
-        return button
-      }
-    }
-    return nil
+    tabElements.first { $0.matchesButton(name) }
   }
 
   func button(_ name: String) -> XCUIElementSnapshot? {
