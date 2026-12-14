@@ -102,6 +102,8 @@ class ConversationControls extends ChangeNotifier {
   String? _resumeScope;
   bool _hadScheduleReconcile = false;
   int _queuePauseGeneration = 0;
+  int _legacyQueueContentEpoch = 0;
+  SessionQueue? _observedLegacyPendingSnapshot;
   bool _queuePauseObserved = false;
   int? _observedScheduleRevision;
   int _epoch = 0;
@@ -356,6 +358,35 @@ class ConversationControls extends ChangeNotifier {
   /// later pause batch.
   int get queuePauseGeneration => _queuePauseGeneration;
 
+  /// Monotonic generation for legacy queue resumption (older hosts without a
+  /// `schedule` projection). Advances on every pause-batch boundary and
+  /// whenever a verified queue snapshot substantively changes the visible
+  /// pending items (order, identity, text, attachments, completeness, or
+  /// pagination cursor), while remaining stable across equivalent rereads.
+  int get legacyResumeGeneration =>
+      _queuePauseGeneration + _legacyQueueContentEpoch;
+
+  void _syncLegacyQueueContentEpoch() {
+    final current = queue;
+    if (!c.valid || current == null) {
+      if (_observedLegacyPendingSnapshot != null) {
+        _observedLegacyPendingSnapshot = null;
+        _legacyQueueContentEpoch++;
+      }
+      return;
+    }
+    final observed = _observedLegacyPendingSnapshot;
+    if (observed == null) {
+      _observedLegacyPendingSnapshot = current;
+      return;
+    }
+    if (identical(observed, current)) return;
+    if (!_samePendingQueueSnapshot(observed, current)) {
+      _legacyQueueContentEpoch++;
+    }
+    _observedLegacyPendingSnapshot = current;
+  }
+
   void _retireQueuePauseGeneration() {
     if (!_queuePauseObserved) return;
     _queuePauseObserved = false;
@@ -364,6 +395,7 @@ class ConversationControls extends ChangeNotifier {
   }
 
   void _syncQueuePauseGeneration() {
+    _syncLegacyQueueContentEpoch();
     if (!c.valid ||
         queuePauseEnded ||
         c.live?.status == 'running' ||
@@ -704,13 +736,13 @@ class ConversationControls extends ChangeNotifier {
     BuildContext context,
     SessionQueue snapshot, {
     required String expectedSessionId,
-    required int expectedPauseGeneration,
+    required int expectedGeneration,
   }) async {
     if (_disposed ||
         !c.valid ||
         c.session.id != expectedSessionId ||
         stopPausesQueue ||
-        expectedPauseGeneration != _queuePauseGeneration) {
+        expectedGeneration != legacyResumeGeneration) {
       return;
     }
     final current = queue;

@@ -4230,6 +4230,7 @@ void main() {
         final controls = tester
             .widget<QueueDock>(find.byType(QueueDock))
             .controls;
+        final beforeLegacyGen = controls.legacyResumeGeneration;
         client.queueItems = const [
           {'id': 'q1', 'text': 'Edited queued item', 'status': 'pending'},
           {'id': 'q2', 'text': 'Second queued item', 'status': 'pending'},
@@ -4237,11 +4238,11 @@ void main() {
         client.invalidateQueue();
         await tester.idle();
         expect(controls.queueFresh, isTrue);
+        expect(controls.legacyResumeGeneration, greaterThan(beforeLegacyGen));
 
         await tester.tap(dockResume);
         await tester.idle();
         expect(client.dispatched, isEmpty);
-        expect(controls.staleAction, isTrue);
 
         // 2) After batch rotation (12 -> 13 empty -> 14 painted), same-batch
         //    bump to 15 (reread complete, unrepainted) keeps node14 ID and
@@ -4318,6 +4319,426 @@ void main() {
                   opened.client.dispatched,
                   [('queue-resume', 15, 'claude-code')],
                   reason: '$platform/$entry: dispatches rev 15 on first tap',
+                );
+              } finally {
+                semantics.dispose();
+              }
+            }
+          } finally {
+            debugDefaultTargetPlatformOverride = null;
+          }
+        }
+      },
+    );
+
+    testWidgets(
+      'legacy QueueDock without schedule rejects held pointer and delayed '
+      'semantics tap across repaint when pending content substantively changes',
+      (tester) async {
+        const changes = [
+          'swap-order',
+          'edit-head-text',
+          'swap-head-id',
+          'add-head-attachment',
+          'edit-tail-text',
+          'change-pagination',
+        ];
+        for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+          debugDefaultTargetPlatformOverride = platform;
+          try {
+            for (final change in changes) {
+              for (final input in ['held-touch', 'delayed-semantics']) {
+                for (final repaintAfter in [false, true]) {
+                  final label =
+                      '$platform/$change/$input/${repaintAfter ? 'after-repaint' : 'before-repaint'}';
+                  final client = await openLegacyDockSession(
+                    tester,
+                    platform: platform,
+                    withSchedule: false,
+                  );
+                  final controls = tester
+                      .widget<QueueDock>(find.byType(QueueDock))
+                      .controls;
+                  final semantics = tester.ensureSemantics();
+                  try {
+                    // Verify keyboard focus stays intact when semantics rotates.
+                    if (repaintAfter && input == 'delayed-semantics') {
+                      var focused = false;
+                      for (var i = 0; i < 12; i++) {
+                        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+                        await tester.pump();
+                        if (focusIsInside(tester, dockResume)) {
+                          focused = true;
+                          break;
+                        }
+                      }
+                      expect(focused, isTrue, reason: label);
+                    }
+                    final node12 = tester.getSemantics(dockResume);
+                    TestGesture? held;
+                    if (input == 'held-touch') {
+                      held = await tester.startGesture(
+                        tester.getCenter(dockResume),
+                      );
+                      await tester.pump(const Duration(milliseconds: 30));
+                    } else {
+                      await tester.pump(const Duration(milliseconds: 30));
+                    }
+
+                    // Apply substantive pending change at rev 14.
+                    client.state = client.state.merge({'revision': 14});
+                    switch (change) {
+                      case 'swap-order':
+                        client.queueItems = const [
+                          {
+                            'id': 'q2',
+                            'text': 'Second queued item',
+                            'status': 'pending',
+                          },
+                          {
+                            'id': 'q1',
+                            'text': 'First queued item',
+                            'status': 'pending',
+                          },
+                        ];
+                      case 'edit-head-text':
+                        client.queueItems = const [
+                          {
+                            'id': 'q1',
+                            'text': 'Edited first queued item',
+                            'status': 'pending',
+                          },
+                          {
+                            'id': 'q2',
+                            'text': 'Second queued item',
+                            'status': 'pending',
+                          },
+                        ];
+                      case 'swap-head-id':
+                        client.queueItems = const [
+                          {
+                            'id': 'q1-replaced',
+                            'text': 'First queued item',
+                            'status': 'pending',
+                          },
+                          {
+                            'id': 'q2',
+                            'text': 'Second queued item',
+                            'status': 'pending',
+                          },
+                        ];
+                      case 'add-head-attachment':
+                        client.queueItems = const [
+                          {
+                            'id': 'q1',
+                            'text': 'First queued item',
+                            'status': 'pending',
+                            'hasAttachments': true,
+                            'attachmentIds': ['att-1'],
+                          },
+                          {
+                            'id': 'q2',
+                            'text': 'Second queued item',
+                            'status': 'pending',
+                          },
+                        ];
+                      case 'edit-tail-text':
+                        client.queueItems = const [
+                          {
+                            'id': 'q1',
+                            'text': 'First queued item',
+                            'status': 'pending',
+                          },
+                          {
+                            'id': 'q2',
+                            'text': 'Edited second queued item',
+                            'status': 'pending',
+                          },
+                        ];
+                      case 'change-pagination':
+                        client.onQueueOverride = () async =>
+                            SessionQueue.fromJson({
+                              'sessionId': testSession().id,
+                              'paused': true,
+                              'requiresResume': true,
+                              'reason': 'cancelled',
+                              'complete': false,
+                              'nextCursor': 'cursor-2',
+                              'data': const [
+                                {
+                                  'id': 'q1',
+                                  'text': 'First queued item',
+                                  'status': 'pending',
+                                },
+                                {
+                                  'id': 'q2',
+                                  'text': 'Second queued item',
+                                  'status': 'pending',
+                                },
+                              ],
+                            });
+                    }
+                    client.emitState();
+                    client.invalidateQueue();
+                    await tester.idle();
+                    expect(controls.queueRevision, 14, reason: label);
+                    expect(controls.queueFresh, isTrue, reason: label);
+
+                    if (repaintAfter) {
+                      await tester.pump(const Duration(milliseconds: 16));
+                      await tester.pump(const Duration(milliseconds: 40));
+                      expect(
+                        tester.getSemantics(dockResume).id,
+                        isNot(node12.id),
+                        reason: '$label: semantics node ID must rotate after repaint',
+                      );
+                      if (input == 'delayed-semantics') {
+                        expect(
+                          focusIsInside(tester, dockResume),
+                          isTrue,
+                          reason: '$label: keyboard focus must survive semantics rotation',
+                        );
+                      }
+                    }
+
+                    if (input == 'held-touch') {
+                      await held!.up();
+                    } else {
+                      tester.binding.platformDispatcher.onSemanticsActionEvent!(
+                        SemanticsActionEvent(
+                          type: SemanticsAction.tap,
+                          viewId: tester.view.viewId,
+                          nodeId: node12.id,
+                        ),
+                      );
+                    }
+                    await tester.idle();
+                    await tester.pump(const Duration(milliseconds: 16));
+                    await tester.pump(const Duration(milliseconds: 40));
+
+                    expect(
+                      client.dispatched,
+                      isEmpty,
+                      reason: '$label: stale action must not resume changed queue',
+                    );
+
+                    // Fresh action on repainted rev 14 dispatches once.
+                    final node14 = tester.getSemantics(dockResume);
+                    expect(node14.id, isNot(node12.id), reason: label);
+                    if (input == 'held-touch') {
+                      await tester.tap(dockResume);
+                    } else {
+                      tester.binding.platformDispatcher.onSemanticsActionEvent!(
+                        SemanticsActionEvent(
+                          type: SemanticsAction.tap,
+                          viewId: tester.view.viewId,
+                          nodeId: node14.id,
+                        ),
+                      );
+                    }
+                    await tester.idle();
+                    await tester.pump(const Duration(milliseconds: 50));
+                    expect(
+                      client.dispatched,
+                      [('queue-resume', 14, 'claude-code')],
+                      reason: '$label: fresh action on rev 14 dispatches once',
+                    );
+                  } finally {
+                    semantics.dispose();
+                  }
+                }
+              }
+            }
+          } finally {
+            debugDefaultTargetPlatformOverride = null;
+          }
+        }
+      },
+    );
+
+    testWidgets(
+      'legacy QueueDock single-frame (16ms) window blocks stale press before or '
+      'after reread via state+invalidate or session-ready, while equivalent '
+      'noise rereads stay seamless',
+      (tester) async {
+        for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+          debugDefaultTargetPlatformOverride = platform;
+          try {
+            // 1) Shortest single-frame (16ms) window across drivers and timings.
+            for (final useReady in [false, true]) {
+              for (final change in ['edit-head-text', 'swap-order']) {
+                for (final timing in ['down-before-reread', 'down-on-stale-12']) {
+                  final label = '$platform/$useReady/$change/$timing';
+                  final client = await openLegacyDockSession(
+                    tester,
+                    platform: platform,
+                    withSchedule: false,
+                  );
+                  final pos = tester.getCenter(dockResume);
+                  TestGesture? finger;
+                  if (timing == 'down-before-reread') {
+                    finger = await tester.startGesture(pos);
+                  }
+
+                  client.state = client.state.merge({'revision': 14});
+                  client.queueItems = change == 'swap-order'
+                      ? const [
+                          {
+                            'id': 'q2',
+                            'text': 'Second queued item',
+                            'status': 'pending',
+                          },
+                          {
+                            'id': 'q1',
+                            'text': 'First queued item',
+                            'status': 'pending',
+                          },
+                        ]
+                      : const [
+                          {
+                            'id': 'q1',
+                            'text': 'Edited first queued item',
+                            'status': 'pending',
+                          },
+                          {
+                            'id': 'q2',
+                            'text': 'Second queued item',
+                            'status': 'pending',
+                          },
+                        ];
+                  if (useReady) {
+                    client.ready();
+                  } else {
+                    client.emitState();
+                    client.invalidateQueue();
+                  }
+                  await tester.idle();
+
+                  if (timing == 'down-on-stale-12') {
+                    finger = await tester.startGesture(pos);
+                  }
+
+                  // Advance a single 16ms frame so rev 14 paints before pointer up.
+                  await tester.pump(const Duration(milliseconds: 16));
+                  await finger!.up();
+                  await tester.idle();
+                  await tester.pump(const Duration(milliseconds: 40));
+
+                  expect(
+                    client.dispatched,
+                    isEmpty,
+                    reason: '$label: single-frame repaint must not dispatch stale pointer',
+                  );
+
+                  await tester.tap(dockResume);
+                  await tester.idle();
+                  await tester.pump(const Duration(milliseconds: 40));
+                  expect(
+                    client.dispatched,
+                    [('queue-resume', 14, 'claude-code')],
+                    reason: '$label: fresh tap on rev 14 dispatches once',
+                  );
+                }
+              }
+            }
+
+            // 2) Legal non-substantive noise rereads keep focus, semantics ID,
+            //    and allow held-pointer release both before and after repaint.
+            for (final repaintAfter in [false, true]) {
+              final label = '$platform/noise/${repaintAfter ? 'after' : 'before'}';
+              final client = await openLegacyDockSession(
+                tester,
+                platform: platform,
+                withSchedule: false,
+              );
+              // Seed initial queue containing dispatched + unknown + 2 pending items.
+              client.onQueueOverride = () async => SessionQueue.fromJson({
+                'sessionId': testSession().id,
+                'paused': true,
+                'requiresResume': true,
+                'reason': 'cancelled',
+                'data': const [
+                  {
+                    'id': 'q1',
+                    'text': 'First queued item',
+                    'status': 'pending',
+                    'actions': {'delete': {'available': true}},
+                  },
+                  {'id': 'd1', 'text': 'Done item', 'status': 'dispatched'},
+                  {
+                    'id': 'q2',
+                    'text': 'Second queued item',
+                    'status': 'pending',
+                  },
+                  {'id': 'u1', 'text': 'Unknown item', 'status': 'unknown'},
+                ],
+              });
+              client.invalidateQueue();
+              await tester.idle();
+              await tester.pumpAndSettle();
+
+              final controls = tester
+                  .widget<QueueDock>(find.byType(QueueDock))
+                  .controls;
+              final genBefore = controls.legacyResumeGeneration;
+              final semantics = tester.ensureSemantics();
+              try {
+                final node12 = tester.getSemantics(dockResume);
+                final finger = await tester.startGesture(
+                  tester.getCenter(dockResume),
+                );
+                await tester.pump(const Duration(milliseconds: 30));
+
+                // Move dispatched to front, unknown to end, reorder JSON keys,
+                // and flip delete capability while keeping pending order [q1, q2].
+                client.state = client.state.merge({'revision': 14});
+                client.onQueueOverride = () async => SessionQueue.fromJson({
+                  'reason': 'cancelled',
+                  'requiresResume': true,
+                  'paused': true,
+                  'sessionId': testSession().id,
+                  'data': const [
+                    {'status': 'dispatched', 'text': 'Done item', 'id': 'd1'},
+                    {
+                      'status': 'pending',
+                      'actions': {'delete': {'available': false}},
+                      'text': 'First queued item',
+                      'id': 'q1',
+                    },
+                    {
+                      'text': 'Second queued item',
+                      'id': 'q2',
+                      'status': 'pending',
+                    },
+                    {'status': 'unknown', 'id': 'u1', 'text': 'Unknown item'},
+                  ],
+                });
+                client.emitState();
+                client.invalidateQueue();
+                await tester.idle();
+                expect(
+                  controls.legacyResumeGeneration,
+                  genBefore,
+                  reason: '$label: equivalent noise reread must keep generation',
+                );
+
+                if (repaintAfter) {
+                  await tester.pump(const Duration(milliseconds: 16));
+                  await tester.pump(const Duration(milliseconds: 40));
+                }
+                expect(
+                  tester.getSemantics(dockResume).id,
+                  node12.id,
+                  reason: '$label: equivalent noise reread must keep semantics ID',
+                );
+
+                await finger.up();
+                await tester.idle();
+                await tester.pump(const Duration(milliseconds: 40));
+                expect(
+                  client.dispatched,
+                  [('queue-resume', 14, 'claude-code')],
+                  reason: '$label: equivalent noise reread must dispatch rev 14',
                 );
               } finally {
                 semantics.dispose();
