@@ -379,7 +379,7 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
                                 message: s.selectComputer,
                               ),
                       )
-                    : LiquidGlassScrollEdgeEffect(
+                    : AppScrollEdgeEffect(
                         bottom: bottomBarHeight + 12,
                         child: _results(
                           context,

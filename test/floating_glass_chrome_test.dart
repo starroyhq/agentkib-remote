@@ -22,6 +22,7 @@ import 'package:agentkib_remote/ui/inspector_header.dart';
 import 'package:agentkib_remote/ui/preview_parts.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -37,9 +38,12 @@ Widget _app(
   bool reduceTransparency = false,
   bool highContrast = false,
   double textScale = 1,
+  TargetPlatform? platform,
   EdgeInsets padding = const EdgeInsets.only(top: 59, bottom: 34),
 }) => MaterialApp(
-  theme: buildAppTheme(brightness),
+  theme: platform == null
+      ? buildAppTheme(brightness)
+      : buildAppTheme(brightness).copyWith(platform: platform),
   locale: const Locale('en'),
   supportedLocales: const [
     Locale('en'),
@@ -119,7 +123,7 @@ class _SearchCatalogClient extends FakeHostClient {
           'agent': 'codex',
           'workspaceId': 'workspace-a',
           'title': 'Session $i',
-          'readable': true,
+          'availability': 'readable',
         },
     ],
   });
@@ -894,6 +898,315 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(topFade, findsNothing);
+      }
+    },
+  );
+
+  testWidgets(
+    'ResourcePicker keyboard Tab and Shift+Tab keep focused rows clear of floating top bar, SelectionBar, and opaque edge',
+    (tester) async {
+      final scenarios = [
+        (
+          name: '390x844 1x opaque',
+          size: const Size(390, 844),
+          scale: 1.0,
+          padding: const EdgeInsets.only(top: 59, bottom: 34),
+          opaque: true,
+          targetIndex: 11,
+          key: LogicalKeyboardKey.space,
+        ),
+        (
+          name: '360x800 2x opaque',
+          size: const Size(360, 800),
+          scale: 2.0,
+          padding: const EdgeInsets.only(top: 59, bottom: 34),
+          opaque: true,
+          targetIndex: 8,
+          key: LogicalKeyboardKey.space,
+        ),
+        (
+          name: '844x390 1.5x landscape opaque',
+          size: const Size(844, 390),
+          scale: 1.5,
+          padding: const EdgeInsets.fromLTRB(47, 0, 47, 21),
+          opaque: true,
+          targetIndex: 4,
+          key: LogicalKeyboardKey.space,
+        ),
+        (
+          name: '360x800 1x glass Enter',
+          size: const Size(360, 800),
+          scale: 1.0,
+          padding: const EdgeInsets.only(top: 59, bottom: 34),
+          opaque: false,
+          targetIndex: 11,
+          key: LogicalKeyboardKey.enter,
+        ),
+      ];
+
+      for (final s in scenarios) {
+        _setPhoneViewport(tester, size: s.size);
+        late _ResourceClient client;
+        final host = HostRepository(
+          MemorySecrets(),
+          clientFactory: (connection, _, _) =>
+              client = _ResourceClient(connection, count: 26),
+        );
+        await host.connect('https://resources.example.test');
+        final controller = ConversationController(host, testSession());
+        await controller.initialize();
+        client.ready();
+
+        final navKey = GlobalKey<NavigatorState>();
+        await tester.pumpWidget(
+          _app(
+            Navigator(
+              key: navKey,
+              onGenerateRoute: (_) => MaterialPageRoute<void>(
+                builder: (_) => const Scaffold(body: Text('Root')),
+              ),
+            ),
+            textScale: s.scale,
+            platform: TargetPlatform.iOS,
+            padding: s.padding,
+            reduceTransparency: s.opaque,
+          ),
+        );
+        await tester.pumpAndSettle();
+        navKey.currentState!.push(
+          MaterialPageRoute<void>(
+            builder: (_) => ResourcePicker(controller: controller),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Tap File 0 (no manual focus jump) so Tab traverses naturally from
+        // the start of the page just as on iOS hardware keyboard navigation.
+        await tester.tap(find.byKey(const ValueKey('resource-r0')));
+        await tester.pumpAndSettle();
+
+        final listFinder = find.descendant(
+          of: find.byType(ResourcePicker),
+          matching: find.byType(ListView),
+        );
+        final listElement = tester.element(listFinder);
+        bool isInsideList(BuildContext ctx) {
+          var inside = false;
+          ctx.visitAncestorElements((ancestor) {
+            if (ancestor == listElement) {
+              inside = true;
+              return false;
+            }
+            return true;
+          });
+          return inside;
+        }
+
+        void expectFocusedRowVisible(String step) {
+          final focus = FocusManager.instance.primaryFocus;
+          final ctx = focus?.context;
+          if (ctx == null || !isInsideList(ctx)) return;
+          final box = ctx.findRenderObject()! as RenderBox;
+          final rect = box.localToGlobal(Offset.zero) & box.size;
+          final barRect = tester.getRect(find.byType(SelectionBar));
+          final edge = tester.widget<AppScrollEdgeEffect>(
+            find.byType(AppScrollEdgeEffect),
+          );
+          final maxBottom = s.opaque
+              ? math.min(barRect.top, s.size.height - edge.bottom)
+              : barRect.top;
+          expect(
+            rect.top,
+            greaterThanOrEqualTo(edge.top - 0.5),
+            reason: '${s.name} ($step): focused row covered by top bar ($rect)',
+          );
+          expect(
+            rect.bottom,
+            lessThanOrEqualTo(maxBottom + 0.5),
+            reason:
+                '${s.name} ($step): focused row covered by bottom bar/edge ($rect, maxBottom=$maxBottom)',
+          );
+        }
+
+        // Tab forward to targetIndex, asserting unobstructed visibility at each step.
+        final targetKey = ValueKey('resource-r${s.targetIndex}');
+        var reachedTarget = false;
+        for (var i = 0; i < 30; i++) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.pumpAndSettle();
+          expectFocusedRowVisible('Tab #$i');
+          final ctx = FocusManager.instance.primaryFocus?.context;
+          if (ctx != null) {
+            var matchesTarget = false;
+            ctx.visitAncestorElements((ancestor) {
+              if (ancestor.widget.key == targetKey) {
+                matchesTarget = true;
+                return false;
+              }
+              return true;
+            });
+            if (matchesTarget) {
+              reachedTarget = true;
+              break;
+            }
+          }
+        }
+        expect(reachedTarget, isTrue, reason: '${s.name}: did not reach $targetKey');
+
+        // Activate focused target row via Space or Enter while visible.
+        await tester.sendKeyEvent(s.key);
+        await tester.pumpAndSettle();
+        expect(find.byType(ResourcePicker), findsOneWidget);
+        expect(find.text('2 selected'), findsOneWidget);
+        expect(controller.resourceIds, isEmpty);
+
+        // Reverse Tab back up and confirm rows stay clear of the top bar too.
+        for (var i = 0; i < s.targetIndex; i++) {
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+          await tester.pumpAndSettle();
+          expectFocusedRowVisible('Shift+Tab #$i');
+        }
+
+        // Explicit Add closes picker and commits both selections.
+        await tester.tap(find.byKey(const ValueKey('resources-add')));
+        await tester.pumpAndSettle();
+        expect(find.byType(ResourcePicker), findsNothing);
+        expect(
+          controller.resourceIds,
+          containsAll(['r0', 'r${s.targetIndex}']),
+        );
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+        controller.dispose();
+        host.dispose();
+      }
+    },
+  );
+
+  testWidgets(
+    'SearchScreen keyboard Tab and Shift+Tab keep focused readable sessions clear of floating search dock',
+    (tester) async {
+      final scenarios = [
+        (
+          name: '390x844 1x',
+          size: const Size(390, 844),
+          scale: 1.0,
+          padding: const EdgeInsets.only(top: 59, bottom: 34),
+        ),
+        (
+          name: '360x800 2x',
+          size: const Size(360, 800),
+          scale: 2.0,
+          padding: const EdgeInsets.only(top: 59, bottom: 34),
+        ),
+        (
+          name: '844x390 1.5x landscape',
+          size: const Size(844, 390),
+          scale: 1.5,
+          padding: const EdgeInsets.fromLTRB(47, 0, 47, 21),
+        ),
+      ];
+
+      for (final s in scenarios) {
+        _setPhoneViewport(tester, size: s.size);
+        final host = HostRepository(
+          MemorySecrets(),
+          clientFactory: (connection, _, _) =>
+              _SearchCatalogClient(connection, 26),
+        );
+        await host.connect('https://search.example.test');
+
+        await tester.pumpWidget(
+          _app(
+            SearchView(host: host, fullTextOnly: false),
+            textScale: s.scale,
+            platform: TargetPlatform.iOS,
+            padding: s.padding,
+            reduceTransparency: true,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const ValueKey('search-query')),
+          'Session',
+        );
+        await tester.pumpAndSettle();
+
+        final listFinder = find.byType(ListView);
+        expect(listFinder, findsOneWidget);
+        final listElement = tester.element(listFinder);
+        bool isInsideList(BuildContext ctx) {
+          var inside = false;
+          ctx.visitAncestorElements((ancestor) {
+            if (ancestor == listElement) {
+              inside = true;
+              return false;
+            }
+            return true;
+          });
+          return inside;
+        }
+
+        final dockFinder = find.ancestor(
+          of: find.byKey(const ValueKey('search-query')),
+          matching: find.byType(SafeArea),
+        );
+
+        void expectFocusedSessionVisible(String step) {
+          final focus = FocusManager.instance.primaryFocus;
+          final ctx = focus?.context;
+          if (ctx == null || !isInsideList(ctx)) return;
+          final box = ctx.findRenderObject()! as RenderBox;
+          final rect = box.localToGlobal(Offset.zero) & box.size;
+          final listRect = tester.getRect(listFinder);
+          final dockRect = tester.getRect(dockFinder.first);
+          final edge = tester.widget<LiquidGlassScrollEdgeEffect>(
+            find.byType(LiquidGlassScrollEdgeEffect),
+          );
+          final maxBottom = math.min(dockRect.top, listRect.bottom - edge.bottom);
+          expect(
+            rect.top,
+            greaterThanOrEqualTo(listRect.top - 0.5),
+            reason: '${s.name} ($step): focused session clipped at top ($rect)',
+          );
+          expect(
+            rect.bottom,
+            lessThanOrEqualTo(maxBottom + 0.5),
+            reason:
+                '${s.name} ($step): focused session covered by search dock/edge ($rect, maxBottom=$maxBottom)',
+          );
+        }
+
+        // Tab naturally from the search field across the page and down through
+        // readable session rows.
+        var focusedSteps = 0;
+        for (var i = 0; i < 24; i++) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.pumpAndSettle();
+          final ctx = FocusManager.instance.primaryFocus?.context;
+          if (ctx != null && isInsideList(ctx)) {
+            focusedSteps++;
+            expectFocusedSessionVisible('Tab #$i');
+          }
+        }
+        expect(focusedSteps, greaterThanOrEqualTo(10), reason: s.name);
+
+        // Reverse Tab back up.
+        for (var i = 0; i < 8; i++) {
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+          await tester.pumpAndSettle();
+          expectFocusedSessionVisible('Shift+Tab #$i');
+        }
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+        host.dispose();
       }
     },
   );

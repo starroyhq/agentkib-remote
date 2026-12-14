@@ -788,7 +788,7 @@ class _DiffBodyState extends State<DiffBody> {
     }
 
     Widget withBottomEdge(Widget list) => widget.bottomEdgeExtent > 0
-        ? LiquidGlassScrollEdgeEffect(
+        ? AppScrollEdgeEffect(
             bottom: widget.bottomEdgeExtent,
             color: colors.surface,
             child: list,

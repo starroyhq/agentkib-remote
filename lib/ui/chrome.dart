@@ -552,6 +552,135 @@ class AppScrollEdgeEffect extends StatefulWidget {
 
 class _AppScrollEdgeEffectState extends State<AppScrollEdgeEffect> {
   bool _underTop = false;
+  bool _listeningFocus = false;
+  bool _revealScheduled = false;
+
+  bool get _hasOcclusion => widget.top > 0 || widget.bottom > 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncFocusListener();
+  }
+
+  @override
+  void didUpdateWidget(AppScrollEdgeEffect oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncFocusListener();
+    if (widget.top != oldWidget.top || widget.bottom != oldWidget.bottom) {
+      _scheduleFocusReveal();
+    }
+  }
+
+  @override
+  void dispose() {
+    if (_listeningFocus) {
+      FocusManager.instance.removeListener(_onFocusChanged);
+      _listeningFocus = false;
+    }
+    super.dispose();
+  }
+
+  void _syncFocusListener() {
+    final shouldListen = _hasOcclusion;
+    if (shouldListen == _listeningFocus) return;
+    if (shouldListen) {
+      FocusManager.instance.addListener(_onFocusChanged);
+    } else {
+      FocusManager.instance.removeListener(_onFocusChanged);
+    }
+    _listeningFocus = shouldListen;
+  }
+
+  bool _containsContext(BuildContext target) {
+    if (!mounted) return false;
+    var inside = false;
+    target.visitAncestorElements((ancestor) {
+      if (ancestor == context) {
+        inside = true;
+        return false;
+      }
+      return true;
+    });
+    return inside;
+  }
+
+  void _onFocusChanged() {
+    if (!mounted || !_hasOcclusion) return;
+    final focusContext = FocusManager.instance.primaryFocus?.context;
+    if (focusContext == null || !_containsContext(focusContext)) return;
+    _scheduleFocusReveal();
+  }
+
+  void _scheduleFocusReveal() {
+    if (!mounted || !_hasOcclusion || _revealScheduled) return;
+    final focusContext = FocusManager.instance.primaryFocus?.context;
+    if (focusContext == null || !_containsContext(focusContext)) return;
+    _revealScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _revealScheduled = false;
+      if (!mounted) return;
+      _revealFocused();
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  void _revealFocused() {
+    final focusContext = FocusManager.instance.primaryFocus?.context;
+    if (focusContext == null ||
+        !focusContext.mounted ||
+        !_containsContext(focusContext)) {
+      return;
+    }
+    final scrollable = Scrollable.maybeOf(focusContext, axis: Axis.vertical);
+    if (scrollable == null || !_containsContext(scrollable.context)) {
+      return;
+    }
+    final position = scrollable.position;
+    if (!position.hasPixels || !position.hasViewportDimension) return;
+    final containerBox = context.findRenderObject() as RenderBox?;
+    final focusBox = focusContext.findRenderObject() as RenderBox?;
+    if (containerBox == null ||
+        focusBox == null ||
+        !containerBox.attached ||
+        !focusBox.attached ||
+        !containerBox.hasSize ||
+        !focusBox.hasSize) {
+      return;
+    }
+    final containerRect =
+        containerBox.localToGlobal(Offset.zero) & containerBox.size;
+    final focusRect = focusBox.localToGlobal(Offset.zero) & focusBox.size;
+    final visibleTop = containerRect.top + widget.top;
+    final visibleBottom = containerRect.bottom - widget.bottom;
+    final visibleHeight = visibleBottom - visibleTop;
+    if (visibleHeight <= 0) return;
+
+    // Multi-line editors (such as a full-document read-only TextField) span
+    // beyond the viewport; do not hijack scroll when already visible.
+    if (focusRect.height >= visibleHeight - 1 &&
+        focusRect.bottom > visibleTop &&
+        focusRect.top < visibleBottom) {
+      return;
+    }
+
+    var delta = 0.0;
+    if (focusRect.bottom > visibleBottom + 0.5) {
+      delta = focusRect.bottom - visibleBottom;
+      final maxDown = focusRect.top - visibleTop;
+      if (maxDown < delta) delta = math.max(0, maxDown);
+    } else if (focusRect.top < visibleTop - 0.5) {
+      delta = focusRect.top - visibleTop;
+    }
+    if (delta == 0) return;
+    final target = (position.pixels + delta).clamp(
+      position.minScrollExtent,
+      position.maxScrollExtent,
+    );
+    if ((target - position.pixels).abs() > 0.5) {
+      position.jumpTo(target);
+    }
+  }
 
   bool _observe(ScrollMetrics metrics) {
     final under = metrics.pixels > metrics.minScrollExtent + .5;

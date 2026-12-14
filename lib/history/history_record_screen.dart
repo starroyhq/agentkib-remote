@@ -303,7 +303,7 @@ class _HistoryRecordScreenState extends State<HistoryRecordScreen> {
                     ? history.busy
                           ? const DelayedSpinner()
                           : const SizedBox.shrink()
-                    : LiquidGlassScrollEdgeEffect(
+                    : AppScrollEdgeEffect(
                         bottom: bottomBarHeight + 12,
                         child: _RecordBody(
                           record: value,
