@@ -200,10 +200,19 @@ class _P31Client extends FakeHostClient {
         'turnId': null,
       });
     }
+    invalidateQueue(context.sessionId);
+    return ControlResult.fromJson({
+      'accepted': true,
+      'requestId': 'stop-$stopCalls',
+      'live': state.json,
+    });
+  }
+
+  void invalidateQueue([String sessionId = 'session-test']) {
     final event = SessionStreamEvent.fromJson({
       'protocolVersion': 2,
       'subscriptionId': 'subscription',
-      'sessionId': context.sessionId,
+      'sessionId': sessionId,
       'runtimeBootId': 'boot-test',
       'epoch': 'epoch',
       'seq': state.revision,
@@ -216,7 +225,7 @@ class _P31Client extends FakeHostClient {
     updates.add(
       ConversationUpdate(
         state: ConversationState(
-          sessionId: context.sessionId,
+          sessionId: sessionId,
           live: state,
           ready: true,
           seq: event.seq,
@@ -226,11 +235,6 @@ class _P31Client extends FakeHostClient {
         connected: true,
       ),
     );
-    return ControlResult.fromJson({
-      'accepted': true,
-      'requestId': 'stop-$stopCalls',
-      'live': state.json,
-    });
   }
 
   @override
@@ -414,6 +418,317 @@ void main() {
       matching: find.byIcon(Icons.play_arrow),
     ),
   );
+
+  group('P31 live queue transitions', () {
+    final stop = find.byKey(const ValueKey('composer-stop'));
+    final resume = find.byKey(const ValueKey('composer-resume'));
+
+    Future<_P31Client> openCodex(
+      WidgetTester tester, {
+      bool running = false,
+      bool reducedMotion = false,
+    }) async {
+      final env = await openSession(
+        tester,
+        agent: 'codex',
+        executionMode: 'codex-managed',
+        disableAnimations: reducedMotion,
+        queuePaused: !running,
+        queueReason: running ? null : 'cancelled',
+        live: idleLive(12).merge({
+          'executionMode': 'codex-managed',
+          'status': running ? 'running' : 'idle',
+          'sendEnabled': !running,
+          'stopEnabled': running,
+          'turnId': running ? 'turn-1' : null,
+        }),
+      );
+      return env.client;
+    }
+
+    Future<Completer<SessionQueue>> holdRefresh(
+      WidgetTester tester,
+      _P31Client client, {
+      required bool newRevision,
+    }) async {
+      final gate = Completer<SessionQueue>();
+      var started = false;
+      client.onQueueOverride = () {
+        started = true;
+        return gate.future;
+      };
+      if (newRevision) {
+        client.state = client.state.merge({
+          'revision': client.state.revision + 1,
+        });
+        client.ready();
+      } else {
+        client.invalidateQueue();
+      }
+      await tester.idle();
+      expect(started, isTrue);
+      return gate;
+    }
+
+    for (final (newRevision, reduced, slow) in const [
+      (false, false, false),
+      (true, false, false),
+      (false, true, false),
+      (true, false, true),
+    ]) {
+      testWidgets('refresh preserves the original 800ms deadline '
+          '(new revision $newRevision, reduced motion $reduced, slow $slow)', (
+        tester,
+      ) async {
+        final client = await openCodex(
+          tester,
+          running: true,
+          reducedMotion: reduced,
+        );
+        await tester.tap(stop);
+        await tester.pump();
+        await tester.pump();
+        expect(tester.widget<ComposerCircleButton>(resume).onPressed, isNull);
+        final position = tester.getCenter(resume);
+        final paused = await client.sessionQueue('session-test');
+        await tester.pump(const Duration(milliseconds: 100));
+        final gate = await holdRefresh(
+          tester,
+          client,
+          newRevision: newRevision,
+        );
+        await tester.pump();
+        await tester.pump(Duration(milliseconds: slow ? 750 : 35));
+        expect(resume, findsNothing);
+        client.onQueueOverride = null;
+        gate.complete(paused);
+        await tester.pump();
+        await tester.pump();
+        if (!slow) {
+          await tester.pump(const Duration(milliseconds: 65));
+          await tester.tapAt(position);
+          await tester.pump();
+          expect(client.dispatched, isEmpty, reason: '200ms');
+          await tester.pump(const Duration(milliseconds: 599));
+          expect(tester.widget<ComposerCircleButton>(resume).onPressed, isNull);
+          await tester.pump(const Duration(milliseconds: 1));
+        }
+        expect(
+          tester.widget<ComposerCircleButton>(resume).onPressed,
+          isNotNull,
+        );
+        await tester.tap(resume);
+        await tester.pump();
+        expect(client.dispatched, [
+          ('queue-resume', newRevision ? 14 : 13, 'codex'),
+        ]);
+      });
+    }
+
+    for (final newRevision in [false, true]) {
+      testWidgets(
+        'release rechecks the queue before repaint (new revision $newRevision)',
+        (tester) async {
+          final client = await openCodex(tester);
+          final paused = await client.sessionQueue('session-test');
+          final gesture = await tester.startGesture(tester.getCenter(resume));
+          final gate = await holdRefresh(
+            tester,
+            client,
+            newRevision: newRevision,
+          );
+          // The old enabled button still owns the pointer until the next frame.
+          await gesture.up();
+          await tester.idle();
+          expect(client.dispatched, isEmpty);
+          client.onQueueOverride = null;
+          gate.complete(paused);
+          await tester.pump();
+          await tester.pump();
+          await tester.tap(resume);
+          await tester.pump();
+          expect(client.dispatched, [
+            ('queue-resume', newRevision ? 13 : 12, 'codex'),
+          ]);
+        },
+      );
+    }
+
+    for (final running in [true, false]) {
+      testWidgets(
+        'release uses live turn state after a completed refresh (running $running)',
+        (tester) async {
+          final client = await openCodex(tester);
+          final paused = await client.sessionQueue('session-test');
+          final gesture = await tester.startGesture(tester.getCenter(resume));
+          if (running) {
+            client.state = client.state.merge({
+              'status': 'running',
+              'turnId': 'next',
+            });
+          }
+          final gate = await holdRefresh(tester, client, newRevision: true);
+          client.onQueueOverride = null;
+          gate.complete(paused);
+          await tester.idle();
+          await gesture.up();
+          await tester.idle();
+          expect(
+            client.dispatched,
+            running ? isEmpty : [('queue-resume', 13, 'codex')],
+          );
+        },
+      );
+    }
+
+    testWidgets(
+      'a confirmed end during cooling leaves the next system pause ready immediately',
+      (tester) async {
+        final client = await openCodex(tester, running: true);
+        await tester.tap(stop);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(tester.widget<ComposerCircleButton>(resume).onPressed, isNull);
+        client.queuePaused = false;
+        client.queueReason = null;
+        client.state = client.state.merge({'revision': 14});
+        client.ready();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(resume, findsNothing);
+        client.queuePaused = true;
+        client.queueReason = 'usage-limit';
+        client.state = client.state.merge({'revision': 15});
+        client.ready();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(
+          tester.widget<ComposerCircleButton>(resume).onPressed,
+          isNotNull,
+        );
+      },
+    );
+
+    for (final key in [LogicalKeyboardKey.space, LogicalKeyboardKey.enter]) {
+      for (final (redirect, repeat, held) in const [
+        (false, false, false),
+        (true, false, false),
+        (false, true, false),
+        (true, true, false),
+        (false, true, true),
+      ]) {
+        testWidgets(
+          'first fresh ${key.debugName} resumes after focus loss '
+          '(text field $redirect, repeat $repeat, held $held)',
+          (tester) async {
+            final client = await openCodex(tester, running: true);
+            tester.widget<ComposerCircleButton>(stop).focusNode!.requestFocus();
+            await tester.pump();
+            await tester.sendKeyDownEvent(key);
+            if (repeat) await tester.sendKeyRepeatEvent(key);
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 50));
+            expect(client.stopCalls, 1);
+            if (redirect) {
+              await tester.tap(find.byType(TextField));
+              await tester.pump();
+            }
+            if (!held) await tester.sendKeyUpEvent(key);
+            await tester.pump(const Duration(milliseconds: 800));
+            tester
+                .widget<ComposerCircleButton>(resume)
+                .focusNode!
+                .requestFocus();
+            await tester.pump();
+            if (held) {
+              await tester.sendKeyRepeatEvent(key);
+              await tester.sendKeyUpEvent(key);
+            }
+            expect(client.dispatched, isEmpty);
+            await tester.sendKeyEvent(key);
+            await tester.pump();
+            expect(client.dispatched, [('queue-resume', 13, 'codex')]);
+          },
+        );
+      }
+    }
+
+    for (final lateFailure in [true, false]) {
+      testWidgets(
+        'a confirmed empty queue retires the old resume failure (late $lateFailure)',
+        (tester) async {
+          final client = await openCodex(tester);
+          final gate = Completer<ControlResult>();
+          client.onSessionAction = (_, _) => gate.future;
+          void rejectResume() => gate.completeError(
+            const ApiException(
+              'operation_unavailable',
+              controlOutcome: 'not-dispatched',
+            ),
+          );
+          await tester.tap(resume);
+          await tester.pump();
+          final failure = find.text('恢复失败');
+          if (!lateFailure) {
+            rejectResume();
+            await tester.pumpAndSettle();
+            expect(failure, findsOneWidget);
+            client.invalidateQueue();
+            await tester.pumpAndSettle();
+            expect(failure, findsOneWidget);
+          }
+          client.queuePaused = false;
+          client.queueReason = null;
+          client.queueItems = [];
+          client.state = client.state.merge({'revision': 13});
+          client.ready();
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 50));
+          expect(find.text('First queued item'), findsNothing);
+          if (!lateFailure) expect(resume, findsNothing);
+          expect(failure, findsNothing);
+          client.queuePaused = true;
+          client.queueReason = 'cancelled';
+          client.queueItems = [
+            {'id': 'q-new', 'text': 'New item', 'status': 'pending'},
+          ];
+          client.state = client.state.merge({'revision': 14});
+          client.ready();
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 50));
+          if (lateFailure) rejectResume();
+          await tester.pumpAndSettle();
+          expect(find.text('New item'), findsOneWidget);
+          expect(find.text('当前无法执行此操作'), findsNothing);
+          expect(resume, findsOneWidget);
+          expect(failure, findsNothing);
+          expect(client.dispatched, [('queue-resume', 12, 'codex')]);
+        },
+      );
+    }
+
+    testWidgets(
+      'retained rows expose the localized read failure to assistive technology',
+      (tester) async {
+        final client = await openCodex(tester);
+        client.onQueueOverride = () async =>
+            throw const ApiException('stale_revision');
+        client.invalidateQueue();
+        await tester.pumpAndSettle();
+        final retry = find.byKey(const ValueKey('queue-dock-retry'));
+        expect(find.text('First queued item'), findsOneWidget);
+        expect(resume, findsNothing);
+        expect(find.text('会话已更新'), findsNothing);
+        expect(tester.widget<IconButton>(retry).tooltip, '重试');
+        expect(tester.getSemantics(retry).label, contains('会话已更新'));
+        client.onQueueOverride = null;
+        await tester.tap(retry);
+        await tester.pumpAndSettle();
+        expect(find.bySemanticsLabel(RegExp('会话已更新')), findsNothing);
+        expect(resume, findsOneWidget);
+      },
+    );
+  });
 
   group('QueueDock B1 cleanup & amber paused visual grammar', () {
     testWidgets(

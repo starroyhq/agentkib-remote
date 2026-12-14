@@ -1058,9 +1058,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     final error = controller.error;
     if (error == null ||
         controller.relaySendFailure != null ||
-        (controls.stopPausesQueue &&
-            controls.resumeQueueFailed &&
-            identical(error, controls.resumeQueueError)) ||
         (controller.connectionRestoring && controller.client.supportsControl) ||
         _recoveryCovers(error)) {
       return null;
@@ -2378,14 +2375,37 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     );
   }
 
+  // An HTTP snapshot can still send during the initial stream grace period.
+  bool get _composerWaitingForConnection =>
+      _connectionStatus != null ||
+      _reconnecting ||
+      controller.client.routeState == ConnectionRouteState.recovering;
+
+  bool? get _turnRunning {
+    final live = controller.live;
+    if (live == null) return null;
+    return live.status != 'idle' ||
+        live.activity == 'compacting' ||
+        live.cancelling ||
+        live.externalTurn?.running == true;
+  }
+
+  bool get _composerAllowsResume =>
+      controls.stopPausesQueue &&
+      !_composerWaitingForConnection &&
+      _turnRunning == false &&
+      !_hasDraftContent &&
+      controller.draftUploads.isEmpty;
+
+  void _resumeFromComposer() {
+    // The pointer can be released after a live update but before repaint.
+    if (!_composerAllowsResume || controller.canStop) return;
+    unawaited(controls.resumeSchedule(context));
+  }
+
   Widget _composer(BuildContext context) {
     final s = context.strings;
-    // An HTTP snapshot can still send during the initial stream grace period.
-    // A recovering route or a visible connection status disables host actions.
-    final waitingForConnection =
-        _connectionStatus != null ||
-        _reconnecting ||
-        controller.client.routeState == ConnectionRouteState.recovering;
+    final waitingForConnection = _composerWaitingForConnection;
     final enabled =
         controller.valid &&
         (waitingForConnection || !controller.acting || controller.sendingDraft);
@@ -2405,12 +2425,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     // An unsendable draft still allows the current turn to be stopped.
     // A send or stop under way shows progress on its own button.
     final live = controller.live;
-    final running =
-        live != null &&
-        (live.status != 'idle' ||
-            live.activity == 'compacting' ||
-            live.cancelling ||
-            live.externalTurn?.running == true);
+    final running = _turnRunning == true;
     final stopBusy = controller.acting && _stopping || live?.cancelling == true;
     final sendBusy =
         controller.acting && _sending && !controller.sendingDraft && !stopBusy;
@@ -2419,7 +2434,6 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         controls.resumingQueue &&
         !stopBusy &&
         !sendBusy;
-    final hasAnyDraft = _hasDraftContent || controller.draftUploads.isNotEmpty;
     final showStop =
         !sendBusy &&
         !resumeBusy &&
@@ -2428,10 +2442,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                 (!waitingForConnection && controller.canStop ||
                     running && !_hasDraftContent));
     final showResume =
-        controls.stopPausesQueue &&
-        !waitingForConnection &&
-        !running &&
-        !hasAnyDraft &&
+        _composerAllowsResume &&
         !showStop &&
         !sendBusy &&
         (resumeBusy || controls.isQueueResumable);
@@ -2561,8 +2572,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       showStop: showStop,
       onStop: !waitingForConnection && controller.canStop ? _stop : null,
       showResume: showResume,
-      onResume: !waitingForConnection && controls.isQueueResumable
-          ? () => unawaited(controls.resumeSchedule(context))
+      onResume: showResume && controls.isQueueResumable
+          ? _resumeFromComposer
           : null,
       sendLabel: _composerSendLabel(
         s,
@@ -2746,17 +2757,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         controls.loading) {
       return;
     }
-    final live = controller.live;
-    final idle =
-        live != null &&
-        live.status == 'idle' &&
-        live.activity != 'compacting' &&
-        !live.cancelling &&
-        live.externalTurn?.running != true;
-    if (!idle) return;
-    if (controls.isQueueResumable) {
-      _awaitingPostStopSettlement = false;
-    } else if (controls.queueFresh && !controls.isQueuePaused) {
+    if (_turnRunning == false && controls.queuePauseEnded) {
       _awaitingPostStopSettlement = false;
       _stopGuardResetCount++;
     }

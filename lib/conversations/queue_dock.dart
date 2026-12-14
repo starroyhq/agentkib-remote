@@ -127,6 +127,7 @@ class _QueueDockState extends State<QueueDock> {
           key: const ValueKey('queue-dock-retry'),
           icon: Icons.refresh,
           tooltip: s.retry,
+          semanticLabel: _readFailure(context),
           onPressed: () => controls.load(capabilities: false),
         )
       else if (showResume)
@@ -252,12 +253,16 @@ class _QueueDockState extends State<QueueDock> {
     );
   }
 
+  String _readFailure(BuildContext context) {
+    final error = controls.error;
+    final s = context.strings;
+    return error == null ? s.requestFailed : s.errorText(error);
+  }
+
   Widget _buildReadRetryFallback(BuildContext context) {
     final s = context.strings, colors = AppColors.of(context);
     final highContrast = MediaQuery.highContrastOf(context);
-    final message = controls.error != null
-        ? s.errorText(controls.error!)
-        : s.requestFailed;
+    final message = _readFailure(context);
     final card = DecoratedBox(
       key: const ValueKey('queue-dock'),
       decoration: BoxDecoration(
@@ -312,6 +317,7 @@ Widget _queueDockAction(
   required IconData icon,
   required String tooltip,
   required VoidCallback? onPressed,
+  String? semanticLabel,
   bool destructive = false,
 }) {
   final colors = AppColors.of(context);
@@ -324,7 +330,7 @@ Widget _queueDockAction(
     constraints: const BoxConstraints(minWidth: 34, minHeight: 36),
     color: destructive ? colors.failed.main : colors.textSecondary,
     disabledColor: colors.textTertiary.withValues(alpha: .55),
-    icon: Icon(icon, size: 17),
+    icon: Icon(icon, size: 17, semanticLabel: semanticLabel),
   );
 }
 

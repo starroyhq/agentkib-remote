@@ -97,8 +97,7 @@ class ConversationControls extends ChangeNotifier {
   bool reconcilingManaged = false;
   bool resumingQueue = false;
   bool staleAction = false;
-  String? _resumeFailedScope;
-  Object? _resumeQueueError;
+  String? _resumeScope;
   bool _hadScheduleReconcile = false;
   int _epoch = 0;
   late (int, int?, String?) _observedQueueReadKey;
@@ -342,10 +341,17 @@ class ConversationControls extends ChangeNotifier {
   /// Whether the last explicit `queue-resume` attempt for the current paused
   /// schedule/queue scope failed with a definite (non-unknown) error.
   bool get resumeQueueFailed =>
-      _resumeFailedScope != null && _resumeFailedScope == _scheduleScope;
+      !resumingQueue && _resumeScope != null && _resumeScope == _scheduleScope;
 
-  /// The definite error object recorded for [resumeQueueFailed], if any.
-  Object? get resumeQueueError => resumeQueueFailed ? _resumeQueueError : null;
+  /// Only a verified snapshot can retire a pause. Temporary loss of actions
+  /// (refresh, takeover or reconciliation) does not establish that it ended.
+  bool get queuePauseEnded {
+    final pending = hasPendingQueue;
+    if (pending == null) return false;
+    final paused = schedule?.paused ?? (queue!.paused || queue!.requiresResume);
+    return !paused ||
+        (!pending && pausedQueueReason != 'scheduled-input-unconfirmed');
+  }
 
   /// Whether the session's queue is currently paused (excluding released,
   /// reconciliation-blocked, or takeover-unconfirmed states).
@@ -454,8 +460,7 @@ class ConversationControls extends ChangeNotifier {
       loading = false;
       reconcilingManaged = false;
       resumingQueue = false;
-      _resumeFailedScope = null;
-      _resumeQueueError = null;
+      _resumeScope = null;
       inspection = null;
       managedReconciled = null;
       _hadScheduleReconcile = false;
@@ -558,6 +563,9 @@ class ConversationControls extends ChangeNotifier {
     } finally {
       if (!_disposed && current == _epoch) {
         loading = false;
+        // A later pause can reuse the same reason without a schedule revision.
+        // Retire even an in-flight attempt so a late failure cannot revive it.
+        if (_resumeScope != null && queuePauseEnded) _resumeScope = null;
         _scheduleQuietQueueRead();
         _notify();
       }
@@ -765,60 +773,54 @@ class ConversationControls extends ChangeNotifier {
   /// [SessionSchedule.revision]). Unknown control outcomes are never replayed.
   Future<ControlResult?> resumeSchedule(BuildContext context) async {
     final revision = c.live?.revision;
-    if (!canResumeSchedule || revision == null) return null;
-    final scope = _scheduleScope;
+    final inline = stopPausesQueue;
+    if (revision == null || !(inline ? isQueueResumable : canResumeSchedule)) {
+      return null;
+    }
+    _resumeScope = _scheduleScope;
     resumingQueue = true;
-    _resumeFailedScope = null;
-    _resumeQueueError = null;
     _notify();
     var definiteFailure = false;
-    Object? failureError;
     try {
       final result = await perform(
         context,
-        () => c.run((ctx) {
-          if (ctx.expectedRevision != revision) {
-            throw const ApiException(
-              'stale_revision',
-              controlOutcome: 'not-dispatched',
+        () => c.run(
+          (ctx) {
+            if (ctx.expectedRevision != revision) {
+              throw const ApiException(
+                'stale_revision',
+                controlOutcome: 'not-dispatched',
+              );
+            }
+            return c.client.sessionAction(
+              'queue-resume',
+              ctx,
+              agent: c.session.agent,
             );
-          }
-          return c.client.sessionAction(
-            'queue-resume',
-            ctx,
-            agent: c.session.agent,
-          );
-        }),
+          },
+          recordError: (e) => !inline || e is ApiException && e.outcomeUnknown,
+        ),
         errorMessage: (e) {
           if (e is ApiException && e.outcomeUnknown) return null;
           definiteFailure = true;
-          failureError = e;
           // Under P31 (stop-pauses-queue), Slot B renders the concise
           // "Resume failed" status instead of a blocking modal alert.
-          return stopPausesQueue ? null : context.strings.errorText(e);
+          return inline ? null : context.strings.errorText(e);
         },
       );
       if (!context.mounted || _disposed || !c.valid) {
         return null;
       }
-      if (result == null) {
-        if (definiteFailure) {
-          _resumeFailedScope = scope;
-          _resumeQueueError = failureError;
-        }
-        return null;
-      }
+      if (result == null) return null;
       if (!result.accepted) {
-        _resumeFailedScope = scope;
-        _resumeQueueError = null;
+        definiteFailure = true;
         return result;
       }
-      _resumeFailedScope = null;
-      _resumeQueueError = null;
       await load();
       return result;
     } finally {
       if (!_disposed) {
+        if (!definiteFailure) _resumeScope = null;
         resumingQueue = false;
         _notify();
       }

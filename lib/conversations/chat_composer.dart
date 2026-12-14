@@ -224,7 +224,6 @@ class _ChatComposerState extends State<ChatComposer>
   bool _resumeCooling = false;
   bool _wasShowingResume = false;
   final Set<int> _blockedResumePointers = <int>{};
-  final Set<LogicalKeyboardKey> _blockedPrimaryKeys = <LogicalKeyboardKey>{};
   bool _suppressNextResumeTap = false;
 
   bool get _hasDraftContent =>
@@ -307,7 +306,6 @@ class _ChatComposerState extends State<ChatComposer>
     _resumeCooling = false;
     if (clearBlockedInputs) {
       _blockedResumePointers.clear();
-      _blockedPrimaryKeys.clear();
       _suppressNextResumeTap = false;
     }
   }
@@ -333,15 +331,11 @@ class _ChatComposerState extends State<ChatComposer>
   }
 
   void _syncResumeGuardTransition() {
+    // A queue refresh can hide ▶ without ending the pause. Keep the original
+    // timer running so reappearance neither unlocks early nor restarts it.
     final nowShowingResume = _effectiveShowResume;
     if (nowShowingResume && !_wasShowingResume && _armedStopToResumeGuard) {
       _startResumeCooling();
-    } else if (!nowShowingResume && _resumeCooling) {
-      _guardTimer?.cancel();
-      _guardTimer = null;
-      _guardController.stop();
-      _guardController.value = 0;
-      _resumeCooling = false;
     }
     _wasShowingResume = nowShowingResume;
   }
@@ -364,30 +358,19 @@ class _ChatComposerState extends State<ChatComposer>
         key == LogicalKeyboardKey.numpadEnter ||
         key == LogicalKeyboardKey.space;
     if (!isActivationKey) return KeyEventResult.ignored;
-    if (event is KeyUpEvent) {
-      _blockedPrimaryKeys.remove(key);
-      return KeyEventResult.ignored;
-    }
-    if (event is KeyRepeatEvent) {
-      _blockedPrimaryKeys.add(key);
+    // Flutter delivers a fresh down only for a new press. The corresponding
+    // up can go to another focus node when ■ becomes a disabled ▶.
+    if (event is KeyRepeatEvent || event.synthesized) {
       return KeyEventResult.handled;
     }
-    if (event is KeyDownEvent) {
-      if (_blockedPrimaryKeys.contains(key)) {
-        return KeyEventResult.handled;
-      }
-      if (widget.showStop) {
-        _blockedPrimaryKeys.add(key);
-        _triggerStop();
-        return KeyEventResult.handled;
-      }
-      if (_effectiveShowResume) {
-        _blockedPrimaryKeys.add(key);
-        if (_isResumeReady) {
-          _triggerResume();
-        }
-        return KeyEventResult.handled;
-      }
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (widget.showStop) {
+      _triggerStop();
+      return KeyEventResult.handled;
+    }
+    if (_effectiveShowResume) {
+      _triggerResume();
+      return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
   }
