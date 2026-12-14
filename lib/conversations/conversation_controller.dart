@@ -1084,6 +1084,7 @@ class ConversationController extends ChangeNotifier {
   bool _resumePreserveLive = false;
   Future<void>? _resumeFlight;
   Access? _resumeStreamAccess;
+  bool _resumeNeedsRead = false;
   Object? _refocusFailure;
   int? _retryAfterCatalogRead;
   int _resumeEpoch = 0;
@@ -1458,8 +1459,8 @@ class ConversationController extends ChangeNotifier {
     final flight = _resumeFlight;
     if (flight != null) {
       if (!fromLifecycle && _resumeStreamAccess != null) {
-        // A history retry joining a focus check must await the full read.
-        _resumeStreamAccess = null;
+        // Promote the read without losing the original grant on a failed check.
+        _resumeNeedsRead = true;
         host.requireCatalogOnCurrentRefresh();
       }
       return flight;
@@ -1467,10 +1468,11 @@ class ConversationController extends ChangeNotifier {
     _retryAfterCatalogRead = null;
     _resumeRequested = true;
     _resumePreserveLive = preserveLive;
+    _resumeNeedsRead |= !fromLifecycle;
     final epoch = ++_resumeEpoch;
     // Keep the stream's original grant across a failed access check. A later
     // catalog retry may already have installed a different grant on the host.
-    if (fromLifecycle && _canKeepStream) {
+    if (_canKeepStream) {
       _resumeStreamAccess ??= host.access;
     } else {
       _resumeStreamAccess = null;
@@ -1478,19 +1480,27 @@ class ConversationController extends ChangeNotifier {
     bool current() => valid && epoch == _resumeEpoch && host.isForeground;
     final operation = () async {
       try {
-        await host.resume(forceRefresh: !fromLifecycle);
+        await host.resume(forceRefresh: _resumeNeedsRead);
         if (!current()) return;
         final previous = _resumeStreamAccess;
+        final needsRead = _resumeNeedsRead;
+        _resumeNeedsRead = false;
         _resumeStreamAccess = null;
         final cleared =
             _refocusFailure != null && identical(error, _refocusFailure);
         if (cleared) error = null;
         _refocusFailure = null;
+        final retryHistory =
+            needsRead &&
+            !preserveLive &&
+            loadHistory &&
+            historyWarnings.isNotEmpty;
         if (previous != null &&
+            (!needsRead || retryHistory) &&
             _canKeepStream &&
             sameJson(previous.json, host.access?.json)) {
-          // A brief focus loss kept the stream and its cursor. Reconcile
-          // uncertain actions read-only, without fetching another baseline.
+          // Keep the healthy stream and its cursor. A requested history read
+          // survives a failed check and runs once, alongside receipt checks.
           _resumeRequested = false;
           _receiptRecoveryRefresh |=
               _hasUnsettledControls || attachments.isNotEmpty;
@@ -1499,6 +1509,7 @@ class ConversationController extends ChangeNotifier {
           } else {
             _scheduleConnectedRefresh();
           }
+          if (retryHistory) await _refreshHistory();
           return;
         }
         await initialize(preserveLive: preserveLive);
@@ -1543,6 +1554,7 @@ class ConversationController extends ChangeNotifier {
     _resumeRequested = _resumeRetryPending = false;
     _resumeFlight = null;
     _resumeStreamAccess = null;
+    _resumeNeedsRead = false;
     _refocusFailure = null;
     _retryAfterCatalogRead = null;
   }
@@ -3873,6 +3885,7 @@ class ConversationController extends ChangeNotifier {
     if (!valid || _suspended || _reconciling || resolvingReferences) return;
     final epoch = _loadEpoch;
     final previousError = error;
+    final hadUnsettledControls = _hasUnsettledControls;
     _reconciling = true;
     _changed();
     try {
@@ -3901,7 +3914,10 @@ class ConversationController extends ChangeNotifier {
                 )
               : visibleFailure.error;
         }
-        if (_current(epoch) &&
+        // Rechecking only the draft's attachments cannot resolve an unrelated
+        // operation error.
+        if (hadUnsettledControls &&
+            _current(epoch) &&
             _controlsInitialized &&
             !_hasUnsettledControls &&
             identical(error, previousError)) {

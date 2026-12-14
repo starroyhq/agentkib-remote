@@ -239,6 +239,7 @@ class AgentKibClient {
   int _routeEpoch = 0, _probeEpoch = 0;
   int _recoveryEpoch = -1;
   Future<void>? _directFlight, _recoveryFlight;
+  bool _limitedCandidatePending = false;
   final Set<http.Client> _probes = {};
   final _preparingStreams = <_SessionWatcher, Completer<void>>{};
   final _preparedStreams = <_SessionWatcher, _PreparedSessionStream>{};
@@ -329,6 +330,9 @@ class AgentKibClient {
 
   void _publishRoute(ConnectionRouteState state) {
     if (_closed) return;
+    if (state != ConnectionRouteState.recovering) {
+      _limitedCandidatePending = false;
+    }
     _routeState = state;
     _routeChanges.add(state);
   }
@@ -390,6 +394,7 @@ class AgentKibClient {
   void _cancelProbes() {
     _probeEpoch++;
     _directFlight = null;
+    _limitedCandidatePending = false;
     for (final probe in _probes.toList()) {
       probe.close();
     }
@@ -758,12 +763,13 @@ class AgentKibClient {
           _probes.remove(probe);
           if (!transferred) probe.close();
         }
-        if (current()) _scheduleDirectRefresh();
       }
     }();
     _recoveryFlight = operation;
     operation.whenComplete(() {
-      if (identical(_recoveryFlight, operation)) _recoveryFlight = null;
+      if (!identical(_recoveryFlight, operation)) return;
+      _recoveryFlight = null;
+      if (current()) _scheduleDirectRefresh();
     });
     return operation;
   }
@@ -782,8 +788,15 @@ class AgentKibClient {
       final host = _hostBackoff.remaining;
       final probes = _hostBackoff._waitForStart(_hostBackoff._probeStarts);
       final wait = host > probes ? host : probes;
-      // Dart timers truncate fractional milliseconds. Never probe early.
-      if (wait > Duration.zero) {
+      // A new LAN scan would join either outstanding flight. Its last owner
+      // rechecks both budgets on exit, even if Retry-After has already passed.
+      // A relay-only 429 can still retry without waiting for an unrelated LAN.
+      if (_limitedCandidatePending &&
+          (_recoveryFlight != null || _directFlight != null)) {
+        return;
+      }
+      if (wait > Duration.zero || _limitedCandidatePending) {
+        // Dart timers truncate fractional milliseconds. Never probe early.
         delay = Duration(milliseconds: (wait.inMicroseconds + 999) ~/ 1000);
       }
     }
@@ -867,6 +880,8 @@ class AgentKibClient {
       return Future.value();
     }
     if (_directFlight != null) return _directFlight!;
+    // Only starting a new scan consumes the retry, never joining an old one.
+    _limitedCandidatePending = false;
     final info = _directInfo!;
     final identity = _access!;
     final version = _accessVersion;
@@ -956,6 +971,7 @@ class AgentKibClient {
             if (current() &&
                 !chosen &&
                 _routeState == ConnectionRouteState.recovering) {
+              _limitedCandidatePending = true;
               _scheduleDirectRefresh();
             }
             return;
@@ -978,7 +994,9 @@ class AgentKibClient {
     final operation = Future.wait([worker(), worker()]).then<void>((_) {});
     _directFlight = operation;
     operation.whenComplete(() {
-      if (identical(_directFlight, operation)) _directFlight = null;
+      if (!identical(_directFlight, operation)) return;
+      _directFlight = null;
+      if (_limitedCandidatePending && current()) _scheduleDirectRefresh();
     });
     return operation;
   }

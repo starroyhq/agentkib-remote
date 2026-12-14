@@ -28,10 +28,15 @@ class _Network {
   bool readOnly = false;
   String? computerName;
   bool historyUnavailable = false;
+  bool dropSendReply = false, acknowledge = false;
+  String? sendId;
+  final receipts = <String>[];
   Completer<void>? historyRead;
   final failedReads = <String>[];
   bool limitNextCatalog = false;
   bool limitNextLanAccess = false;
+  bool twoCandidates = false;
+  Completer<void>? secondLan;
   final sinceLanLimit = Stopwatch();
   Duration? nextLanAttempt;
   Completer<http.StreamedResponse>? publicAccess;
@@ -54,12 +59,18 @@ class _Network {
         'previewOrigin': 'https://preview.synthetic.test',
         'candidates': [
           {'address': '192.168.20.5', 'controlPort': 7443, 'previewPort': 7444},
+          if (twoCandidates)
+            {
+              'address': '192.168.20.6',
+              'controlPort': 7443,
+              'previewPort': 7444,
+            },
         ],
       },
   };
 
-  _Transport transport(Uri origin, bool lan) {
-    final client = _Transport(this, origin, lan);
+  _Transport transport(Uri origin, bool lan, {bool second = false}) {
+    final client = _Transport(this, origin, lan, second);
     clients.add(client);
     return client;
   }
@@ -115,12 +126,14 @@ class _Network {
     if (historyRead != null && !historyRead!.isCompleted) {
       historyRead!.complete();
     }
+    if (secondLan != null && !secondLan!.isCompleted) secondLan!.complete();
     await changes.close();
   }
 }
 
 class _Transport extends http.BaseClient {
-  _Transport(this.network, this.origin, this.lan);
+  _Transport(this.network, this.origin, this.lan, this.second);
+  final bool second;
   final _Network network;
   final Uri origin;
   final bool lan;
@@ -156,11 +169,33 @@ class _Transport extends http.BaseClient {
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     final path = request.url.path.replaceFirst('/api/web/v1/', '');
     network.requests.add((lan, request.method, path));
+    if (network.dropSendReply && path == 'send' && request.method == 'POST') {
+      final body = jsonDecode(await request.finalize().bytesToString());
+      network.sendId = body['requestId'] as String;
+      throw http.ClientException('synthetic lost reply');
+    }
+    if (path.startsWith('requests/')) {
+      network.receipts.add(path.split('/').last);
+      await request.finalize().drain<void>();
+      return network.json({
+        'found': network.acknowledge,
+        if (network.acknowledge) ...{
+          'requestId': network.sendId,
+          'sessionId': 'session-test',
+          'operation': 'send',
+          'status': 'accepted',
+        },
+      });
+    }
     if (!lan && path == 'access' && network.publicAccess != null) {
       // Intentionally ignores cancellation to model an old route's late reply.
       return network.publicAccess!.future;
     }
     if (lan && path == 'access') {
+      if (second && network.secondLan != null) {
+        await network.secondLan!.future;
+        throw http.ClientException('second LAN unavailable');
+      }
       if (network.sinceLanLimit.isRunning) {
         network.nextLanAttempt ??= network.sinceLanLimit.elapsed;
       }
@@ -251,10 +286,15 @@ void main() {
 
   Future<void> start({
     Duration timeout = const Duration(seconds: 2),
+    Duration? probeTimeout,
+    Duration refreshInterval = const Duration(hours: 1),
+    bool twoCandidates = false,
     bool manualLan = false,
     bool historyUnavailable = false,
   }) async {
-    network = _Network()..historyUnavailable = historyUnavailable;
+    network = _Network()
+      ..historyUnavailable = historyUnavailable
+      ..twoCandidates = twoCandidates;
     host = HostRepository(
       MemorySecrets(),
       networkChanges: network.changes.stream,
@@ -266,11 +306,14 @@ void main() {
         enableDirectConnections: true,
         publicHttpClientFactory: () =>
             network.transport(connection.baseUri, false),
-        directHttpClientFactory: (_, _) =>
-            network.transport(connection.baseUri, true),
+        directHttpClientFactory: (candidate, _) => network.transport(
+          connection.baseUri,
+          true,
+          second: candidate.address == '192.168.20.6',
+        ),
         requestTimeout: timeout,
-        directProbeTimeout: timeout,
-        directRefreshInterval: const Duration(hours: 1),
+        directProbeTimeout: probeTimeout ?? timeout,
+        directRefreshInterval: refreshInterval,
         hostRateLimitDelay: const Duration(seconds: 1),
         reconnectDelay: const Duration(milliseconds: 10),
       ),
@@ -491,6 +534,104 @@ void main() {
     });
   }
 
+  for (final recovery in [
+    'catalog',
+    'receipt',
+    'refocus',
+    'manual first',
+    'leave',
+    'switch',
+  ]) {
+    test('history retry joins a failed refocus: $recovery', () async {
+      await start(manualLan: true, historyUnavailable: true);
+      final pending = recovery == 'receipt';
+      if (pending) {
+        network.dropSendReply = true;
+        conversation.updateDraft('send once');
+        await expectLater(
+          conversation.send('send once'),
+          throwsA(isA<ApiException>()),
+        );
+        await _until(
+          'initial receipt checks',
+          () => network.receipts.length == 2,
+        );
+        expect(conversation.hasUncertainSend, isTrue);
+        conversation.updateDraft('synthetic draft');
+      }
+      final original = network.reads('access');
+      final access = network.publicAccess = Completer<http.StreamedResponse>();
+      final manualFirst = recovery == 'manual first';
+      final first = conversation.resume(fromLifecycle: !manualFirst);
+      await _until('shared access', () => network.reads('access') > original);
+      final second = conversation.resume(fromLifecycle: manualFirst);
+      network.publicAccess = null;
+      access.complete(network.json({'error': 'offline'}, status: 503));
+      await Future.wait([first, second]);
+      expect(network.reads('access'), original + 1);
+      expect(conversation.error, isNotNull);
+      expect(conversation.historyWarnings, ['dsh-history-unavailable']);
+      expect(network.reads('events'), 1);
+      expect(host.catalogIsStale, isTrue);
+      network.historyUnavailable = false;
+      network.acknowledge = true;
+      if (recovery == 'switch') {
+        await host.connect('http://192.168.20.7:7443');
+        expect(conversation.valid, isFalse);
+        expect(network.reads('events'), 1);
+        expect(network.activeSessionStreams, 0);
+        expect(network.requests.where((r) => r.$2 == 'POST'), isEmpty);
+        return;
+      }
+      if (recovery == 'leave') conversation.suspend();
+      if (recovery == 'refocus') {
+        await conversation.resume(fromLifecycle: true);
+      } else if (recovery == 'catalog' || pending) {
+        await _until(
+          'automatic directory retry',
+          () => !host.catalogIsStale,
+          timeout: const Duration(seconds: 8),
+        );
+      } else {
+        await host.refresh(background: true);
+      }
+      await _until('settled recovery', () => !conversation.resuming);
+      expect(network.reads('catalog'), 2);
+      expect(network.reads('access'), original + 2);
+      expect(conversation.draftText, 'synthetic draft');
+      expect(
+        network.requests.where((r) => r.$2 == 'POST'),
+        hasLength(pending ? 1 : 0),
+      );
+      if (recovery == 'leave') {
+        expect(conversation.suspended, isTrue);
+        expect(network.reads('events'), 1);
+        expect(network.activeSessionStreams, 0);
+        return;
+      }
+      expect(network.reads('events'), 2);
+      expect(conversation.historyWarnings, isEmpty);
+      if (pending) {
+        await _until(
+          'original receipt only',
+          () => !conversation.hasUncertainSend,
+        );
+        expect(network.receipts, List.filled(4, network.sendId));
+      }
+      expect(conversation.error, isNull);
+      expect(network.activeSessionStreams, 1);
+      expect(network.sessionStreams, 1);
+      expect(conversation.canSend, isTrue);
+      await conversation.resume(fromLifecycle: true);
+      expect(network.reads('events'), 2);
+      expect(network.receipts, hasLength(pending ? 4 : 0));
+      expect(
+        network.requests.where((r) => r.$2 == 'POST'),
+        hasLength(pending ? 1 : 0),
+      );
+    });
+  }
+
   test('suspension cancels a history retry joined to a focus check', () async {
     await start(historyUnavailable: true);
     final access = network.lanAccess = Completer<void>();
@@ -598,6 +739,157 @@ void main() {
         expect(network.activeSessionStreams, 1);
       }
       await resume;
+      expect(conversation.draftText, 'synthetic draft');
+      expect(network.requests.where((r) => r.$2 == 'POST'), isEmpty);
+    });
+  }
+
+  test(
+    'a rate-limited relay can retry while the LAN is still probing',
+    () async {
+      await start(
+        timeout: const Duration(seconds: 25),
+        probeTimeout: const Duration(seconds: 5),
+        refreshInterval: const Duration(seconds: 30),
+      );
+      background();
+      final lan = network.lanAccess = Completer<void>();
+      final relay = network.publicAccess = Completer<http.StreamedResponse>();
+      final before = network.requests.length;
+      int attempts(bool direct) => network.requests
+          .skip(before)
+          .where((r) => r == (direct, 'GET', 'access'))
+          .length;
+      final resume = conversation.resume(fromLifecycle: true);
+      await _until(
+        'parallel probes',
+        () => attempts(true) == 1 && attempts(false) == 1,
+      );
+      network.publicAccess = null;
+      final limited = Stopwatch()..start();
+      relay.complete(
+        http.StreamedResponse(
+          const Stream.empty(),
+          429,
+          headers: {'retry-after': '1'},
+        ),
+      );
+      await _until(
+        'relay retry before LAN finishes',
+        () => attempts(false) == 2,
+      );
+      expect(limited.elapsed, greaterThanOrEqualTo(const Duration(seconds: 1)));
+      await _until('usable relay', () => conversation.canSend);
+      await resume;
+      expect(lan.isCompleted, isFalse);
+      expect(host.routeState, ConnectionRouteState.public);
+      expect(network.activeSessionStreams, 1);
+      expect(conversation.draftText, 'synthetic draft');
+      expect(network.requests.where((r) => r.$2 == 'POST'), isEmpty);
+    },
+  );
+
+  for (final slow in [
+    'relay',
+    'relay timeout',
+    'second LAN',
+    'background',
+    'relay wins',
+  ]) {
+    test('expired backoff with an outstanding probe: $slow', () async {
+      final dual = slow == 'second LAN';
+      await start(
+        timeout: const Duration(seconds: 25),
+        probeTimeout: const Duration(seconds: 5),
+        refreshInterval: const Duration(seconds: 30),
+        twoCandidates: dual,
+      );
+      network.limitNextCatalog = true;
+      await expectLater(
+        host.refresh(background: true),
+        throwsA(isA<ApiException>()),
+      );
+      background();
+      final before = network.lanAccessRequests;
+      final lan = network.lanAccess = Completer<void>();
+      final relay = network.publicAccess = Completer<http.StreamedResponse>();
+      if (dual) network.secondLan = Completer<void>();
+      network.limitNextLanAccess = true;
+      final client = host.client!;
+      final resume = conversation.resume(fromLifecycle: true);
+      final initial = before + (dual ? 2 : 1);
+      await _until(
+        'parallel candidates',
+        () => network.lanAccessRequests == initial,
+      );
+      void failRelay() {
+        network.publicAccess = null;
+        network.publicOnline = false;
+        relay.complete(network.json({'error': 'offline'}, status: 503));
+      }
+
+      if (dual) {
+        final failure = client.routeFailures.first;
+        failRelay();
+        await failure.timeout(const Duration(seconds: 1));
+      }
+      lan.complete();
+      await _until(
+        'second rate limit',
+        () => client.requestBackoffRemaining > Duration.zero,
+      );
+      await Future<void>.delayed(
+        client.requestBackoffRemaining + const Duration(milliseconds: 150),
+      );
+      expect(client.requestBackoffRemaining, Duration.zero);
+      expect(network.lanAccessRequests, initial);
+      expect(network.activeSessionStreams, 0);
+
+      if (dual) {
+        network.secondLan!.complete();
+      } else if (slow == 'relay wins') {
+        network.publicAccess = null;
+        relay.complete(network.json(approvedAccess().json));
+      } else if (slow == 'relay timeout') {
+        final failure = await client.routeFailures
+            .firstWhere(
+              (event) =>
+                  event.category == ConnectionRouteFailureCategory.timeout,
+            )
+            .timeout(const Duration(seconds: 6));
+        expect(failure.route, ConnectionRouteState.public);
+      } else {
+        if (slow == 'background') background();
+        failRelay();
+      }
+
+      if (slow == 'background' || slow == 'relay wins') {
+        await resume;
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+        expect(network.lanAccessRequests, initial);
+        expect(network.activeSessionStreams, slow == 'background' ? 0 : 1);
+        expect(conversation.canSend, slow == 'relay wins');
+      } else {
+        // A probe must actually enter the transport promptly after the old
+        // one exits. A timer tick joining an old Future is not a new attempt.
+        await _until(
+          'post-budget LAN transport',
+          () => network.nextLanAttempt != null,
+        );
+        expect(
+          network.nextLanAttempt,
+          greaterThanOrEqualTo(
+            slow == 'relay timeout'
+                ? const Duration(seconds: 4)
+                : const Duration(seconds: 1),
+          ),
+        );
+        await _until('usable LAN', () => conversation.canSend);
+        await resume;
+        expect(host.routeState, ConnectionRouteState.lan);
+        expect(network.lanAccessRequests, initial + 1);
+        expect(network.activeSessionStreams, 1);
+      }
       expect(conversation.draftText, 'synthetic draft');
       expect(network.requests.where((r) => r.$2 == 'POST'), isEmpty);
     });

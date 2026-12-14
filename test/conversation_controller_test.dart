@@ -993,6 +993,22 @@ void main() {
     expect(controller.items.last.content, 'Recovered');
   });
 
+  test('refocus attachment recheck preserves a separate draft error', () async {
+    await ready();
+    controller.attachments = client.visibleAttachments = [uploaded()];
+    final other = StateError('separate draft error');
+    controller.recordDraftFailure(other);
+    client.failNextAccess = true;
+    await controller.resume(fromLifecycle: true);
+    expect(controller.error, same(other));
+    await host.refresh(background: true);
+    await settle();
+    await settle();
+    expect(controller.attachments.single.id, 'upload');
+    expect(controller.error, same(other));
+    expect(client.sends, 0);
+  });
+
   for (final failAccess in [false, true]) {
     test(
       'brief refocus reconciles after the first receipt read (503: $failAccess)',
