@@ -20,6 +20,7 @@ import 'package:agentkib_remote/ui/chrome.dart';
 import 'package:agentkib_remote/ui/file_rows.dart';
 import 'package:agentkib_remote/ui/inspector_header.dart';
 import 'package:agentkib_remote/ui/preview_parts.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -1207,6 +1208,233 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pumpAndSettle();
         host.dispose();
+      }
+    },
+  );
+
+  testWidgets(
+    'pending focus reveal yields to a manual drag or wheel scroll started before the frame paints',
+    (tester) async {
+      for (final screen in ['resources', 'search']) {
+        for (final opaque in [false, true]) {
+          for (final input in ['drag', 'wheel', 'zero-delta-drag']) {
+            final label = '$screen/${opaque ? 'opaque' : 'glass'}/$input';
+            _setPhoneViewport(tester, size: const Size(390, 844));
+            HostRepository? host;
+            ConversationController? controller;
+
+            if (screen == 'resources') {
+              late _ResourceClient client;
+              host = HostRepository(
+                MemorySecrets(),
+                clientFactory: (connection, _, _) =>
+                    client = _ResourceClient(connection, count: 26),
+              );
+              await host.connect('https://resources.example.test');
+              controller = ConversationController(host, testSession());
+              await controller.initialize();
+              client.ready();
+
+              final navKey = GlobalKey<NavigatorState>();
+              await tester.pumpWidget(
+                _app(
+                  Navigator(
+                    key: navKey,
+                    onGenerateRoute: (_) => MaterialPageRoute<void>(
+                      builder: (_) => const Scaffold(body: Text('Root')),
+                    ),
+                  ),
+                  platform: TargetPlatform.iOS,
+                  padding: const EdgeInsets.only(top: 59, bottom: 34),
+                  reduceTransparency: opaque,
+                ),
+              );
+              await tester.pumpAndSettle();
+              navKey.currentState!.push(
+                MaterialPageRoute<void>(
+                  builder: (_) => ResourcePicker(controller: controller!),
+                ),
+              );
+              await tester.pumpAndSettle();
+              await tester.tap(find.byKey(const ValueKey('resource-r0')));
+              await tester.pumpAndSettle();
+            } else {
+              host = HostRepository(
+                MemorySecrets(),
+                clientFactory: (connection, _, _) =>
+                    _SearchCatalogClient(connection, 26),
+              );
+              await host.connect('https://search.example.test');
+              await tester.pumpWidget(
+                _app(
+                  SearchView(host: host, fullTextOnly: false),
+                  platform: TargetPlatform.iOS,
+                  padding: const EdgeInsets.only(top: 59, bottom: 34),
+                  reduceTransparency: opaque,
+                ),
+              );
+              await tester.pumpAndSettle();
+              await tester.enterText(
+                find.byKey(const ValueKey('search-query')),
+                'Session',
+              );
+              await tester.pumpAndSettle();
+            }
+
+            bool focusMatchesText(String needle) {
+              final ctx = FocusManager.instance.primaryFocus?.context;
+              if (ctx == null) return false;
+              var matched = false;
+              void visit(Element el) {
+                if (matched) return;
+                final w = el.widget;
+                if (w is Text && w.data == needle) {
+                  matched = true;
+                  return;
+                }
+                el.visitChildren(visit);
+              }
+              (ctx as Element).visitChildren(visit);
+              return matched;
+            }
+
+            final settleTarget =
+                screen == 'resources' ? 'File 15' : 'Session 12';
+            final nextTarget =
+                screen == 'resources' ? 'File 16' : 'Session 13';
+            var reachedSettle = false;
+            for (var i = 0; i < 30; i++) {
+              await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+              await tester.pumpAndSettle();
+              if (focusMatchesText(settleTarget)) {
+                reachedSettle = true;
+                break;
+              }
+            }
+            expect(reachedSettle, isTrue, reason: '$label: reach $settleTarget');
+
+            final scrollable = tester.state<ScrollableState>(
+              find.byWidgetPredicate(
+                (w) => w is Scrollable && w.axis == Axis.vertical,
+              ),
+            );
+            final position = scrollable.position;
+            final beforePixels = position.pixels;
+
+            // Advance focus one more step and drain microtasks only (no frame).
+            await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+            await tester.idle();
+            expect(
+              focusMatchesText(nextTarget),
+              isTrue,
+              reason: '$label: focus moved to $nextTarget',
+            );
+
+            final center = tester.getCenter(find.byType(ListView));
+            if (input == 'drag') {
+              final finger = await tester.startGesture(center);
+              await finger.moveBy(const Offset(0, 24));
+              expect(
+                position.isScrollingNotifier.value,
+                isTrue,
+                reason: '$label: drag should already be active',
+              );
+              await tester.pump(const Duration(milliseconds: 16));
+              await tester.pump(const Duration(milliseconds: 16));
+              expect(
+                position.isScrollingNotifier.value,
+                isTrue,
+                reason: '$label: focus reveal must not cancel active drag',
+              );
+              await finger.moveBy(const Offset(0, 24));
+              await finger.moveBy(const Offset(0, 12));
+              await finger.up();
+              await tester.pumpAndSettle();
+            } else if (input == 'zero-delta-drag') {
+              // Start drag right across touch slop with minimal displacement,
+              // pump across the scheduled post-frame reveal, then continue dragging.
+              final finger = await tester.startGesture(center);
+              await finger.moveBy(const Offset(0, 19));
+              expect(
+                position.isScrollingNotifier.value,
+                isTrue,
+                reason: '$label: hold/drag should be active',
+              );
+              await tester.pump(const Duration(milliseconds: 16));
+              await tester.pump(const Duration(milliseconds: 16));
+              expect(
+                position.isScrollingNotifier.value,
+                isTrue,
+                reason: '$label: reveal must not tear down drag at start',
+              );
+              await finger.moveBy(const Offset(0, 30));
+              await finger.up();
+              await tester.pumpAndSettle();
+            } else {
+              tester.binding.handlePointerEvent(
+                PointerScrollEvent(
+                  position: center,
+                  scrollDelta: const Offset(0, -12),
+                ),
+              );
+              await tester.pump(const Duration(milliseconds: 16));
+              await tester.pump(const Duration(milliseconds: 16));
+              await tester.pumpAndSettle();
+            }
+
+            expect(
+              position.pixels,
+              lessThanOrEqualTo(beforePixels - 9),
+              reason:
+                  '$label: manual scroll lost (before=$beforePixels, after=${position.pixels})',
+            );
+            expect(
+              focusMatchesText(nextTarget),
+              isTrue,
+              reason: '$label: focus should remain on $nextTarget',
+            );
+
+            // Staying idle for 2 seconds must not snap back; the next Tab
+            // resumes normal focus reveal.
+            final settledPixels = position.pixels;
+            await tester.pump(const Duration(seconds: 2));
+            expect(
+              position.pixels,
+              closeTo(settledPixels, 0.5),
+              reason: '$label: must not snap back while idle',
+            );
+
+            // The next keyboard focus change back to the now-occluded previous
+            // list row resumes normal focus reveal.
+            await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+            await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+            await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+            await tester.pumpAndSettle();
+            expect(
+              focusMatchesText(settleTarget),
+              isTrue,
+              reason: '$label: Shift+Tab should focus $settleTarget',
+            );
+            final nextFocusCtx = FocusManager.instance.primaryFocus?.context;
+            expect(nextFocusCtx, isNotNull);
+            final nextBox = nextFocusCtx!.findRenderObject()! as RenderBox;
+            final nextRect = nextBox.localToGlobal(Offset.zero) & nextBox.size;
+            final edge = tester.widget<AppScrollEdgeEffect>(
+              find.byType(AppScrollEdgeEffect),
+            );
+            expect(
+              nextRect.bottom,
+              lessThanOrEqualTo(844 - edge.bottom + 0.5),
+              reason:
+                  '$label: next Shift+Tab after manual scroll should still reveal ($nextRect)',
+            );
+
+            await tester.pumpWidget(const SizedBox.shrink());
+            await tester.pumpAndSettle();
+            controller?.dispose();
+            host.dispose();
+          }
+        }
       }
     },
   );

@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'adaptive_layout.dart';
 import 'duo_layout.dart';
@@ -554,6 +556,9 @@ class _AppScrollEdgeEffectState extends State<AppScrollEdgeEffect> {
   bool _underTop = false;
   bool _listeningFocus = false;
   bool _revealScheduled = false;
+  int _revealToken = 0;
+  int? _pendingRevealToken;
+  bool _jumpingForReveal = false;
 
   bool get _hasOcclusion => widget.top > 0 || widget.bottom > 0;
 
@@ -574,11 +579,16 @@ class _AppScrollEdgeEffectState extends State<AppScrollEdgeEffect> {
 
   @override
   void dispose() {
+    _cancelPendingReveal();
     if (_listeningFocus) {
       FocusManager.instance.removeListener(_onFocusChanged);
       _listeningFocus = false;
     }
     super.dispose();
+  }
+
+  void _cancelPendingReveal() {
+    _pendingRevealToken = null;
   }
 
   void _syncFocusListener() {
@@ -587,6 +597,7 @@ class _AppScrollEdgeEffectState extends State<AppScrollEdgeEffect> {
     if (shouldListen) {
       FocusManager.instance.addListener(_onFocusChanged);
     } else {
+      _cancelPendingReveal();
       FocusManager.instance.removeListener(_onFocusChanged);
     }
     _listeningFocus = shouldListen;
@@ -613,13 +624,27 @@ class _AppScrollEdgeEffectState extends State<AppScrollEdgeEffect> {
   }
 
   void _scheduleFocusReveal() {
-    if (!mounted || !_hasOcclusion || _revealScheduled) return;
+    if (!mounted || !_hasOcclusion) return;
     final focusContext = FocusManager.instance.primaryFocus?.context;
     if (focusContext == null || !_containsContext(focusContext)) return;
+    final scrollable = Scrollable.maybeOf(focusContext, axis: Axis.vertical);
+    final position =
+        scrollable != null && _containsContext(scrollable.context)
+            ? scrollable.position
+            : null;
+    if (position != null && position.isScrollingNotifier.value) {
+      _cancelPendingReveal();
+      return;
+    }
+    final token = ++_revealToken;
+    _pendingRevealToken = token;
+    if (_revealScheduled) return;
     _revealScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _revealScheduled = false;
-      if (!mounted) return;
+      final pending = _pendingRevealToken;
+      _cancelPendingReveal();
+      if (!mounted || pending == null || pending != _revealToken) return;
       _revealFocused();
     });
     WidgetsBinding.instance.ensureVisualUpdate();
@@ -638,6 +663,8 @@ class _AppScrollEdgeEffectState extends State<AppScrollEdgeEffect> {
     }
     final position = scrollable.position;
     if (!position.hasPixels || !position.hasViewportDimension) return;
+    // Never interrupt an active user drag/fling.
+    if (position.isScrollingNotifier.value) return;
     final containerBox = context.findRenderObject() as RenderBox?;
     final focusBox = focusContext.findRenderObject() as RenderBox?;
     if (containerBox == null ||
@@ -678,8 +705,40 @@ class _AppScrollEdgeEffectState extends State<AppScrollEdgeEffect> {
       position.maxScrollExtent,
     );
     if ((target - position.pixels).abs() > 0.5) {
-      position.jumpTo(target);
+      _jumpingForReveal = true;
+      try {
+        position.jumpTo(target);
+      } finally {
+        _jumpingForReveal = false;
+      }
     }
+  }
+
+  void _handlePointerSignal(PointerSignalEvent event) {
+    if (event is PointerScrollEvent && event.scrollDelta.dy.abs() > 0) {
+      _cancelPendingReveal();
+    }
+  }
+
+  bool _handleScrollNotification(ScrollNotification notification) {
+    if (!_jumpingForReveal && notification.metrics.axis == Axis.vertical) {
+      final isUserScroll =
+          (notification is ScrollStartNotification &&
+              notification.dragDetails != null) ||
+          (notification is ScrollUpdateNotification &&
+              notification.dragDetails != null) ||
+          (notification is OverscrollNotification &&
+              notification.dragDetails != null) ||
+          (notification is UserScrollNotification &&
+              notification.direction != ScrollDirection.idle);
+      if (isUserScroll) {
+        _cancelPendingReveal();
+      }
+    }
+    if (widget.top > 0 && notification.depth == 0) {
+      return _observe(notification.metrics);
+    }
+    return false;
   }
 
   bool _observe(ScrollMetrics metrics) {
@@ -699,7 +758,18 @@ class _AppScrollEdgeEffectState extends State<AppScrollEdgeEffect> {
       color: widget.color,
       child: widget.child,
     );
-    if (widget.top <= 0) return content;
+    if (!_hasOcclusion) return content;
+    if (widget.top <= 0) {
+      return Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerSignal: _handlePointerSignal,
+        onPointerPanZoomStart: (_) => _cancelPendingReveal(),
+        child: NotificationListener<ScrollNotification>(
+          onNotification: _handleScrollNotification,
+          child: content,
+        ),
+      );
+    }
     final theme = Theme.of(context);
     final background = widget.color ?? theme.scaffoldBackgroundColor;
     final opaque =
@@ -710,60 +780,65 @@ class _AppScrollEdgeEffectState extends State<AppScrollEdgeEffect> {
             MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
         : const Duration(milliseconds: 180);
-    return NotificationListener<ScrollMetricsNotification>(
-      onNotification: (notification) =>
-          notification.depth == 0 ? _observe(notification.metrics) : false,
-      child: NotificationListener<ScrollNotification>(
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerSignal: _handlePointerSignal,
+      onPointerPanZoomStart: (_) => _cancelPendingReveal(),
+      child: NotificationListener<ScrollMetricsNotification>(
         onNotification: (notification) =>
             notification.depth == 0 ? _observe(notification.metrics) : false,
-        child: Stack(
-          fit: StackFit.passthrough,
-          children: [
-            content,
-            Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              child: IgnorePointer(
-                child: AnimatedOpacity(
-                  opacity: _underTop ? 1 : 0,
-                  duration: duration,
-                  child: opaque
-                      ? Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            ColoredBox(
-                              color: background,
-                              child: SizedBox(
-                                height: widget.top,
-                                width: double.infinity,
+        child: NotificationListener<ScrollNotification>(
+          onNotification: _handleScrollNotification,
+          child: Stack(
+            fit: StackFit.passthrough,
+            children: [
+              content,
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: IgnorePointer(
+                  child: AnimatedOpacity(
+                    opacity: _underTop ? 1 : 0,
+                    duration: duration,
+                    child: opaque
+                        ? Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              ColoredBox(
+                                color: background,
+                                child: SizedBox(
+                                  height: widget.top,
+                                  width: double.infinity,
+                                ),
+                              ),
+                              ColoredBox(
+                                color: theme.dividerColor,
+                                child: SizedBox(
+                                  height:
+                                      1 / MediaQuery.devicePixelRatioOf(context),
+                                  width: double.infinity,
+                                ),
+                              ),
+                            ],
+                          )
+                        : DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: progressiveTopEdgeGradient(
+                                background,
+                                headerBottom: widget.top,
                               ),
                             ),
-                            ColoredBox(
-                              color: theme.dividerColor,
-                              child: SizedBox(
-                                height: 1 / MediaQuery.devicePixelRatioOf(context),
-                                width: double.infinity,
-                              ),
-                            ),
-                          ],
-                        )
-                      : DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: progressiveTopEdgeGradient(
-                              background,
-                              headerBottom: widget.top,
+                            child: SizedBox(
+                              height: widget.top + kTopScrollEdgeFadeTail,
+                              width: double.infinity,
                             ),
                           ),
-                          child: SizedBox(
-                            height: widget.top + kTopScrollEdgeFadeTail,
-                            width: double.infinity,
-                          ),
-                        ),
+                  ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
