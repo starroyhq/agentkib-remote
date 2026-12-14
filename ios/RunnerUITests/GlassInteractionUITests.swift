@@ -659,13 +659,12 @@ final class RemotePageUITests: XCTestCase {
     touch(create)
     // The full-screen composer exposes an Agent button and its selected value separately.
     let agent = app.buttons["create-agent"].firstMatch
-    ready(agent)
-    XCTAssertEqual(agent.label, "Agent")
     let codex = app.staticTexts["Codex"].firstMatch
-    app.waitForPageState("The Agent control must show Codex as its selected value") {
-      guard agent.exists && codex.exists else { return false }
+    app.waitForPageState("The enabled Agent control must announce Agent and contain its selected Codex value") { [self] in
+      guard let agentFrame = app.visiblePageFrame(of: agent), agent.isEnabled,
+            agent.label == "Agent", codex.exists else { return false }
       let frame = codex.frame
-      return !frame.isEmpty && agent.frame.contains(frame.insetBy(dx: 1, dy: 1))
+      return !frame.isEmpty && agentFrame.contains(frame.insetBy(dx: 1, dy: 1))
     }
     tap("返回")
     XCTAssertTrue(agent.waitForNonExistence(timeout: AppPageWait.transition), "The Agent control must leave with the composer")
