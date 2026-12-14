@@ -1,6 +1,5 @@
 import 'dart:math' as math;
 
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
@@ -613,6 +612,9 @@ class _AppScrollEdgeEffectState extends State<AppScrollEdgeEffect>
   bool _revealScheduled = false;
   bool _revealPending = false;
   bool _jumpingForReveal = false;
+  bool _userScrollActive = false;
+  bool _userScrollMoved = false;
+  double? _userScrollStartPixels;
   FocusNode? _userScrolledFocus;
   late final _UserScrollAction _scrollAction = _UserScrollAction(
     containsContext: _containsContext,
@@ -641,6 +643,7 @@ class _AppScrollEdgeEffectState extends State<AppScrollEdgeEffect>
   void dispose() {
     _revealPending = false;
     _userScrolledFocus = null;
+    _resetUserScrollGesture();
     if (_listeningFocus) {
       FocusManager.instance.removeListener(_onFocusChanged);
       WidgetsBinding.instance.removeObserver(this);
@@ -677,6 +680,12 @@ class _AppScrollEdgeEffectState extends State<AppScrollEdgeEffect>
     _userScrolledFocus = FocusManager.instance.primaryFocus;
   }
 
+  void _resetUserScrollGesture() {
+    _userScrollActive = false;
+    _userScrollMoved = false;
+    _userScrollStartPixels = null;
+  }
+
   void _syncFocusListener() {
     final shouldListen = _hasOcclusion;
     if (shouldListen == _listeningFocus) return;
@@ -686,6 +695,7 @@ class _AppScrollEdgeEffectState extends State<AppScrollEdgeEffect>
     } else {
       _revealPending = false;
       _userScrolledFocus = null;
+      _resetUserScrollGesture();
       FocusManager.instance.removeListener(_onFocusChanged);
       WidgetsBinding.instance.removeObserver(this);
     }
@@ -729,7 +739,11 @@ class _AppScrollEdgeEffectState extends State<AppScrollEdgeEffect>
             ? scrollable.position
             : null;
     if (position != null && position.isScrollingNotifier.value) {
-      _onUserScroll();
+      if (_userScrollMoved) {
+        _onUserScroll();
+      } else {
+        _revealPending = false;
+      }
       return;
     }
     _revealPending = true;
@@ -760,9 +774,14 @@ class _AppScrollEdgeEffectState extends State<AppScrollEdgeEffect>
     }
     final position = scrollable.position;
     if (!position.hasPixels || !position.hasViewportDimension) return;
-    // Never interrupt an active user drag/fling.
+    // Never interrupt an active scroll. Only lock focus when this scroll has
+    // produced genuine user vertical displacement.
     if (position.isScrollingNotifier.value) {
-      _onUserScroll();
+      if (_userScrollMoved) {
+        _onUserScroll();
+      } else {
+        _revealPending = false;
+      }
       return;
     }
     final containerBox = context.findRenderObject() as RenderBox?;
@@ -814,7 +833,7 @@ class _AppScrollEdgeEffectState extends State<AppScrollEdgeEffect>
     }
   }
 
-  ScrollPosition? _focusedVerticalPosition() {
+  ScrollableState? _focusedVerticalScrollable() {
     final focusContext = FocusManager.instance.primaryFocus?.context;
     if (focusContext == null ||
         !focusContext.mounted ||
@@ -825,44 +844,57 @@ class _AppScrollEdgeEffectState extends State<AppScrollEdgeEffect>
     if (scrollable == null || !_containsContext(scrollable.context)) {
       return null;
     }
-    return scrollable.position;
+    return scrollable;
   }
 
-  void _handlePointerSignal(PointerSignalEvent event) {
-    if (event is PointerScrollEvent && event.scrollDelta.dy.abs() > 0) {
-      final position = _focusedVerticalPosition();
-      if (position != null &&
-          position.hasPixels &&
-          position.hasContentDimensions) {
-        final signedDelta = position.axisDirection == AxisDirection.up
-            ? -event.scrollDelta.dy
-            : event.scrollDelta.dy;
-        final target = (position.pixels + signedDelta).clamp(
-          position.minScrollExtent,
-          position.maxScrollExtent,
-        );
-        if ((target - position.pixels).abs() <= 0.5) {
-          _revealPending = false;
-          return;
-        }
-      }
-      _onUserScroll();
-    }
+  bool _matchesFocusedVerticalScrollable(BuildContext? notificationContext) {
+    final focusedScrollable = _focusedVerticalScrollable();
+    if (focusedScrollable == null) return true;
+    if (notificationContext == null) return false;
+    return identical(
+      Scrollable.maybeOf(notificationContext, axis: Axis.vertical),
+      focusedScrollable,
+    );
   }
+
+  double _clampedPixels(ScrollMetrics metrics) =>
+      metrics.pixels.clamp(metrics.minScrollExtent, metrics.maxScrollExtent);
 
   bool _handleScrollNotification(ScrollNotification notification) {
-    if (!_jumpingForReveal && notification.metrics.axis == Axis.vertical) {
-      final isUserScroll =
-          (notification is ScrollStartNotification &&
-              notification.dragDetails != null) ||
-          (notification is ScrollUpdateNotification &&
-              notification.dragDetails != null) ||
-          (notification is OverscrollNotification &&
-              notification.dragDetails != null) ||
-          (notification is UserScrollNotification &&
-              notification.direction != ScrollDirection.idle);
-      if (isUserScroll) {
-        _onUserScroll();
+    if (!_jumpingForReveal &&
+        notification.metrics.axis == Axis.vertical &&
+        _matchesFocusedVerticalScrollable(notification.context)) {
+      final clamped = _clampedPixels(notification.metrics);
+      if (notification is UserScrollNotification) {
+        if (notification.direction == ScrollDirection.idle) {
+          _resetUserScrollGesture();
+        } else {
+          _userScrollActive = true;
+          _userScrollStartPixels ??= clamped;
+          _revealPending = false;
+        }
+      } else if (notification is ScrollStartNotification) {
+        if (notification.dragDetails != null) {
+          _userScrollActive = true;
+          _userScrollStartPixels ??= clamped;
+          _revealPending = false;
+        }
+      } else if (notification is OverscrollNotification) {
+        if (notification.dragDetails != null) {
+          _revealPending = false;
+        }
+      } else if (notification is ScrollUpdateNotification) {
+        if (_userScrollActive || notification.dragDetails != null) {
+          _revealPending = false;
+          final start = _userScrollStartPixels ?? clamped;
+          _userScrollStartPixels = start;
+          if ((clamped - start).abs() > 0.5) {
+            _userScrollMoved = true;
+            _onUserScroll();
+          }
+        }
+      } else if (notification is ScrollEndNotification) {
+        _resetUserScrollGesture();
       }
     }
     if (widget.top > 0 && notification.depth == 0) {
@@ -885,8 +917,7 @@ class _AppScrollEdgeEffectState extends State<AppScrollEdgeEffect>
     actions: <Type, Action<Intent>>{ScrollIntent: _scrollAction},
     child: Listener(
       behavior: HitTestBehavior.translucent,
-      onPointerSignal: _handlePointerSignal,
-      onPointerPanZoomStart: (_) => _onUserScroll(),
+      onPointerPanZoomStart: (_) => _revealPending = false,
       child: child,
     ),
   );

@@ -2089,11 +2089,30 @@ void main() {
 
           // Wait 2 seconds, then select visible File 5 -> must NOT jump back to File 16.
           await tester.pump(const Duration(seconds: 2));
+          final barTopBeforeSelect = tester
+              .getRect(find.byType(SelectionBar))
+              .top;
           final file5 = find.byKey(const ValueKey('resource-r5'));
           expect(file5, findsOneWidget, reason: label);
           await tester.tap(file5);
           await tester.pumpAndSettle();
 
+          final barTopAfterSelect = tester
+              .getRect(find.byType(SelectionBar))
+              .top;
+          expect(
+            barTopAfterSelect,
+            lessThan(barTopBeforeSelect),
+            reason: '$label: selecting File 5 must visibly grow SelectionBar',
+          );
+          expect(
+            find.descendant(
+              of: find.byType(SelectionBar),
+              matching: find.textContaining('File 5'),
+            ),
+            findsOneWidget,
+            reason: '$label: SelectionBar detail must show selected File 5',
+          );
           expect(
             position.pixels,
             closeTo(0, 0.5),
@@ -2363,10 +2382,24 @@ void main() {
 
             // Press Space to select File 9 -> SelectionBar grows -> File 9
             // must STILL be revealed above the taller SelectionBar!
+            final barTopBefore = tester.getRect(find.byType(SelectionBar)).top;
             await tester.sendKeyEvent(LogicalKeyboardKey.space);
             await tester.pumpAndSettle();
 
             final barRect = tester.getRect(find.byType(SelectionBar));
+            expect(
+              barRect.top,
+              lessThan(barTopBefore),
+              reason: '$label: selecting File 9 must visibly grow SelectionBar',
+            );
+            expect(
+              find.descendant(
+                of: find.byType(SelectionBar),
+                matching: find.textContaining('File 9'),
+              ),
+              findsOneWidget,
+              reason: '$label: SelectionBar detail must show File 9',
+            );
             final edge = tester.widget<AppScrollEdgeEffect>(
               find.byType(AppScrollEdgeEffect),
             );
@@ -2440,9 +2473,15 @@ void main() {
           await tester.sendKeyEvent(LogicalKeyboardKey.pageUp);
           await tester.pumpAndSettle();
 
+          final barTopAt1x = tester.getRect(find.byType(SelectionBar)).top;
           scaleNotifier.value = 2.0;
           await tester.pumpAndSettle();
           final barRect = tester.getRect(find.byType(SelectionBar));
+          expect(
+            barRect.top,
+            lessThan(barTopAt1x),
+            reason: '$platform/textScale: 1x->2x must visibly grow SelectionBar',
+          );
           final focusBox =
               FocusManager.instance.primaryFocus!.context!.findRenderObject()!
                   as RenderBox;
@@ -2459,6 +2498,319 @@ void main() {
           scaleNotifier.dispose();
           scaleController.dispose();
           scaleHost.dispose();
+        } finally {
+          debugDefaultTargetPlatformOverride = null;
+        }
+      }
+    },
+  );
+
+  testWidgets(
+    'zero-displacement gestures in any direction do not lock focus reveal, '
+    'while real vertical pan-zoom and Shift+horizontal wheel still preserve scroll',
+    (tester) async {
+      bool focusMatchesText(String needle) {
+        final ctx = FocusManager.instance.primaryFocus?.context;
+        if (ctx == null) return false;
+        var matched = false;
+        void visit(Element el) {
+          if (matched) return;
+          final w = el.widget;
+          if (w is Text && w.data == needle) {
+            matched = true;
+            return;
+          }
+          el.visitChildren(visit);
+        }
+        (ctx as Element).visitChildren(visit);
+        return matched;
+      }
+
+      var panZoomDevice = 700;
+      Future<void> dispatchPanZoom(
+        Offset origin,
+        Offset totalPan, {
+        int steps = 4,
+      }) async {
+        final device = ++panZoomDevice;
+        tester.binding.handlePointerEvent(
+          PointerPanZoomStartEvent(position: origin, device: device),
+        );
+        final step = totalPan / steps.toDouble();
+        var acc = Offset.zero;
+        for (var i = 0; i < steps; i++) {
+          acc += step;
+          tester.binding.handlePointerEvent(
+            PointerPanZoomUpdateEvent(
+              position: origin,
+              device: device,
+              pan: acc,
+              panDelta: step,
+            ),
+          );
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        tester.binding.handlePointerEvent(
+          PointerPanZoomEndEvent(position: origin, device: device),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+        debugDefaultTargetPlatformOverride = platform;
+        try {
+          final zeroGestures = [
+            'horiz-swipe',
+            'horiz-swipe-drift',
+            'horiz-pan-zoom',
+            'shift-vertical-wheel',
+            if (platform == TargetPlatform.android) 'top-overscroll-pull',
+          ];
+
+          for (final gestureKind in zeroGestures) {
+            for (final mode in ['fixed-select', 'scale-growth']) {
+              final label = '$platform/$gestureKind/$mode';
+              _setPhoneViewport(
+                tester,
+                size: mode == 'fixed-select'
+                    ? const Size(390, 860)
+                    : const Size(390, 844),
+              );
+              late _ResourceClient client;
+              final host = HostRepository(
+                MemorySecrets(),
+                clientFactory: (connection, _, _) =>
+                    client = _ResourceClient(connection, count: 26),
+              );
+              await host.connect('https://resources.example.test');
+              final controller = ConversationController(host, testSession());
+              await controller.initialize();
+              client.ready();
+
+              final scaleNotifier = ValueNotifier<double>(
+                mode == 'fixed-select' ? 1.5 : 1.0,
+              );
+              final navKey = GlobalKey<NavigatorState>();
+              await tester.pumpWidget(
+                ValueListenableBuilder<double>(
+                  valueListenable: scaleNotifier,
+                  builder: (_, scale, _) => _app(
+                    Navigator(
+                      key: navKey,
+                      onGenerateRoute: (_) => MaterialPageRoute<void>(
+                        builder: (_) => const Scaffold(body: Text('Root')),
+                      ),
+                    ),
+                    textScale: scale,
+                    platform: platform,
+                    padding: const EdgeInsets.only(top: 59, bottom: 34),
+                    reduceTransparency: true,
+                  ),
+                ),
+              );
+              await tester.pumpAndSettle();
+              navKey.currentState!.push(
+                MaterialPageRoute<void>(
+                  builder: (_) => ResourcePicker(controller: controller),
+                ),
+              );
+              await tester.pumpAndSettle();
+
+              for (var i = 0; i < 30; i++) {
+                await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+                await tester.pumpAndSettle();
+                if (focusMatchesText('File 9')) break;
+              }
+              expect(focusMatchesText('File 9'), isTrue, reason: label);
+
+              final scrollable = tester.state<ScrollableState>(
+                find.byWidgetPredicate(
+                  (w) => w is Scrollable && w.axis == Axis.vertical,
+                ),
+              );
+              expect(scrollable.position.pixels, closeTo(0, 0.5), reason: label);
+              final file4Center = tester.getCenter(
+                find.byKey(const ValueKey('resource-r4')),
+              );
+
+              switch (gestureKind) {
+                case 'horiz-swipe':
+                  final finger = await tester.startGesture(file4Center);
+                  await tester.pump(const Duration(milliseconds: 35));
+                  await finger.moveBy(const Offset(-22, 0));
+                  await tester.pump(const Duration(milliseconds: 140));
+                  await finger.up();
+                  await tester.pumpAndSettle();
+                case 'horiz-swipe-drift':
+                  final finger = await tester.startGesture(file4Center);
+                  await tester.pump(const Duration(milliseconds: 35));
+                  await finger.moveBy(const Offset(-30, 1));
+                  await tester.pump(const Duration(milliseconds: 35));
+                  await finger.moveBy(const Offset(-30, 1));
+                  await tester.pump(const Duration(milliseconds: 140));
+                  await finger.up();
+                  await tester.pumpAndSettle();
+                case 'horiz-pan-zoom':
+                  await dispatchPanZoom(file4Center, const Offset(-40, 0));
+                case 'shift-vertical-wheel':
+                  await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+                  tester.binding.handlePointerEvent(
+                    PointerScrollEvent(
+                      position: file4Center,
+                      kind: PointerDeviceKind.mouse,
+                      scrollDelta: const Offset(0, 48),
+                    ),
+                  );
+                  await tester.pumpAndSettle();
+                  await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+                  await tester.pumpAndSettle();
+                case 'top-overscroll-pull':
+                  final finger = await tester.startGesture(file4Center);
+                  await tester.pump(const Duration(milliseconds: 35));
+                  await finger.moveBy(const Offset(0, 60));
+                  await tester.pump(const Duration(milliseconds: 140));
+                  await finger.up();
+                  await tester.pumpAndSettle();
+              }
+
+              await tester.pump(const Duration(seconds: 2));
+              expect(scrollable.position.pixels, closeTo(0, 0.5), reason: label);
+              expect(focusMatchesText('File 9'), isTrue, reason: label);
+
+              final barTopBefore = tester
+                  .getRect(find.byType(SelectionBar))
+                  .top;
+              if (mode == 'fixed-select') {
+                await tester.sendKeyEvent(LogicalKeyboardKey.space);
+                await tester.pumpAndSettle();
+                expect(
+                  find.descendant(
+                    of: find.byType(SelectionBar),
+                    matching: find.textContaining('File 9'),
+                  ),
+                  findsOneWidget,
+                  reason: '$label: Space must select File 9',
+                );
+              } else {
+                scaleNotifier.value = 2.0;
+                await tester.pumpAndSettle();
+              }
+
+              final barRect = tester.getRect(find.byType(SelectionBar));
+              expect(
+                barRect.top,
+                lessThan(barTopBefore),
+                reason: '$label: SelectionBar must grow',
+              );
+              final focusBox =
+                  FocusManager.instance.primaryFocus!.context!
+                          .findRenderObject()!
+                      as RenderBox;
+              final focusRect =
+                  focusBox.localToGlobal(Offset.zero) & focusBox.size;
+              expect(
+                focusRect.bottom,
+                lessThanOrEqualTo(barRect.top + 0.5),
+                reason:
+                    '$label: zero-displacement gesture must not lock focus reveal ($focusRect, barTop=${barRect.top})',
+              );
+
+              await tester.pumpWidget(const SizedBox.shrink());
+              await tester.pumpAndSettle();
+              scaleNotifier.dispose();
+              controller.dispose();
+              host.dispose();
+            }
+          }
+
+          // Positive controls: real vertical pan-zoom and Shift+horizontal
+          // mouse wheel (which Flutter axis-flips to vertical scroll) DO
+          // preserve the user's scrolled position across SelectionBar growth.
+          for (final realKind in ['vertical-pan-zoom', 'shift-horiz-wheel']) {
+            final label = '$platform/$realKind';
+            _setPhoneViewport(tester, size: const Size(390, 844));
+            late _ResourceClient client;
+            final host = HostRepository(
+              MemorySecrets(),
+              clientFactory: (connection, _, _) =>
+                  client = _ResourceClient(connection, count: 26),
+            );
+            await host.connect('https://resources.example.test');
+            final controller = ConversationController(host, testSession());
+            await controller.initialize();
+            client.ready();
+            final navKey = GlobalKey<NavigatorState>();
+            await tester.pumpWidget(
+              _app(
+                Navigator(
+                  key: navKey,
+                  onGenerateRoute: (_) => MaterialPageRoute<void>(
+                    builder: (_) => const Scaffold(body: Text('Root')),
+                  ),
+                ),
+                textScale: 1.5,
+                platform: platform,
+                padding: const EdgeInsets.only(top: 59, bottom: 34),
+                reduceTransparency: true,
+              ),
+            );
+            await tester.pumpAndSettle();
+            navKey.currentState!.push(
+              MaterialPageRoute<void>(
+                builder: (_) => ResourcePicker(controller: controller),
+              ),
+            );
+            await tester.pumpAndSettle();
+            for (var i = 0; i < 30; i++) {
+              await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+              await tester.pumpAndSettle();
+              if (focusMatchesText('File 16')) break;
+            }
+            expect(focusMatchesText('File 16'), isTrue, reason: label);
+            final scrollable = tester.state<ScrollableState>(
+              find.byWidgetPredicate(
+                (w) => w is Scrollable && w.axis == Axis.vertical,
+              ),
+            );
+            final beforePixels = scrollable.position.pixels;
+            final center = tester.getCenter(find.byType(ListView));
+            if (realKind == 'vertical-pan-zoom') {
+              await dispatchPanZoom(center, const Offset(0, 180));
+            } else {
+              await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+              tester.binding.handlePointerEvent(
+                PointerScrollEvent(
+                  position: center,
+                  kind: PointerDeviceKind.mouse,
+                  scrollDelta: const Offset(-180, 0),
+                ),
+              );
+              await tester.pumpAndSettle();
+              await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+              await tester.pumpAndSettle();
+            }
+            await tester.pump(const Duration(seconds: 2));
+            final manualPixels = scrollable.position.pixels;
+            expect(manualPixels, lessThan(beforePixels - 100), reason: label);
+            final barTopBefore = tester.getRect(find.byType(SelectionBar)).top;
+            await tester.tap(find.byKey(const ValueKey('resource-r5')));
+            await tester.pumpAndSettle();
+            expect(
+              tester.getRect(find.byType(SelectionBar)).top,
+              lessThan(barTopBefore),
+              reason: label,
+            );
+            expect(
+              scrollable.position.pixels,
+              closeTo(manualPixels, 0.5),
+              reason: '$label: real vertical scroll must stay put across bar growth',
+            );
+
+            await tester.pumpWidget(const SizedBox.shrink());
+            await tester.pumpAndSettle();
+            controller.dispose();
+            host.dispose();
+          }
         } finally {
           debugDefaultTargetPlatformOverride = null;
         }
