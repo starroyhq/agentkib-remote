@@ -39,6 +39,7 @@ class _Network {
   Completer<void>? secondLan;
   bool lateSecondLanSucceeds = false;
   final sinceLanLimit = Stopwatch();
+  Duration? lanLimitAt;
   Duration? nextLanAttempt;
   Completer<http.StreamedResponse>? publicAccess;
   Completer<void>? lanAccess;
@@ -211,6 +212,7 @@ class _Transport extends http.BaseClient {
       await network.lanAccess?.future;
       if (network.limitNextLanAccess) {
         network.limitNextLanAccess = false;
+        network.lanLimitAt = network.clock.elapsed;
         network.sinceLanLimit.start();
         return http.StreamedResponse(
           const Stream.empty(),
@@ -297,6 +299,8 @@ void main() {
     Duration timeout = const Duration(seconds: 2),
     Duration? probeTimeout,
     Duration refreshInterval = const Duration(hours: 1),
+    Duration rateLimitDelay = const Duration(seconds: 1),
+    Duration reconnectDelay = const Duration(milliseconds: 10),
     int candidateCount = 1,
     bool manualLan = false,
     bool historyUnavailable = false,
@@ -326,8 +330,8 @@ void main() {
         requestTimeout: timeout,
         directProbeTimeout: probeTimeout ?? timeout,
         directRefreshInterval: refreshInterval,
-        hostRateLimitDelay: const Duration(seconds: 1),
-        reconnectDelay: const Duration(milliseconds: 10),
+        hostRateLimitDelay: rateLimitDelay,
+        reconnectDelay: reconnectDelay,
       ),
     );
     addTearDown(() async {
@@ -958,15 +962,158 @@ void main() {
     );
   }
 
+  for (final relayRetry in [
+    'in flight',
+    'in flight after two 429s',
+    'fails',
+    'both routes fail',
+    'wins',
+    'background',
+  ]) {
+    test('LAN retry after the relay wakes: $relayRetry', () async {
+      await start(
+        timeout: const Duration(seconds: 25),
+        probeTimeout: const Duration(seconds: 5),
+        refreshInterval: const Duration(seconds: 30),
+        rateLimitDelay: const Duration(minutes: 1),
+        reconnectDelay: const Duration(seconds: 2),
+        candidateCount: 2,
+      );
+      background();
+      final firstLan = network.lanAccess = Completer<void>();
+      final secondLan = network.secondLan = Completer<void>();
+      final firstPublic = network.publicAccess =
+          Completer<http.StreamedResponse>();
+      final before = network.accessStarts.length;
+      Iterable<Duration> attempts(bool lan) => network.accessStarts
+          .skip(before)
+          .where((request) => request.$1 == lan)
+          .map((request) => request.$2);
+
+      final client = host.client!;
+      final resume = conversation.resume(fromLifecycle: true);
+      await _until(
+        'initial LAN and relay probes',
+        () => attempts(true).length == 2 && attempts(false).length == 1,
+      );
+      final secondPublic = network.publicAccess =
+          Completer<http.StreamedResponse>();
+      http.StreamedResponse relayOffline() =>
+          network.json({'error': 'offline'}, status: 503);
+      if (relayRetry == 'in flight after two 429s') {
+        firstPublic.complete(
+          http.StreamedResponse(
+            const Stream.empty(),
+            429,
+            headers: {'retry-after': '1'},
+          ),
+        );
+        await _until(
+          'first relay budget',
+          () => client.requestBackoffRemaining > Duration.zero,
+        );
+      } else {
+        final relayFailure = client.routeFailures.firstWhere(
+          (event) => event.route == ConnectionRouteState.public,
+        );
+        firstPublic.complete(relayOffline());
+        await relayFailure.timeout(const Duration(seconds: 1));
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      network.limitNextLanAccess = true;
+      firstLan.complete();
+      await _until(
+        'relay retry reaches transport',
+        () => attempts(false).length == 2,
+      );
+      expect(
+        attempts(false).last - network.lanLimitAt!,
+        greaterThanOrEqualTo(const Duration(seconds: 1)),
+      );
+      expect(attempts(true), hasLength(2));
+      expect(conversation.canSend, isFalse);
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+
+      final released = network.clock.elapsed;
+      if (relayRetry == 'background') background();
+      if (relayRetry == 'wins' || relayRetry == 'background') {
+        network.publicAccess = null;
+        secondPublic.complete(network.json(approvedAccess().json));
+        if (relayRetry == 'wins') {
+          await _until(
+            'relay wins while B is still held',
+            () => conversation.canSend,
+          );
+          expect(host.routeState, ConnectionRouteState.public);
+        }
+        network.lateSecondLanSucceeds = true;
+        secondLan.complete();
+        expect(attempts(true), hasLength(2));
+      } else {
+        final bothFail = relayRetry == 'both routes fail';
+        if (relayRetry == 'fails' || bothFail) {
+          final failed = client.routeFailures.firstWhere(
+            (event) => event.route == ConnectionRouteState.public,
+          );
+          secondPublic.complete(relayOffline());
+          await failed.timeout(const Duration(seconds: 1));
+          expect(attempts(true), hasLength(2));
+        }
+        if (bothFail) network.lanOnline = false;
+        secondLan.complete();
+        await _until(
+          'LAN retry reaches transport',
+          () => attempts(true).length == 3,
+          timeout: const Duration(seconds: 1),
+        );
+        expect(attempts(true).last, greaterThanOrEqualTo(released));
+        if (bothFail) {
+          await Future<void>.delayed(const Duration(milliseconds: 150));
+          expect(conversation.canSend, isFalse);
+          expect(attempts(true), hasLength(3));
+          expect(attempts(false), hasLength(2));
+          background();
+        } else {
+          await _until('LAN ready', () => conversation.canSend);
+          expect(host.routeState, ConnectionRouteState.lan);
+          if (!secondPublic.isCompleted) {
+            // A valid but late reply from P2 must not replace the new route.
+            secondPublic.complete(network.json(approvedAccess().json));
+          }
+        }
+      }
+      await resume;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      final suspended =
+          relayRetry == 'background' || relayRetry == 'both routes fail';
+      final stayedPublic = relayRetry == 'wins';
+      expect(attempts(false), hasLength(2));
+      expect(
+        attempts(true),
+        hasLength(stayedPublic || relayRetry == 'background' ? 2 : 3),
+      );
+      expect(conversation.canSend, !suspended);
+      expect(network.activeSessionStreams, suspended ? 0 : 1);
+      if (!suspended) {
+        expect(
+          host.routeState,
+          stayedPublic ? ConnectionRouteState.public : ConnectionRouteState.lan,
+        );
+      }
+      expect(conversation.draftText, 'synthetic draft');
+      expect(network.requests.where((r) => r.$2 == 'POST'), isEmpty);
+    });
+  }
+
   for (final slow in [
-    'relay',
-    'relay timeout',
+    'late relay failure',
+    'relay stays hung',
     'second LAN',
     'background',
     'relay wins',
   ]) {
     test('expired backoff with an outstanding probe: $slow', () async {
-      final dual = slow == 'second LAN';
+      final dual = slow == 'second LAN' || slow == 'relay wins';
       await start(
         timeout: const Duration(seconds: 25),
         probeTimeout: const Duration(seconds: 5),
@@ -997,7 +1144,7 @@ void main() {
         relay.complete(network.json({'error': 'offline'}, status: 503));
       }
 
-      if (dual) {
+      if (slow == 'second LAN') {
         final failure = client.routeFailures.first;
         failRelay();
         await failure.timeout(const Duration(seconds: 1));
@@ -1007,57 +1154,57 @@ void main() {
         'second rate limit',
         () => client.requestBackoffRemaining > Duration.zero,
       );
-      await Future<void>.delayed(
-        client.requestBackoffRemaining + const Duration(milliseconds: 150),
-      );
-      expect(client.requestBackoffRemaining, Duration.zero);
-      expect(network.lanAccessRequests, initial);
-      expect(network.activeSessionStreams, 0);
-
-      if (dual) {
-        network.secondLan!.complete();
-      } else if (slow == 'relay wins') {
-        network.publicAccess = null;
-        relay.complete(network.json(approvedAccess().json));
-      } else if (slow == 'relay timeout') {
-        final failure = await client.routeFailures
-            .firstWhere(
-              (event) =>
-                  event.category == ConnectionRouteFailureCategory.timeout,
-            )
-            .timeout(const Duration(seconds: 6));
-        expect(failure.route, ConnectionRouteState.public);
-      } else {
-        if (slow == 'background') background();
-        failRelay();
+      if (slow == 'background') background();
+      if (dual || slow == 'background') {
+        await Future<void>.delayed(
+          client.requestBackoffRemaining + const Duration(milliseconds: 150),
+        );
+        expect(client.requestBackoffRemaining, Duration.zero);
+        expect(network.lanAccessRequests, initial);
+        expect(network.activeSessionStreams, 0);
       }
 
       if (slow == 'background' || slow == 'relay wins') {
+        if (slow == 'relay wins') {
+          network.publicAccess = null;
+          relay.complete(network.json(approvedAccess().json));
+          await _until(
+            'public winner while LAN B is held',
+            () => conversation.canSend,
+          );
+          network.lateSecondLanSucceeds = true;
+          network.secondLan!.complete();
+        } else {
+          failRelay();
+        }
         await resume;
         await Future<void>.delayed(const Duration(milliseconds: 150));
         expect(network.lanAccessRequests, initial);
         expect(network.activeSessionStreams, slow == 'background' ? 0 : 1);
         expect(conversation.canSend, slow == 'relay wins');
       } else {
-        // A probe must actually enter the transport promptly after the old
-        // one exits. A timer tick joining an old Future is not a new attempt.
+        if (dual) network.secondLan!.complete();
+        // The LAN slot and the shared budget determine the transport start.
+        // A still-running public probe does not own either.
         await _until(
           'post-budget LAN transport',
           () => network.nextLanAttempt != null,
         );
         expect(
           network.nextLanAttempt,
-          greaterThanOrEqualTo(
-            slow == 'relay timeout'
-                ? const Duration(seconds: 4)
-                : const Duration(seconds: 1),
-          ),
+          greaterThanOrEqualTo(const Duration(seconds: 1)),
         );
         await _until('usable LAN', () => conversation.canSend);
         await resume;
         expect(host.routeState, ConnectionRouteState.lan);
         expect(network.lanAccessRequests, initial + 1);
         expect(network.activeSessionStreams, 1);
+        if (!dual) expect(relay.isCompleted, isFalse);
+        if (slow == 'late relay failure') {
+          failRelay();
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+          expect(host.routeState, ConnectionRouteState.lan);
+        }
       }
       expect(conversation.draftText, 'synthetic draft');
       expect(network.requests.where((r) => r.$2 == 'POST'), isEmpty);

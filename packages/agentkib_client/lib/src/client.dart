@@ -239,6 +239,7 @@ class AgentKibClient {
   int _routeEpoch = 0, _probeEpoch = 0;
   int _recoveryEpoch = -1;
   Future<void>? _directFlight, _recoveryFlight;
+  bool _publicRetryAfterBudget = false;
   bool _limitedCandidatePending = false;
   final Set<http.Client> _probes = {};
   final _preparingStreams = <_SessionWatcher, Completer<void>>{};
@@ -331,6 +332,7 @@ class AgentKibClient {
   void _publishRoute(ConnectionRouteState state) {
     if (_closed) return;
     if (state != ConnectionRouteState.recovering) {
+      _publicRetryAfterBudget = false;
       _limitedCandidatePending = false;
     }
     _routeState = state;
@@ -394,6 +396,7 @@ class AgentKibClient {
   void _cancelProbes() {
     _probeEpoch++;
     _directFlight = null;
+    _publicRetryAfterBudget = false;
     _limitedCandidatePending = false;
     for (final probe in _probes.toList()) {
       probe.close();
@@ -635,6 +638,9 @@ class AgentKibClient {
     unawaited(_recoverRoute());
   }
 
+  bool get _publicRecoveryInFlight =>
+      _recoveryFlight != null && _recoveryEpoch == _routeEpoch;
+
   Future<void> _recoverRoute({bool forceOld = true}) {
     if (_closed || !_foreground || _routed == null) return Future.value();
     // Suspension cancelled the previous timer. If the host is still limiting
@@ -647,9 +653,8 @@ class AgentKibClient {
     }
     // LAN may win while the public verification is still in flight. A later
     // failure on that LAN needs a new recovery, independent of the old read.
-    if (_recoveryFlight != null && _recoveryEpoch == _routeEpoch) {
-      return _recoveryFlight!;
-    }
+    if (_publicRecoveryInFlight) return _recoveryFlight!;
+    _publicRetryAfterBudget = false;
     final epoch = _routeEpoch;
     final generation = _identityGeneration;
     final version = _accessVersion;
@@ -774,45 +779,66 @@ class AgentKibClient {
     return operation;
   }
 
+  Duration _probeStartWait() {
+    final host = _hostBackoff.remaining;
+    final probes = _hostBackoff._waitForStart(_hostBackoff._probeStarts);
+    return host > probes ? host : probes;
+  }
+
+  bool get _canScanCandidates =>
+      !_closed &&
+      _foreground &&
+      _directInfo != null &&
+      _access?.approved == true &&
+      _routed?.candidate == null;
+
+  bool get _candidateRetryReady =>
+      _limitedCandidatePending && _directFlight == null && _canScanCandidates;
+
   void _scheduleDirectRefresh() {
+    _directTimer?.cancel();
+    _directTimer = null;
     if (_closed ||
         !_foreground ||
         _routed == null ||
         _access?.approved != true) {
-      _directTimer?.cancel();
-      _directTimer = null;
       return;
     }
-    var delay = directRefreshInterval;
+    Duration? budgetDelay;
     if (_routeState == ConnectionRouteState.recovering) {
-      final host = _hostBackoff.remaining;
-      final probes = _hostBackoff._waitForStart(_hostBackoff._probeStarts);
-      final wait = host > probes ? host : probes;
+      final wait = _probeStartWait();
       if (wait > Duration.zero) {
-        // Keep the budget wake even if a LAN candidate is still draining.
-        // At expiry a free relay can retry while the LAN scan stays in flight.
+        // Both routes share the deadline. Keep a relay wake even if a later
+        // LAN completion reschedules the timer after the deadline has passed.
+        _publicRetryAfterBudget = true;
         // Dart timers truncate fractional milliseconds. Never probe early.
-        delay = Duration(milliseconds: (wait.inMicroseconds + 999) ~/ 1000);
-      } else if (_limitedCandidatePending) {
-        // The last flight to finish will schedule the deferred LAN scan.
-        // Keep any outstanding wake so the relay can still use it.
-        if (_recoveryFlight != null || _directFlight != null) return;
-        delay = Duration.zero;
+        budgetDelay = Duration(
+          milliseconds: (wait.inMicroseconds + 999) ~/ 1000,
+        );
+      } else if ((_publicRetryAfterBudget && !_publicRecoveryInFlight) ||
+          _candidateRetryReady) {
+        budgetDelay = Duration.zero;
       }
     }
-    _directTimer?.cancel();
-    _directTimer = Timer(delay, () {
+    _directTimer = Timer(budgetDelay ?? directRefreshInterval, () {
       _directTimer = null;
-      unawaited(_refreshDirect());
+      unawaited(_refreshDirect(periodic: budgetDelay == null));
     });
   }
 
-  Future<void> _refreshDirect() async {
+  Future<void> _refreshDirect({required bool periodic}) async {
     if (_closed || !_foreground || _routed == null) return;
     try {
       if (_routeState == ConnectionRouteState.recovering) {
-        await _recoverRoute();
-      } else {
+        if (_probeStartWait() > Duration.zero) return;
+        if (!_publicRecoveryInFlight && (periodic || _publicRetryAfterBudget)) {
+          // A new public recovery also starts or joins the LAN scan.
+          await _recoverRoute();
+        } else if (_candidateRetryReady) {
+          // A LAN-only wake neither joins the relay nor starts another one.
+          await _probeCandidates();
+        }
+      } else if (periodic) {
         await _checkNetwork();
       }
     } catch (_) {
@@ -874,13 +900,7 @@ class AgentKibClient {
   }
 
   Future<void> _probeCandidates() {
-    if (_closed ||
-        !_foreground ||
-        _directInfo == null ||
-        _access?.approved != true ||
-        _routed?.candidate != null) {
-      return Future.value();
-    }
+    if (!_canScanCandidates) return Future.value();
     if (_directFlight != null) return _directFlight!;
     // Only starting a new scan consumes the retry, never joining an old one.
     _limitedCandidatePending = false;
