@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
 import 'package:agentkib_remote/core/providers.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
+import 'package:agentkib_remote/inbox/inbox_controller.dart';
 import 'package:agentkib_remote/main.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -67,15 +68,18 @@ void _expectDraft(WidgetTester tester) {
   );
 }
 
-Future<void> _backToCatalog(WidgetTester tester) async {
-  await tester.tap(
-    find.byWidgetPredicate(
-      (widget) =>
-          widget is LiquidGlassButton &&
-          widget.icon == Icons.arrow_back_ios_new,
-    ),
+Future<void> _pressBack(WidgetTester tester) async {
+  final back = find.byWidgetPredicate(
+    (widget) =>
+        widget is LiquidGlassButton && widget.icon == Icons.arrow_back_ios_new,
   );
+  expect(back, findsOneWidget);
+  await tester.tap(back);
   await _settle(tester);
+}
+
+Future<void> _backToCatalog(WidgetTester tester) async {
+  await _pressBack(tester);
   expect(find.byType(ConversationScreen), findsNothing);
   expect(find.text(_sessionTitle), findsOneWidget);
   expect(find.byType(LiquidGlassTabBar), findsOneWidget);
@@ -123,7 +127,21 @@ void main() {
       expect(preferences.reduceMotion, isFalse);
       _expectMaterial(tester, Brightness.dark);
 
-      expect(find.text('一切就绪'), findsOneWidget);
+      // The preview host's catalog only supports limited inbox coverage.
+      final inbox = container.read(inboxProvider);
+      expect(host.access?.approved, isTrue);
+      expect(host.taskSummary, isNull);
+      expect(host.catalog!.sessions.single.reportsPendingInteraction, isFalse);
+      expect(inbox.unreported, isTrue);
+      expect(inbox.statusUnconfirmed, isFalse);
+      final inboxStatus = find.byKey(const ValueKey('inbox-status'));
+      expect(inboxStatus, findsOneWidget);
+      expect(
+        find.descendant(of: inboxStatus, matching: find.text('已检查的会话中暂无待处理事项')),
+        findsOneWidget,
+      );
+      expect(find.text('一切就绪'), findsNothing);
+      steps.add('legacy catalog explicitly shows limited inbox coverage');
       await capture('glass-app-flow-dark-inbox');
       await tester.tap(_tab('会话'));
       await _settle(tester);
@@ -131,14 +149,26 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('catalog-create')));
       await _settle(tester);
       expect(find.text('新建会话'), findsWidgets);
-      expect(find.text('Codex'), findsWidgets);
-      expect(find.text('Claude Code'), findsOneWidget);
-      await capture('glass-app-flow-dark-create');
-      await tester.tap(find.text('取消'));
+      final agentControl = find.byKey(const ValueKey('create-agent'));
+      expect(agentControl, findsOneWidget);
+      expect(
+        find.descendant(of: agentControl, matching: find.text('Codex')),
+        findsOneWidget,
+      );
+      await tester.tap(agentControl);
       await _settle(tester);
-      expect(find.text('Claude Code'), findsNothing);
+      expect(find.text('Claude Code'), findsOneWidget);
+      await tester.tap(find.text('Claude Code'));
+      await _settle(tester);
+      expect(
+        find.descendant(of: agentControl, matching: find.text('Claude Code')),
+        findsOneWidget,
+      );
+      await capture('glass-app-flow-dark-create');
+      await _pressBack(tester);
+      expect(agentControl, findsNothing);
       expect(find.text(_sessionTitle), findsOneWidget);
-      steps.add('new-conversation action sheet opened and cancelled');
+      steps.add('new-conversation agent selected and screen dismissed');
 
       await tester.tap(find.text(_sessionTitle));
       await _settle(tester);
@@ -185,11 +215,23 @@ void main() {
       ]) {
         await tester.tap(_tab('我的'));
         await _settle(tester);
-        await tester.ensureVisible(find.text(label));
-        await tester.tap(find.text(label));
+        final settings = find.byKey(const ValueKey('account-settings'));
+        await tester.ensureVisible(settings);
+        await tester.tap(settings);
+        await _settle(tester);
+        final appearance = find.byKey(const ValueKey('account-appearance'));
+        final choice = find.descendant(
+          of: appearance,
+          matching: find.text(label),
+        );
+        expect(choice, findsOneWidget);
+        await tester.ensureVisible(choice);
+        await tester.tap(choice);
         await _settle(tester);
         expect(preferences.theme, mode);
         _expectMaterial(tester, brightness);
+        await _pressBack(tester);
+        expect(settings, findsOneWidget);
         await tester.tap(_tab('会话'));
         await _settle(tester);
         await tester.tap(find.text(_sessionTitle));
@@ -208,7 +250,7 @@ void main() {
         _expectDraft(tester);
         await _backToCatalog(tester);
         steps.add(
-          '$label selected in account; draft and sheet survive reentry',
+          '$label selected in Settings; draft and sheet survive reentry',
         );
       }
       expect(client.sends, 0);
