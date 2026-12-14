@@ -167,9 +167,6 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
     String presence(bool present) =>
         present ? s.diagnosticPresent : s.diagnosticAbsent;
     final build = log.buildInfo, colors = AppColors.of(context);
-    final insets = MediaQuery.paddingOf(context);
-    final topClearance = insets.top + 64.0;
-    final bottomClearance = insets.bottom + 76.0;
     return Scaffold(
       extendBody: true,
       extendBodyBehindAppBar: true,
@@ -231,6 +228,9 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
       body: ListenableBuilder(
         listenable: log,
         builder: (context, _) {
+          final bodyPadding = MediaQuery.paddingOf(context);
+          final topClearance = bodyPadding.top;
+          final bottomClearance = bodyPadding.bottom;
           final latestEvents = (log.snapshot()['events'] as List)
               .cast<Map<String, dynamic>>()
               .reversed;
@@ -595,7 +595,6 @@ class _DiagnosticsJson extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
-    final topClearance = MediaQuery.paddingOf(context).top + 64.0;
     return Scaffold(
       extendBodyBehindAppBar: true,
       appBar: appNavigationBar(
@@ -603,34 +602,39 @@ class _DiagnosticsJson extends StatelessWidget {
         title: context.strings.previewDiagnostics,
         subtitle: context.strings.diagnosticHint,
       ),
-      body: AppScrollEdgeEffect(
-        top: topClearance,
-        child: ListView(
-          padding: EdgeInsets.fromLTRB(
-            AppSpace.gutter,
-            topClearance + 8,
-            AppSpace.gutter,
-            36,
-          ),
-          children: [
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: colors.surface,
-                borderRadius: BorderRadius.circular(AppRadius.lg),
+      body: Builder(
+        builder: (context) {
+          final topClearance = MediaQuery.paddingOf(context).top;
+          return AppScrollEdgeEffect(
+            top: topClearance,
+            child: ListView(
+              padding: EdgeInsets.fromLTRB(
+                AppSpace.gutter,
+                topClearance + 8,
+                AppSpace.gutter,
+                36,
               ),
-              child: SelectableText(
-                document,
-                key: const Key('diagnostics-json'),
-                style: appMono.copyWith(
-                  fontSize: 12,
-                  height: 1.5,
-                  color: colors.textPrimary,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: colors.surface,
+                    borderRadius: BorderRadius.circular(AppRadius.lg),
+                  ),
+                  child: SelectableText(
+                    document,
+                    key: const Key('diagnostics-json'),
+                    style: appMono.copyWith(
+                      fontSize: 12,
+                      height: 1.5,
+                      color: colors.textPrimary,
+                    ),
+                  ),
                 ),
-              ),
+              ],
             ),
-          ],
-        ),
+          );
+        },
       ),
     );
   }

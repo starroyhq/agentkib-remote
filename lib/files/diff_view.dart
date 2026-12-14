@@ -286,7 +286,6 @@ class _DiffScreenState extends State<DiffScreen> {
     final showFileLabels =
         MediaQuery.sizeOf(context).width >= 480 &&
         MediaQuery.textScalerOf(context).scale(17) <= 20;
-    final bottomBarClearance = MediaQuery.paddingOf(context).bottom + 72.0;
     return Scaffold(
       body: SafeArea(
         bottom: false,
@@ -314,31 +313,25 @@ class _DiffScreenState extends State<DiffScreen> {
                 source: widget.source,
               ),
               Expanded(
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    ClipRRect(
-                      borderRadius: const BorderRadius.vertical(
-                        top: Radius.circular(AppRadius.lg),
-                      ),
-                      child: DiffBody(
-                        key: ValueKey(index),
-                        file: file,
-                        contextLines: widget.contextLines[file.path] ?? const [],
-                        contextTruncated: widget.contextTruncated,
-                        wrap: wrap,
-                        bottomPadding: bottomBarClearance + 16,
-                        bottomEdgeExtent: bottomBarClearance + 12,
-                      ),
+                child: FloatingBottomBarLayout(
+                  bodyBuilder: (context, bottomBarHeight) => ClipRRect(
+                    borderRadius: const BorderRadius.vertical(
+                      top: Radius.circular(AppRadius.lg),
                     ),
-                    Positioned(
-                      left: 0,
-                      right: 0,
-                      bottom: 0,
-                      child: SafeArea(
-                        top: false,
-                        minimum: const EdgeInsets.only(top: 8, bottom: 8),
-                        child: AppBottomBar(
+                    child: DiffBody(
+                      key: ValueKey(index),
+                      file: file,
+                      contextLines: widget.contextLines[file.path] ?? const [],
+                      contextTruncated: widget.contextTruncated,
+                      wrap: wrap,
+                      bottomPadding: bottomBarHeight + 16,
+                      bottomEdgeExtent: bottomBarHeight + 12,
+                    ),
+                  ),
+                  bottomBar: SafeArea(
+                    top: false,
+                    minimum: const EdgeInsets.only(top: 8, bottom: 8),
+                    child: AppBottomBar(
                           leading: LiquidGlassButtonGroup(
                             key: const ValueKey('diff-files'),
                             actions: [
@@ -398,8 +391,6 @@ class _DiffScreenState extends State<DiffScreen> {
                           ),
                         ),
                       ),
-                    ),
-                  ],
                 ),
               ),
             ],

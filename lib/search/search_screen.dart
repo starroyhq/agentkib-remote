@@ -15,6 +15,7 @@ import '../history/history_widgets.dart';
 import '../hosts/host_repository.dart';
 import '../inbox/inbox_controller.dart';
 import '../ui/app_theme.dart';
+import '../ui/chrome.dart';
 import '../ui/common.dart';
 import '../ui/group.dart';
 import '../ui/session_row.dart';
@@ -306,7 +307,6 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final s = context.strings;
     final model = history, unavailable = _unavailable;
-    final dockClearance = MediaQuery.paddingOf(context).bottom + 76.0;
     return Scaffold(
       body: SafeArea(
         bottom: false,
@@ -354,46 +354,38 @@ class _SearchViewState extends State<SearchView> with WidgetsBindingObserver {
                 ),
             ],
             Expanded(
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  if (unavailable)
-                    Padding(
-                      padding: EdgeInsets.only(bottom: dockClearance),
-                      child: widget.fullTextOnly
-                          ? const HostChangedState()
-                          : EmptyState(
-                              icon: Icons.computer,
-                              message: s.selectComputer,
-                            ),
-                    )
-                  else
-                    LiquidGlassScrollEdgeEffect(
-                      bottom: dockClearance + 12,
-                      child: _results(context, bottomPadding: dockClearance + 16),
+              child: FloatingBottomBarLayout(
+                bottomBar: SafeArea(
+                  top: false,
+                  child: _SearchDock(
+                    controller: unavailable ? null : query,
+                    editorKey: _editorKey,
+                    fieldKey: ValueKey(
+                      widget.fullTextOnly ? 'history-query' : 'search-query',
                     ),
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    child: SafeArea(
-                      top: false,
-                      child: _SearchDock(
-                        controller: unavailable ? null : query,
-                        editorKey: _editorKey,
-                        fieldKey: ValueKey(
-                          widget.fullTextOnly
-                              ? 'history-query'
-                              : 'search-query',
-                        ),
-                        hint: _fullText ? s.historySearch : s.searchTitlesHint,
-                        autofocus: !widget.fullTextOnly || query.text.isEmpty,
-                        onChanged: _queryChanged,
-                        onSubmitted: (_) => _search(),
-                      ),
-                    ),
+                    hint: _fullText ? s.historySearch : s.searchTitlesHint,
+                    autofocus: !widget.fullTextOnly || query.text.isEmpty,
+                    onChanged: _queryChanged,
+                    onSubmitted: (_) => _search(),
                   ),
-                ],
+                ),
+                bodyBuilder: (context, bottomBarHeight) => unavailable
+                    ? Padding(
+                        padding: EdgeInsets.only(bottom: bottomBarHeight),
+                        child: widget.fullTextOnly
+                            ? const HostChangedState()
+                            : EmptyState(
+                                icon: Icons.computer,
+                                message: s.selectComputer,
+                              ),
+                      )
+                    : LiquidGlassScrollEdgeEffect(
+                        bottom: bottomBarHeight + 12,
+                        child: _results(
+                          context,
+                          bottomPadding: bottomBarHeight + 24,
+                        ),
+                      ),
               ),
             ),
           ],

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/conversation_controller.dart';
 import 'package:agentkib_remote/conversations/conversation_header.dart';
@@ -19,6 +21,7 @@ import 'package:agentkib_remote/ui/file_rows.dart';
 import 'package:agentkib_remote/ui/inspector_header.dart';
 import 'package:agentkib_remote/ui/preview_parts.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -33,6 +36,7 @@ Widget _app(
   Brightness brightness = Brightness.dark,
   bool reduceTransparency = false,
   bool highContrast = false,
+  double textScale = 1,
   EdgeInsets padding = const EdgeInsets.only(top: 59, bottom: 34),
 }) => MaterialApp(
   theme: buildAppTheme(brightness),
@@ -49,6 +53,7 @@ Widget _app(
       padding: padding,
       viewPadding: padding,
       highContrast: highContrast,
+      textScaler: TextScaler.linear(textScale),
     ),
     child: LiquidGlassTheme(
       data: LiquidGlassThemeData(reduceTransparency: reduceTransparency),
@@ -58,11 +63,92 @@ Widget _app(
   home: home,
 );
 
-void _setPhoneViewport(WidgetTester tester) {
-  tester.view.physicalSize = const Size(390, 844);
+void _setPhoneViewport(
+  WidgetTester tester, {
+  Size size = const Size(390, 844),
+}) {
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
+}
+
+class _ResourceClient extends FakeHostClient {
+  _ResourceClient(super.connection, {required this.count});
+
+  final int count;
+
+  @override
+  Future<SessionCapabilities> sessionCapabilities(
+    String sessionId, {
+    String agent = 'codex',
+  }) async => SessionCapabilities.fromJson({
+    'sessionId': sessionId,
+    'features': {
+      'resources': {'available': true},
+    },
+  });
+
+  @override
+  Future<SessionResources> sessionResources(
+    String sessionId, {
+    String agent = 'codex',
+    String? directoryId,
+  }) async => SessionResources.fromJson({
+    'sessionId': sessionId,
+    'resources': [
+      for (var i = 0; i < count; i++)
+        {'id': 'r$i', 'name': 'File $i', 'available': true},
+    ],
+  });
+}
+
+class _SearchCatalogClient extends FakeHostClient {
+  _SearchCatalogClient(super.connection, this.count);
+  final int count;
+
+  @override
+  Future<ConversationCatalog> catalog() async => ConversationCatalog.fromJson({
+    'workspaces': [
+      {'id': 'workspace-a', 'name': 'Workspace'},
+    ],
+    'sessions': [
+      for (var i = 0; i < count; i++)
+        {
+          'id': 'session-$i',
+          'agent': 'codex',
+          'workspaceId': 'workspace-a',
+          'title': 'Session $i',
+          'readable': true,
+        },
+    ],
+  });
+}
+
+RenderEditable _findRenderEditable(RenderObject root) {
+  RenderEditable? found;
+  void visit(RenderObject node) {
+    if (found != null) return;
+    if (node is RenderEditable) {
+      found = node;
+      return;
+    }
+    node.visitChildren(visit);
+  }
+
+  visit(root);
+  return found!;
+}
+
+Future<void> _scrollToBottom(WidgetTester tester, Finder scrollableFinder) async {
+  for (var i = 0; i < 6; i++) {
+    final state = tester.state<ScrollableState>(scrollableFinder);
+    if (state.position.extentAfter <= 0.5) break;
+    state.position.jumpTo(state.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+  }
+  final finalState = tester.state<ScrollableState>(scrollableFinder);
+  expect(finalState.position.extentAfter, closeTo(0, 0.5));
 }
 
 void main() {
@@ -461,15 +547,19 @@ void main() {
   );
 
   testWidgets(
-    'SearchScreen floats search dock over results list with progressive bottom edge',
+    'SearchScreen floats search dock over results list with progressive bottom edge and full bottom clearance at large text',
     (tester) async {
-      _setPhoneViewport(tester);
-      final client = ContentClient();
-      final host = contentHost(client);
+      _setPhoneViewport(tester, size: const Size(360, 800));
+      final host = HostRepository(
+        MemorySecrets(),
+        clientFactory: (connection, _, _) =>
+            _SearchCatalogClient(connection, 25),
+      );
       addTearDown(host.dispose);
+      await host.connect('https://search.example.test');
 
       await tester.pumpWidget(
-        _app(SearchView(host: host, fullTextOnly: false)),
+        _app(SearchView(host: host, fullTextOnly: false), textScale: 2.5),
       );
       await tester.pumpAndSettle();
 
@@ -479,16 +569,258 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final dockRect = tester.getRect(find.byKey(const ValueKey('search-query')));
+      final dockFinder = find.ancestor(
+        of: find.byKey(const ValueKey('search-query')),
+        matching: find.byType(SafeArea),
+      );
+      final dockRect = tester.getRect(dockFinder.first);
       final listFinder = find.byType(ListView);
-      if (listFinder.evaluate().isNotEmpty) {
-        final listRect = tester.getRect(listFinder.first);
-        expect(listRect.bottom, greaterThanOrEqualTo(dockRect.bottom - 1));
-      }
+      expect(listFinder, findsOneWidget);
+      final listRect = tester.getRect(listFinder);
+      expect(listRect.bottom, greaterThanOrEqualTo(dockRect.bottom - 1));
       final edge = tester.widget<LiquidGlassScrollEdgeEffect>(
         find.byType(LiquidGlassScrollEdgeEffect),
       );
       expect(edge.bottom, greaterThan(0));
+
+      await _scrollToBottom(
+        tester,
+        find
+            .descendant(of: listFinder, matching: find.byType(Scrollable))
+            .first,
+      );
+      final lastRowRect = tester.getRect(find.text('Session 24'));
+      expect(lastRowRect.bottom, lessThanOrEqualTo(dockRect.top + 1));
+    },
+  );
+
+  testWidgets(
+    'ResourcePicker keeps last item clear of SelectionBar and hittable without triggering Add across 1x..3x text scales',
+    (tester) async {
+      _setPhoneViewport(tester, size: const Size(360, 800));
+
+      for (final scale in [1.0, 1.5, 2.0, 2.5, 3.0]) {
+        late _ResourceClient client;
+        final host = HostRepository(
+          MemorySecrets(),
+          clientFactory: (connection, _, _) =>
+              client = _ResourceClient(connection, count: 26),
+        );
+        await host.connect('https://resources.example.test');
+        final controller = ConversationController(host, testSession());
+        await controller.initialize();
+        client.ready();
+
+        final navKey = GlobalKey<NavigatorState>();
+        await tester.pumpWidget(
+          _app(
+            Navigator(
+              key: navKey,
+              onGenerateRoute: (_) => MaterialPageRoute<void>(
+                builder: (_) => const Scaffold(body: Text('Root')),
+              ),
+            ),
+            textScale: scale,
+          ),
+        );
+        await tester.pumpAndSettle();
+        navKey.currentState!.push(
+          MaterialPageRoute<void>(
+            builder: (_) => ResourcePicker(controller: controller),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Selecting File 0 expands SelectionBar with a detail line.
+        await tester.tap(find.byKey(const ValueKey('resource-r0')));
+        await tester.pumpAndSettle();
+
+        final listFinder = find.descendant(
+          of: find.byType(ResourcePicker),
+          matching: find.byType(ListView),
+        );
+        await _scrollToBottom(
+          tester,
+          find
+              .descendant(of: listFinder, matching: find.byType(Scrollable))
+              .first,
+        );
+
+        final lastRowFinder = find.byKey(const ValueKey('resource-r25'));
+        final barRect = tester.getRect(find.byType(SelectionBar));
+        final lastRowRect = tester.getRect(lastRowFinder);
+        expect(
+          lastRowRect.bottom,
+          lessThanOrEqualTo(barRect.top),
+          reason: 'scale=$scale: last resource overlaps SelectionBar',
+        );
+
+        // Tapping the center of the last item selects it without hitting Add.
+        await tester.tapAt(lastRowRect.center);
+        await tester.pumpAndSettle();
+        expect(
+          find.byType(ResourcePicker),
+          findsOneWidget,
+          reason: 'scale=$scale: tapping last item popped picker via Add',
+        );
+        expect(controller.resourceIds, isEmpty);
+        expect(find.text('2 selected'), findsOneWidget);
+
+        // Explicit Add closes the picker and delivers both items.
+        await tester.tap(find.byKey(const ValueKey('resources-add')));
+        await tester.pumpAndSettle();
+        expect(find.byType(ResourcePicker), findsNothing);
+        expect(controller.resourceIds, containsAll(['r0', 'r25']));
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+        controller.dispose();
+        host.dispose();
+      }
+    },
+  );
+
+  testWidgets(
+    'HistoryRecordScreen keeps last line clear of toolbar and selectable across 1x..3x text scales and toolbar state changes',
+    (tester) async {
+      _setPhoneViewport(tester, size: const Size(360, 800));
+      final longText = [
+        for (var i = 1; i <= 60; i++)
+          'Record $i: ${List.filled(6, 'Longer synthetic sentence for 8 KiB selection limit.').join(' ')}',
+        'Final line',
+      ].join('\n\n');
+
+      for (final scenario in [
+        (scale: 1.0, size: const Size(360, 800), fullHeightInAhem: true),
+        (scale: 1.5, size: const Size(360, 800), fullHeightInAhem: true),
+        (scale: 2.0, size: const Size(360, 800), fullHeightInAhem: true),
+        (scale: 2.5, size: const Size(360, 800), fullHeightInAhem: true),
+        (scale: 3.0, size: const Size(360, 800), fullHeightInAhem: false),
+        (scale: 3.0, size: const Size(430, 932), fullHeightInAhem: true),
+      ]) {
+        _setPhoneViewport(tester, size: scenario.size);
+        final scale = scenario.scale;
+        final client = ContentClient();
+        client.searchHistory = (_) async => HistorySearchResult.fromJson({
+          'hits': [contentHit().json],
+          'status': contentStatus().json,
+        });
+        client.locateHistory = (_) async => contentRecord(longText);
+        final host = contentHost(client);
+
+        await tester.pumpWidget(
+          _app(
+            HistorySearchScreen(host: host, selectReference: true),
+            textScale: scale,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final field = find.byWidgetPredicate(
+          (widget) =>
+              widget is TextField &&
+              widget.textInputAction == TextInputAction.search,
+        );
+        await tester.enterText(field, 'Hello');
+        await tester.testTextInput.receiveAction(TextInputAction.search);
+        await tester.pumpAndSettle();
+        final hitFinder = find.byKey(const ValueKey('search-hit:0'));
+        await tester.ensureVisible(hitFinder);
+        await tester.pumpAndSettle();
+        await tester.tap(hitFinder);
+        await tester.pumpAndSettle();
+
+        final recordList = find
+            .descendant(
+              of: find.byType(HistoryRecordScreen),
+              matching: find.byType(ListView),
+            )
+            .first;
+        final scrollable = find
+            .descendant(of: recordList, matching: find.byType(Scrollable))
+            .first;
+        await _scrollToBottom(tester, scrollable);
+
+        Rect lastWordGlobalRect() {
+          final contentFinder = find.byKey(const ValueKey('record-content'));
+          final editable = _findRenderEditable(
+            tester.renderObject(contentFinder),
+          );
+          final len = longText.length;
+          final boxes = editable.getBoxesForSelection(
+            TextSelection(baseOffset: len - 4, extentOffset: len),
+          );
+          expect(boxes, isNotEmpty);
+          final local = boxes.last.toRect();
+          final origin = editable.localToGlobal(Offset.zero);
+          return local.shift(origin);
+        }
+
+        double toolbarTop() {
+          final selectionPill = find.ancestor(
+            of: find.byKey(const ValueKey('record-selection')),
+            matching: find.byType(LiquidGlassSurface),
+          );
+          return tester.getRect(selectionPill).top;
+        }
+
+        final wordRect = lastWordGlobalRect();
+        final listRect = tester.getRect(recordList);
+        final topOfToolbar = toolbarTop();
+        if (scenario.fullHeightInAhem) {
+          expect(
+            wordRect.top,
+            greaterThanOrEqualTo(listRect.top),
+            reason:
+                'scale=$scale size=${scenario.size}: final word clipped at top (word=$wordRect list=$listRect toolbarTop=$topOfToolbar)',
+          );
+        }
+        expect(
+          wordRect.bottom,
+          lessThanOrEqualTo(topOfToolbar),
+          reason:
+              'scale=$scale size=${scenario.size}: final word covered by toolbar (word=$wordRect list=$listRect toolbarTop=$topOfToolbar)',
+        );
+
+        // Long-press the final word to select it.
+        final pressPoint = Offset(
+          wordRect.center.dx,
+          math.max(wordRect.center.dy, listRect.top + 8),
+        );
+        await tester.longPressAt(pressPoint);
+        await tester.pumpAndSettle();
+        final textField = tester.widget<TextField>(
+          find.byKey(const ValueKey('record-content')),
+        );
+        final selection = textField.controller!.selection;
+        expect(
+          selection.isValid && !selection.isCollapsed,
+          isTrue,
+          reason: 'scale=$scale: long-press on final word did not select text',
+        );
+        // Short-selection state changes toolbar copy; final word stays clear.
+        await _scrollToBottom(tester, scrollable);
+        expect(
+          lastWordGlobalRect().bottom,
+          lessThanOrEqualTo(toolbarTop()),
+          reason: 'scale=$scale: final word covered after short selection',
+        );
+
+        // Trigger "Select all" (> 8 KiB) which switches toolbar to warning copy
+        // and grows its height; scrolling to end must still clear the last word.
+        await tester.tap(find.byKey(const ValueKey('record-select-all')));
+        await tester.pumpAndSettle();
+        await _scrollToBottom(tester, scrollable);
+        expect(
+          lastWordGlobalRect().bottom,
+          lessThanOrEqualTo(toolbarTop()),
+          reason: 'scale=$scale: final word covered after too-long selection',
+        );
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+        host.dispose();
+      }
     },
   );
 

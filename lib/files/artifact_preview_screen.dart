@@ -383,9 +383,6 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
       );
       final floatingTopBar = inspectorHeader == null;
       final showBottomActions = ready && !_limited;
-      final insets = MediaQuery.paddingOf(context);
-      final topClearance = floatingTopBar ? insets.top + 64.0 : 0.0;
-      final bottomClearance = showBottomActions ? insets.bottom + 76.0 : 0.0;
       final markdownSurface = model.text != null && _markdown && ready;
       final pageBackground = markdownSurface
           ? AppColors.of(context).surface
@@ -402,12 +399,28 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
                   ? [?widget.detail, formatBytes(widget.entry.size)].join(' · ')
                   : null,
             ),
-        body: !model.current
-            ? Padding(
+        body: Builder(
+          builder: (context) {
+            final topClearance = floatingTopBar
+                ? MediaQuery.paddingOf(context).top
+                : 0.0;
+            if (!model.current) {
+              return Padding(
                 padding: EdgeInsets.only(top: topClearance),
                 child: fileAccessState(context, model),
-              )
-            : Stack(
+              );
+            }
+            return FloatingBottomBarLayout(
+              bottomBar: showBottomActions
+                  ? SafeArea(
+                      top: false,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                        child: actions,
+                      ),
+                    )
+                  : null,
+              bodyBuilder: (context, bottomBarHeight) => Stack(
                 fit: StackFit.expand,
                 children: [
                   if (state != null)
@@ -433,7 +446,7 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
                     _preview(
                       context,
                       topClearance: topClearance,
-                      bottomClearance: bottomClearance,
+                      bottomClearance: bottomBarHeight,
                       floatingTopBar: floatingTopBar,
                       showBottomActions: showBottomActions,
                       edgeColor: pageBackground,
@@ -471,21 +484,11 @@ class _ArtifactPreviewScreenState extends State<ArtifactPreviewScreen>
                         ],
                       ),
                     ),
-                  if (showBottomActions)
-                    Positioned(
-                      left: 0,
-                      right: 0,
-                      bottom: 0,
-                      child: SafeArea(
-                        top: false,
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                          child: actions,
-                        ),
-                      ),
-                    ),
                 ],
               ),
+            );
+          },
+        ),
       );
     },
   );

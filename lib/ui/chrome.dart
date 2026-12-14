@@ -640,3 +640,89 @@ class _AppScrollEdgeEffectState extends State<AppScrollEdgeEffect> {
     );
   }
 }
+
+enum _FloatingBottomSlot { body, bar }
+
+class _FloatingBottomConstraints extends BoxConstraints {
+  _FloatingBottomConstraints.tight(super.size, {required this.barHeight})
+    : assert(barHeight >= 0),
+      super.tight();
+
+  final double barHeight;
+
+  @override
+  bool operator ==(Object other) =>
+      super == other &&
+      other is _FloatingBottomConstraints &&
+      other.barHeight == barHeight;
+
+  @override
+  int get hashCode => Object.hash(super.hashCode, barHeight);
+}
+
+class _FloatingBottomBarDelegate extends MultiChildLayoutDelegate {
+  _FloatingBottomBarDelegate();
+
+  @override
+  void performLayout(Size size) {
+    var barHeight = 0.0;
+    if (hasChild(_FloatingBottomSlot.bar)) {
+      final barSize = layoutChild(
+        _FloatingBottomSlot.bar,
+        BoxConstraints(
+          minWidth: size.width,
+          maxWidth: size.width,
+          maxHeight: size.height,
+        ),
+      );
+      barHeight = barSize.height;
+      positionChild(_FloatingBottomSlot.bar, Offset(0, size.height - barHeight));
+    }
+    if (hasChild(_FloatingBottomSlot.body)) {
+      layoutChild(
+        _FloatingBottomSlot.body,
+        _FloatingBottomConstraints.tight(size, barHeight: barHeight),
+      );
+      positionChild(_FloatingBottomSlot.body, Offset.zero);
+    }
+  }
+
+  @override
+  bool shouldRelayout(covariant _FloatingBottomBarDelegate oldDelegate) =>
+      false;
+}
+
+/// Floats [bottomBar] over [bodyBuilder] and supplies its exact laid-out height
+/// on the same frame so scroll padding and edge fades never rely on fixed
+/// height guesses across text scales or dynamic bar states.
+class FloatingBottomBarLayout extends StatelessWidget {
+  const FloatingBottomBarLayout({
+    super.key,
+    required this.bodyBuilder,
+    this.bottomBar,
+  });
+
+  final Widget Function(BuildContext context, double bottomBarHeight)
+  bodyBuilder;
+  final Widget? bottomBar;
+
+  @override
+  Widget build(BuildContext context) => CustomMultiChildLayout(
+    delegate: _FloatingBottomBarDelegate(),
+    children: [
+      LayoutId(
+        id: _FloatingBottomSlot.body,
+        child: LayoutBuilder(
+          builder: (context, constraints) => bodyBuilder(
+            context,
+            constraints is _FloatingBottomConstraints
+                ? constraints.barHeight
+                : 0,
+          ),
+        ),
+      ),
+      if (bottomBar case final bar?)
+        LayoutId(id: _FloatingBottomSlot.bar, child: bar),
+    ],
+  );
+}
