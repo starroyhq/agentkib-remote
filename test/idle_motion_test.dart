@@ -1113,6 +1113,85 @@ void main() {
   );
 
   testWidgets(
+    'consecutive showAppToast calls before first mount remove the replaced entry cleanly across normal and reduced-motion modes',
+    (tester) async {
+      for (final mode in [
+        (name: 'normal', app: false, sys: false),
+        (name: 'app reduceMotion', app: true, sys: false),
+        (name: 'system disableAnimations', app: false, sys: true),
+      ]) {
+        for (final pumpBetween in [false, true]) {
+          final reduce = ValueNotifier<bool>(mode.app);
+          final disableAnim = ValueNotifier<bool>(mode.sys);
+          late BuildContext hostContext;
+
+          await tester.pumpWidget(
+            ValueListenableBuilder<bool>(
+              valueListenable: reduce,
+              builder: (_, reduced, _) => ValueListenableBuilder<bool>(
+                valueListenable: disableAnim,
+                builder: (_, disabled, _) => _wrapGlass(
+                  Builder(
+                    builder: (context) {
+                      hostContext = context;
+                      return const SizedBox.shrink();
+                    },
+                  ),
+                  reduceMotion: reduced,
+                  disableAnimations: disabled,
+                ),
+              ),
+            ),
+          );
+          await tester.pump();
+
+          final tag = '${mode.name} pumpBetween=$pumpBetween';
+          showAppToast(hostContext, 'Old action ($tag)');
+          if (pumpBetween) {
+            await tester.pump();
+          } else {
+            await tester.idle();
+          }
+          showAppToast(hostContext, 'New action ($tag)');
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 250));
+          expect(find.text('Old action ($tag)'), findsNothing, reason: tag);
+          expect(find.text('New action ($tag)'), findsOneWidget, reason: tag);
+
+          // New stays alive until expiry, then clears with zero lingering Old.
+          await tester.pump(const Duration(milliseconds: 2150));
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull, reason: tag);
+          expect(find.text('Old action ($tag)'), findsNothing, reason: tag);
+          expect(find.text('New action ($tag)'), findsNothing, reason: tag);
+
+          // Even after toggling reduced motion and waiting 10s, no hidden Old
+          // entry resurfaces.
+          reduce.value = true;
+          disableAnim.value = true;
+          await tester.pump();
+          await tester.pump(const Duration(seconds: 10));
+          expect(find.text('Old action ($tag)'), findsNothing, reason: tag);
+
+          // A third toast hands off cleanly.
+          showAppToast(hostContext, 'Third action ($tag)');
+          await tester.pump();
+          expect(find.text('Third action ($tag)'), findsOneWidget, reason: tag);
+          await tester.pump(const Duration(milliseconds: 2500));
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull, reason: tag);
+          expect(find.text('Third action ($tag)'), findsNothing, reason: tag);
+
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pump();
+          reduce.dispose();
+          disableAnim.dispose();
+        }
+      }
+    },
+  );
+
+  testWidgets(
     'MotionVisibility frame observer schedules zero idle frames across steady states with a non-animated child',
     (tester) async {
       var phaseTicks = 0;

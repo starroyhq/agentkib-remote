@@ -24,15 +24,17 @@ void showAppToast(
   final overlay = Overlay.maybeOf(context, rootOverlay: true);
   if (overlay == null) return;
   // Share one single-shot dismissal gate between replacement and completion so
-  // an entry whose removal is already queued can never be removed twice.
+  // an entry whose removal is already queued can never be removed twice, while
+  // still removing an inserted entry replaced before its first mount frame.
   _dismissShown?.call();
   late final OverlayEntry entry;
+  var inserted = false;
   var removed = false;
   void dismiss() {
-    if (removed) return;
+    if (!inserted || removed) return;
     removed = true;
     if (identical(_dismissShown, dismiss)) _dismissShown = null;
-    if (entry.mounted) entry.remove();
+    entry.remove();
   }
 
   entry = OverlayEntry(
@@ -46,8 +48,9 @@ void showAppToast(
       ),
     ),
   );
-  _dismissShown = dismiss;
   overlay.insert(entry);
+  inserted = true;
+  _dismissShown = dismiss;
 }
 
 class _Toast extends StatefulWidget {
