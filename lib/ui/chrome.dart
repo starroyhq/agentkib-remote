@@ -553,21 +553,61 @@ class AppScrollEdgeEffect extends StatefulWidget {
 }
 
 class _UserScrollAction extends ScrollAction {
-  _UserScrollAction({required this.onVerticalUserScroll});
+  _UserScrollAction({
+    required this.containsContext,
+    required this.onVerticalUserScroll,
+    required this.onCancelPendingReveal,
+  });
 
+  final bool Function(BuildContext) containsContext;
   final VoidCallback onVerticalUserScroll;
+  final VoidCallback onCancelPendingReveal;
+
+  ScrollableState? _targetScrollable(BuildContext? context) {
+    if (context == null) return null;
+    final state = Scrollable.maybeOf(context, axis: Axis.vertical);
+    if (state != null && containsContext(state.context)) return state;
+    final primary = PrimaryScrollController.maybeOf(context);
+    if (primary == null || !primary.hasClients) return null;
+    for (final position in primary.positions) {
+      if (position.axis != Axis.vertical) continue;
+      final notificationContext = position.context.notificationContext;
+      if (notificationContext != null && containsContext(notificationContext)) {
+        return Scrollable.maybeOf(notificationContext, axis: Axis.vertical);
+      }
+    }
+    return null;
+  }
 
   @override
   void invoke(ScrollIntent intent, [BuildContext? context]) {
     if (intent.direction == AxisDirection.up ||
         intent.direction == AxisDirection.down) {
-      onVerticalUserScroll();
+      final state = _targetScrollable(context);
+      final position = state?.position;
+      if (position != null &&
+          position.hasPixels &&
+          position.hasViewportDimension &&
+          (state!.resolvedPhysics == null ||
+              state.resolvedPhysics!.shouldAcceptUserOffset(position))) {
+        final increment = ScrollAction.getDirectionalIncrement(state, intent);
+        final target = (position.pixels + increment).clamp(
+          position.minScrollExtent,
+          position.maxScrollExtent,
+        );
+        if ((target - position.pixels).abs() > 0.5) {
+          onVerticalUserScroll();
+        } else {
+          onCancelPendingReveal();
+        }
+      }
     }
     super.invoke(intent, context);
   }
 }
 
-class _AppScrollEdgeEffectState extends State<AppScrollEdgeEffect> {
+class _AppScrollEdgeEffectState extends State<AppScrollEdgeEffect>
+    with WidgetsBindingObserver {
   bool _underTop = false;
   bool _listeningFocus = false;
   bool _revealScheduled = false;
@@ -575,7 +615,9 @@ class _AppScrollEdgeEffectState extends State<AppScrollEdgeEffect> {
   bool _jumpingForReveal = false;
   FocusNode? _userScrolledFocus;
   late final _UserScrollAction _scrollAction = _UserScrollAction(
+    containsContext: _containsContext,
     onVerticalUserScroll: _onUserScroll,
+    onCancelPendingReveal: () => _revealPending = false,
   );
 
   bool get _hasOcclusion => widget.top > 0 || widget.bottom > 0;
@@ -601,9 +643,33 @@ class _AppScrollEdgeEffectState extends State<AppScrollEdgeEffect> {
     _userScrolledFocus = null;
     if (_listeningFocus) {
       FocusManager.instance.removeListener(_onFocusChanged);
+      WidgetsBinding.instance.removeObserver(this);
       _listeningFocus = false;
     }
     super.dispose();
+  }
+
+  @override
+  void handleStatusBarTap() {
+    if (!mounted || !_hasOcclusion) return;
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) return;
+    final primary = PrimaryScrollController.maybeOf(context);
+    if (primary == null || !primary.hasClients) return;
+    for (final position in primary.positions) {
+      final scrollCtx = position.context.notificationContext;
+      if (scrollCtx != null &&
+          position.axis == Axis.vertical &&
+          position.hasPixels &&
+          _containsContext(scrollCtx)) {
+        if (position.pixels > position.minScrollExtent + 0.5) {
+          _onUserScroll();
+        } else {
+          _revealPending = false;
+        }
+        return;
+      }
+    }
   }
 
   void _onUserScroll() {
@@ -616,10 +682,12 @@ class _AppScrollEdgeEffectState extends State<AppScrollEdgeEffect> {
     if (shouldListen == _listeningFocus) return;
     if (shouldListen) {
       FocusManager.instance.addListener(_onFocusChanged);
+      WidgetsBinding.instance.addObserver(this);
     } else {
       _revealPending = false;
       _userScrolledFocus = null;
       FocusManager.instance.removeListener(_onFocusChanged);
+      WidgetsBinding.instance.removeObserver(this);
     }
     _listeningFocus = shouldListen;
   }
@@ -746,8 +814,38 @@ class _AppScrollEdgeEffectState extends State<AppScrollEdgeEffect> {
     }
   }
 
+  ScrollPosition? _focusedVerticalPosition() {
+    final focusContext = FocusManager.instance.primaryFocus?.context;
+    if (focusContext == null ||
+        !focusContext.mounted ||
+        !_containsContext(focusContext)) {
+      return null;
+    }
+    final scrollable = Scrollable.maybeOf(focusContext, axis: Axis.vertical);
+    if (scrollable == null || !_containsContext(scrollable.context)) {
+      return null;
+    }
+    return scrollable.position;
+  }
+
   void _handlePointerSignal(PointerSignalEvent event) {
     if (event is PointerScrollEvent && event.scrollDelta.dy.abs() > 0) {
+      final position = _focusedVerticalPosition();
+      if (position != null &&
+          position.hasPixels &&
+          position.hasContentDimensions) {
+        final signedDelta = position.axisDirection == AxisDirection.up
+            ? -event.scrollDelta.dy
+            : event.scrollDelta.dy;
+        final target = (position.pixels + signedDelta).clamp(
+          position.minScrollExtent,
+          position.maxScrollExtent,
+        );
+        if ((target - position.pixels).abs() <= 0.5) {
+          _revealPending = false;
+          return;
+        }
+      }
       _onUserScroll();
     }
   }

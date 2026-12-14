@@ -1993,4 +1993,476 @@ void main() {
       }
     },
   );
+
+  testWidgets(
+    'iOS status bar handleScrollToTop preserves scrolled-to-top position across bottom bar growth, while programmatic animateTo and no-op top tap do not lock',
+    (tester) async {
+      bool focusMatchesText(String needle) {
+        final ctx = FocusManager.instance.primaryFocus?.context;
+        if (ctx == null) return false;
+        var matched = false;
+        void visit(Element el) {
+          if (matched) return;
+          final w = el.widget;
+          if (w is Text && w.data == needle) {
+            matched = true;
+            return;
+          }
+          el.visitChildren(visit);
+        }
+        (ctx as Element).visitChildren(visit);
+        return matched;
+      }
+
+      Future<void> triggerStatusBarTap() async {
+        final message = SystemChannels.statusBar.codec.encodeMethodCall(
+          const MethodCall('handleScrollToTop'),
+        );
+        await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+          SystemChannels.statusBar.name,
+          message,
+          (_) {},
+        );
+      }
+
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      try {
+        for (final opaque in [false, true]) {
+          final label = 'iOS/${opaque ? 'opaque' : 'glass'}/statusBar';
+          _setPhoneViewport(tester, size: const Size(390, 844));
+          late _ResourceClient client;
+          final host = HostRepository(
+            MemorySecrets(),
+            clientFactory: (connection, _, _) =>
+                client = _ResourceClient(connection, count: 26),
+          );
+          await host.connect('https://resources.example.test');
+          final controller = ConversationController(host, testSession());
+          await controller.initialize();
+          client.ready();
+
+          final navKey = GlobalKey<NavigatorState>();
+          await tester.pumpWidget(
+            _app(
+              Navigator(
+                key: navKey,
+                onGenerateRoute: (_) => MaterialPageRoute<void>(
+                  builder: (_) => const Scaffold(body: Text('Root')),
+                ),
+              ),
+              textScale: 1.5,
+              platform: TargetPlatform.iOS,
+              padding: const EdgeInsets.only(top: 59, bottom: 34),
+              reduceTransparency: opaque,
+            ),
+          );
+          await tester.pumpAndSettle();
+          navKey.currentState!.push(
+            MaterialPageRoute<void>(
+              builder: (_) => ResourcePicker(controller: controller),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          for (var i = 0; i < 30; i++) {
+            await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+            await tester.pumpAndSettle();
+            if (focusMatchesText('File 16')) break;
+          }
+          expect(focusMatchesText('File 16'), isTrue, reason: label);
+
+          final scrollable = tester.state<ScrollableState>(
+            find.byWidgetPredicate(
+              (w) => w is Scrollable && w.axis == Axis.vertical,
+            ),
+          );
+          final position = scrollable.position;
+          expect(position.pixels, greaterThan(300), reason: label);
+
+          // Deliver iOS status bar scroll-to-top and advance past 1000ms animation.
+          await triggerStatusBarTap();
+          for (var i = 0; i < 66; i++) {
+            await tester.pump(const Duration(milliseconds: 16));
+          }
+          await tester.pumpAndSettle();
+          expect(position.pixels, closeTo(0, 0.5), reason: label);
+
+          // Wait 2 seconds, then select visible File 5 -> must NOT jump back to File 16.
+          await tester.pump(const Duration(seconds: 2));
+          final file5 = find.byKey(const ValueKey('resource-r5'));
+          expect(file5, findsOneWidget, reason: label);
+          await tester.tap(file5);
+          await tester.pumpAndSettle();
+
+          expect(
+            position.pixels,
+            closeTo(0, 0.5),
+            reason:
+                '$label: first selection after status-bar scroll-to-top must stay at top (after=${position.pixels})',
+          );
+          final edge = tester.widget<AppScrollEdgeEffect>(
+            find.byType(AppScrollEdgeEffect),
+          );
+          expect(
+            tester.getRect(file5).top,
+            greaterThanOrEqualTo(edge.top - 0.5),
+            reason: '$label: File 5 must remain below top bar',
+          );
+
+          // Moving focus via Shift+Tab resumes normal focus reveal.
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+          await tester.pumpAndSettle();
+          expect(focusMatchesText('File 15'), isTrue, reason: label);
+          final focusBox =
+              FocusManager.instance.primaryFocus!.context!.findRenderObject()!
+                  as RenderBox;
+          final focusRect = focusBox.localToGlobal(Offset.zero) & focusBox.size;
+          final edgeAfter = tester.widget<AppScrollEdgeEffect>(
+            find.byType(AppScrollEdgeEffect),
+          );
+          expect(
+            focusRect.bottom,
+            lessThanOrEqualTo(844 - edgeAfter.bottom + 0.5),
+            reason: '$label: Shift+Tab should reveal File 15',
+          );
+
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pumpAndSettle();
+          controller.dispose();
+          host.dispose();
+        }
+
+        // Programmatic animateTo control (no user gesture / status bar tap):
+        // bottom bar growth still reveals the focused row.
+        _setPhoneViewport(tester, size: const Size(390, 844));
+        late _ResourceClient progClient;
+        final progHost = HostRepository(
+          MemorySecrets(),
+          clientFactory: (connection, _, _) =>
+              progClient = _ResourceClient(connection, count: 26),
+        );
+        await progHost.connect('https://resources.example.test');
+        final progController = ConversationController(progHost, testSession());
+        await progController.initialize();
+        progClient.ready();
+        final progNav = GlobalKey<NavigatorState>();
+        await tester.pumpWidget(
+          _app(
+            Navigator(
+              key: progNav,
+              onGenerateRoute: (_) => MaterialPageRoute<void>(
+                builder: (_) => const Scaffold(body: Text('Root')),
+              ),
+            ),
+            textScale: 1.5,
+            platform: TargetPlatform.iOS,
+            padding: const EdgeInsets.only(top: 59, bottom: 34),
+            reduceTransparency: true,
+          ),
+        );
+        await tester.pumpAndSettle();
+        progNav.currentState!.push(
+          MaterialPageRoute<void>(
+            builder: (_) => ResourcePicker(controller: progController),
+          ),
+        );
+        await tester.pumpAndSettle();
+        for (var i = 0; i < 30; i++) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.pumpAndSettle();
+          if (focusMatchesText('File 16')) break;
+        }
+        final progScrollable = tester.state<ScrollableState>(
+          find.byWidgetPredicate(
+            (w) => w is Scrollable && w.axis == Axis.vertical,
+          ),
+        );
+        progScrollable.position.animateTo(
+          0,
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOut,
+        );
+        await tester.pumpAndSettle();
+        expect(progScrollable.position.pixels, closeTo(0, 0.5));
+        await tester.tap(find.byKey(const ValueKey('resource-r5')));
+        await tester.pumpAndSettle();
+        expect(progScrollable.position.pixels, greaterThan(300));
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+        progController.dispose();
+        progHost.dispose();
+
+        // No-op status bar tap when already at pixels == 0 must not lock
+        // subsequent SelectionBar focus reveal.
+        _setPhoneViewport(tester, size: const Size(390, 860));
+        late _ResourceClient noopClient;
+        final noopHost = HostRepository(
+          MemorySecrets(),
+          clientFactory: (connection, _, _) =>
+              noopClient = _ResourceClient(connection, count: 26),
+        );
+        await noopHost.connect('https://resources.example.test');
+        final noopController = ConversationController(noopHost, testSession());
+        await noopController.initialize();
+        noopClient.ready();
+        final noopNav = GlobalKey<NavigatorState>();
+        await tester.pumpWidget(
+          _app(
+            Navigator(
+              key: noopNav,
+              onGenerateRoute: (_) => MaterialPageRoute<void>(
+                builder: (_) => const Scaffold(body: Text('Root')),
+              ),
+            ),
+            textScale: 1.5,
+            platform: TargetPlatform.iOS,
+            padding: const EdgeInsets.only(top: 59, bottom: 34),
+            reduceTransparency: true,
+          ),
+        );
+        await tester.pumpAndSettle();
+        noopNav.currentState!.push(
+          MaterialPageRoute<void>(
+            builder: (_) => ResourcePicker(controller: noopController),
+          ),
+        );
+        await tester.pumpAndSettle();
+        for (var i = 0; i < 30; i++) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.pumpAndSettle();
+          if (focusMatchesText('File 9')) break;
+        }
+        final noopScrollable = tester.state<ScrollableState>(
+          find.byWidgetPredicate(
+            (w) => w is Scrollable && w.axis == Axis.vertical,
+          ),
+        );
+        expect(noopScrollable.position.pixels, closeTo(0, 0.5));
+        await triggerStatusBarTap();
+        await tester.pumpAndSettle();
+        await tester.sendKeyEvent(LogicalKeyboardKey.space);
+        await tester.pumpAndSettle();
+        final noopBarRect = tester.getRect(find.byType(SelectionBar));
+        final noopFocusBox =
+            FocusManager.instance.primaryFocus!.context!.findRenderObject()!
+                as RenderBox;
+        final noopFocusRect =
+            noopFocusBox.localToGlobal(Offset.zero) & noopFocusBox.size;
+        expect(
+          noopFocusRect.bottom,
+          lessThanOrEqualTo(noopBarRect.top + 0.5),
+          reason:
+              'no-op status-bar tap at top must not suppress SelectionBar reveal',
+        );
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+        noopController.dispose();
+        noopHost.dispose();
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    },
+  );
+
+  testWidgets(
+    'boundary no-op upward scroll keys at top do not suppress subsequent SelectionBar or text-scale focus reveal',
+    (tester) async {
+      bool focusMatchesText(String needle) {
+        final ctx = FocusManager.instance.primaryFocus?.context;
+        if (ctx == null) return false;
+        var matched = false;
+        void visit(Element el) {
+          if (matched) return;
+          final w = el.widget;
+          if (w is Text && w.data == needle) {
+            matched = true;
+            return;
+          }
+          el.visitChildren(visit);
+        }
+        (ctx as Element).visitChildren(visit);
+        return matched;
+      }
+
+      for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+        debugDefaultTargetPlatformOverride = platform;
+        try {
+          for (final keyKind in ['pageUp', 'modArrowUp', 'wheelUp']) {
+            final label = '$platform/$keyKind/fixedScale';
+            _setPhoneViewport(tester, size: const Size(390, 860));
+            late _ResourceClient client;
+            final host = HostRepository(
+              MemorySecrets(),
+              clientFactory: (connection, _, _) =>
+                  client = _ResourceClient(connection, count: 26),
+            );
+            await host.connect('https://resources.example.test');
+            final controller = ConversationController(host, testSession());
+            await controller.initialize();
+            client.ready();
+
+            final navKey = GlobalKey<NavigatorState>();
+            await tester.pumpWidget(
+              _app(
+                Navigator(
+                  key: navKey,
+                  onGenerateRoute: (_) => MaterialPageRoute<void>(
+                    builder: (_) => const Scaffold(body: Text('Root')),
+                  ),
+                ),
+                textScale: 1.5,
+                platform: platform,
+                padding: const EdgeInsets.only(top: 59, bottom: 34),
+                reduceTransparency: true,
+              ),
+            );
+            await tester.pumpAndSettle();
+            navKey.currentState!.push(
+              MaterialPageRoute<void>(
+                builder: (_) => ResourcePicker(controller: controller),
+              ),
+            );
+            await tester.pumpAndSettle();
+
+            for (var i = 0; i < 30; i++) {
+              await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+              await tester.pumpAndSettle();
+              if (focusMatchesText('File 9')) break;
+            }
+            expect(focusMatchesText('File 9'), isTrue, reason: label);
+
+            final scrollable = tester.state<ScrollableState>(
+              find.byWidgetPredicate(
+                (w) => w is Scrollable && w.axis == Axis.vertical,
+              ),
+            );
+            expect(scrollable.position.pixels, closeTo(0, 0.5), reason: label);
+
+            // Press upward scroll key or wheel up while already at top (0 displacement).
+            if (keyKind == 'pageUp') {
+              await tester.sendKeyEvent(LogicalKeyboardKey.pageUp);
+            } else if (keyKind == 'wheelUp') {
+              tester.binding.handlePointerEvent(
+                PointerScrollEvent(
+                  position: tester.getCenter(find.byType(ListView)),
+                  scrollDelta: const Offset(0, -40),
+                ),
+              );
+            } else {
+              final mod = platform == TargetPlatform.iOS
+                  ? LogicalKeyboardKey.metaLeft
+                  : LogicalKeyboardKey.controlLeft;
+              await tester.sendKeyDownEvent(mod);
+              await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+              await tester.sendKeyUpEvent(mod);
+            }
+            await tester.pumpAndSettle();
+            expect(scrollable.position.pixels, closeTo(0, 0.5), reason: label);
+
+            // Press Space to select File 9 -> SelectionBar grows -> File 9
+            // must STILL be revealed above the taller SelectionBar!
+            await tester.sendKeyEvent(LogicalKeyboardKey.space);
+            await tester.pumpAndSettle();
+
+            final barRect = tester.getRect(find.byType(SelectionBar));
+            final edge = tester.widget<AppScrollEdgeEffect>(
+              find.byType(AppScrollEdgeEffect),
+            );
+            final focusBox =
+                FocusManager.instance.primaryFocus!.context!.findRenderObject()!
+                    as RenderBox;
+            final focusRect =
+                focusBox.localToGlobal(Offset.zero) & focusBox.size;
+            expect(
+              focusRect.bottom,
+              lessThanOrEqualTo(
+                math.min(barRect.top, 860 - edge.bottom) + 0.5,
+              ),
+              reason:
+                  '$label: no-op upward key at top must not block bottom-bar reveal ($focusRect, barTop=${barRect.top})',
+            );
+
+            await tester.pumpWidget(const SizedBox.shrink());
+            await tester.pumpAndSettle();
+            controller.dispose();
+            host.dispose();
+          }
+
+          // Text scale 1.0x -> 2.0x after no-op PageUp at top still reveals File 9.
+          _setPhoneViewport(tester, size: const Size(390, 844));
+          late _ResourceClient scaleClient;
+          final scaleHost = HostRepository(
+            MemorySecrets(),
+            clientFactory: (connection, _, _) =>
+                scaleClient = _ResourceClient(connection, count: 26),
+          );
+          await scaleHost.connect('https://resources.example.test');
+          final scaleController = ConversationController(
+            scaleHost,
+            testSession(),
+          );
+          await scaleController.initialize();
+          scaleClient.ready();
+
+          final scaleNotifier = ValueNotifier<double>(1.0);
+          final navKey = GlobalKey<NavigatorState>();
+          await tester.pumpWidget(
+            ValueListenableBuilder<double>(
+              valueListenable: scaleNotifier,
+              builder: (_, scale, _) => _app(
+                Navigator(
+                  key: navKey,
+                  onGenerateRoute: (_) => MaterialPageRoute<void>(
+                    builder: (_) => const Scaffold(body: Text('Root')),
+                  ),
+                ),
+                textScale: scale,
+                platform: platform,
+                padding: const EdgeInsets.only(top: 59, bottom: 34),
+                reduceTransparency: true,
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          navKey.currentState!.push(
+            MaterialPageRoute<void>(
+              builder: (_) => ResourcePicker(controller: scaleController),
+            ),
+          );
+          await tester.pumpAndSettle();
+          for (var i = 0; i < 30; i++) {
+            await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+            await tester.pumpAndSettle();
+            if (focusMatchesText('File 9')) break;
+          }
+          await tester.sendKeyEvent(LogicalKeyboardKey.pageUp);
+          await tester.pumpAndSettle();
+
+          scaleNotifier.value = 2.0;
+          await tester.pumpAndSettle();
+          final barRect = tester.getRect(find.byType(SelectionBar));
+          final focusBox =
+              FocusManager.instance.primaryFocus!.context!.findRenderObject()!
+                  as RenderBox;
+          final focusRect = focusBox.localToGlobal(Offset.zero) & focusBox.size;
+          expect(
+            focusRect.bottom,
+            lessThanOrEqualTo(barRect.top + 0.5),
+            reason:
+                '$platform/textScale: no-op PageUp at top must not block 1x->2x reveal ($focusRect, barTop=${barRect.top})',
+          );
+
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pumpAndSettle();
+          scaleNotifier.dispose();
+          scaleController.dispose();
+          scaleHost.dispose();
+        } finally {
+          debugDefaultTargetPlatformOverride = null;
+        }
+      }
+    },
+  );
 }
