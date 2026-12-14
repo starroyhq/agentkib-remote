@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/chat_composer.dart';
@@ -29,6 +31,7 @@ class _P31Client extends FakeHostClient {
     this.steerAvailable,
     this.queueAddAvailable = true,
     this.queueActions,
+    this.omitProviderQueue = false,
     this.queuePaused = false,
     this.queueReason,
     this.queueItems = const [],
@@ -63,6 +66,7 @@ class _P31Client extends FakeHostClient {
   bool? steerAvailable;
   bool? queueAddAvailable;
   List<String>? queueActions;
+  final bool omitProviderQueue;
   bool queuePaused;
   String? queueReason;
   List<Map<String, Object?>> queueItems;
@@ -123,9 +127,10 @@ class _P31Client extends FakeHostClient {
       'sessionId': sessionId,
       'executionMode': state.executionMode ?? executionMode,
       'status': state.status,
-      'provider': {
-        'queue': {'actions': actions},
-      },
+      if (!omitProviderQueue)
+        'provider': {
+          'queue': {'actions': actions},
+        },
       if (state.schedule != null) 'schedule': state.schedule!.json,
       'features': {
         'send': {'available': state.sendEnabled},
@@ -286,6 +291,7 @@ void main() {
     bool? steerAvailable,
     bool? queueAddAvailable = true,
     List<String>? queueActions,
+    bool omitProviderQueue = false,
     String? sendWhileRunning,
     Preferences? preferences,
     LiveState? live,
@@ -330,6 +336,7 @@ void main() {
           steerAvailable: steerAvailable,
           queueAddAvailable: queueAddAvailable,
           queueActions: queueActions,
+          omitProviderQueue: omitProviderQueue,
           queuePaused: queuePaused,
           queueReason: queueReason,
           queueItems: queueItems,
@@ -598,64 +605,126 @@ void main() {
       },
     );
 
+    for (final modern in [true, false]) {
+      testWidgets(
+        'missing provider queue registration with stop-pauses-queue=$modern',
+        (tester) async {
+          final env = await openSession(
+            tester,
+            stopPausesQueue: modern,
+            omitProviderQueue: true,
+            queuePaused: true,
+            queueReason: 'cancelled',
+          );
+          expect(find.byKey(const ValueKey('queue-dock')), findsOneWidget);
+          expect(find.byKey(const ValueKey('composer-resume')), findsNothing);
+          final dockResume = find.byKey(const ValueKey('queue-dock-resume'));
+          if (modern) {
+            expect(dockResume, findsNothing);
+          } else {
+            expect(dockResume, findsOneWidget);
+            await tester.tap(dockResume);
+            await tester.pump();
+            expect(env.client.dispatched, [
+              ('queue-resume', 12, 'claude-code'),
+            ]);
+          }
+        },
+      );
+    }
+
+    Future<void> stopAndResume(
+      WidgetTester tester,
+      String agent,
+      String executionMode, {
+      List<String>? actions,
+    }) async {
+      final env = await openSession(
+        tester,
+        agent: agent,
+        executionMode: executionMode,
+        queueOffersPause: actions == null,
+        queueActions: actions,
+        stopPausesQueue: true,
+        queuePaused: false,
+        live: LiveState.fromJson({
+          ...idleLive(12).json,
+          'status': 'running',
+          'executionMode': executionMode,
+          'sendEnabled': false,
+          'stopEnabled': true,
+          'turnId': 'turn-$agent-1',
+        }),
+      );
+
+      expect(find.byKey(const ValueKey('queue-dock')), findsOneWidget);
+      expect(find.byKey(const ValueKey('queue-dock-pause')), findsNothing);
+      final stop = find.byKey(const ValueKey('composer-stop'));
+      expect(stop, findsOneWidget);
+
+      await tester.tap(stop);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(env.client.stopCalls, 1);
+      expect(find.byKey(const ValueKey('queue-dock-resume')), findsNothing);
+      final resume = find.byKey(const ValueKey('composer-resume'));
+      expect(resume, findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('composer-resume-guard-ring')),
+        findsOneWidget,
+      );
+      expect(tester.widget<ComposerCircleButton>(resume).onPressed, isNull);
+
+      // Rapid double-tap at 200ms and 500ms must be blocked.
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.tap(resume, warnIfMissed: false);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(resume, warnIfMissed: false);
+      await tester.pump();
+      expect(env.client.dispatched, isEmpty);
+
+      // Once 800ms elapses, ▶ unlocks and dispatches queue-resume.
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(
+        find.byKey(const ValueKey('composer-resume-guard-ring')),
+        findsNothing,
+      );
+      expect(tester.widget<ComposerCircleButton>(resume).onPressed, isNotNull);
+
+      await tester.tap(resume);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(env.client.dispatched, [('queue-resume', 13, agent)]);
+    }
+
     testWidgets(
       'codex-managed host queue supports stop -> 800ms guard -> ▶ -> queue-resume',
-      (tester) async {
-        final env = await openSession(
-          tester,
-          agent: 'codex',
-          executionMode: 'codex-managed',
-          stopPausesQueue: true,
-          queuePaused: false,
-          live: LiveState.fromJson({
-            ...idleLive(12).json,
-            'status': 'running',
-            'executionMode': 'codex-managed',
-            'sendEnabled': false,
-            'stopEnabled': true,
-            'turnId': 'turn-codex-1',
-          }),
-        );
-
-        expect(find.byKey(const ValueKey('queue-dock-pause')), findsNothing);
-        final stop = find.byKey(const ValueKey('composer-stop'));
-        expect(stop, findsOneWidget);
-
-        await tester.tap(stop);
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 50));
-
-        final resume = find.byKey(const ValueKey('composer-resume'));
-        expect(resume, findsOneWidget);
-        expect(
-          find.byKey(const ValueKey('composer-resume-guard-ring')),
-          findsOneWidget,
-        );
-        expect(tester.widget<ComposerCircleButton>(resume).onPressed, isNull);
-
-        // Rapid double-tap at 200ms and 500ms must be blocked.
-        await tester.pump(const Duration(milliseconds: 200));
-        await tester.tap(resume, warnIfMissed: false);
-        await tester.pump(const Duration(milliseconds: 300));
-        await tester.tap(resume, warnIfMissed: false);
-        await tester.pump();
-        expect(env.client.dispatched, isEmpty);
-
-        // Once 800ms elapses, ▶ unlocks and dispatches codex queue-resume.
-        await tester.pump(const Duration(milliseconds: 350));
-        expect(
-          find.byKey(const ValueKey('composer-resume-guard-ring')),
-          findsNothing,
-        );
-        expect(tester.widget<ComposerCircleButton>(resume).onPressed, isNotNull);
-
-        await tester.tap(resume);
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 50));
-        expect(env.client.dispatched.single.$1, 'queue-resume');
-        expect(env.client.dispatched.single.$3, 'codex');
-      },
+      (tester) => stopAndResume(tester, 'codex', 'codex-managed'),
     );
+
+    for (final (agent, mode) in const [
+      ('codex', 'codex-managed'),
+      ('deepseek-harness', 'dsh-follower'),
+    ]) {
+      testWidgets('shared providerQueueActions for $agent allow one resume', (
+        tester,
+      ) async {
+        final fixture = File(
+          'packages/agentkib_client/fixtures/queue-pause-on-person-stop.json',
+        );
+        final samples = jsonObject(jsonDecode(fixture.readAsStringSync()));
+        final actions = jsonObject(samples['providerQueueActions'])[agent];
+        expect(actions, contains('resume'));
+        expect(actions, isNot(contains('pause')));
+        await stopAndResume(
+          tester,
+          agent,
+          mode,
+          actions: (actions as List).cast<String>(),
+        );
+      });
+    }
 
     testWidgets(
       'empty draft Enter in text field never triggers ▶ queue-resume',

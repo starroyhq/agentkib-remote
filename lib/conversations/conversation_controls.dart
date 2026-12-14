@@ -194,6 +194,8 @@ class ConversationControls extends ChangeNotifier {
     if (capabilities == null) return false;
     final actions = capabilities.queueActions;
     if (actions != null) return actions.contains(action);
+    // Only legacy hosts may offer resume through the feature flag alone.
+    if (action == 'resume' && capabilities.stopPausesQueue) return false;
     return capabilities.features.containsKey('queue-$action') ||
         c.session.agent == 'codex' && {'list', 'start'}.contains(action);
   }
@@ -435,10 +437,7 @@ class ConversationControls extends ChangeNotifier {
   /// [LiveState.revision] for a paused schedule.
   bool get canResumeSchedule {
     if (resumingQueue || schedule?.requiresReconcile == true) return false;
-    final capabilities = _queueCapabilities;
-    if (capabilities?.queueActions != null && !queueOffers('resume')) {
-      return false;
-    }
+    if (!queueOffers('resume')) return false;
     return advancedActionAvailable(
       c,
       'queue-resume',

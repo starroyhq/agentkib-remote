@@ -12,10 +12,10 @@
   "additionalSources": [
     {
       "fixture": "queue-pause-on-person-stop.json",
-      "sourceCommit": "6c5f03eff36d5af418605d803fa2754e382dd326",
+      "sourceCommit": "bcbba162262271daa841e0cde55f76d3df815c60",
       "sourceFiles": ["packages/runtime-protocol/test/fixtures/queue-pause-on-person-stop.json"],
-      "sourceBlob": "96716d6e9330a435160615dd3f4a851a75600bcf",
-      "status": "Shared stop-pauses-queue session capability and paused host queue examples from starroyhq/agentkib#951 (ahead of desktop main)."
+      "sourceBlob": "06baf8a1eddfe4769930eff56888a4610b1fe24d",
+      "status": "Byte-for-byte shared providerQueueActions, stop-pauses-queue capability, and paused host queue examples merged to desktop main via #951."
     },
     {
       "fixture": "live-activity-envelopes.json",
@@ -50,9 +50,9 @@
     },
     {
       "fixture": "remote-contract.json",
-      "sourceCommit": "6fe785587de8eba60e7a084b54bf03e1252dba89",
+      "sourceCommit": "bcbba162262271daa841e0cde55f76d3df815c60",
       "sourceFiles": ["packages/runtime-protocol/test/fixtures/remote-contract.json"],
-      "sourceBlob": "2a0c9c9579b9826a233eb4ac3503af0435cf1fb6",
+      "sourceBlob": "8052d74003853c567f59cbd130b82c9b38ac2f6d",
       "contractVersion": 1
     },
     {
