@@ -631,10 +631,13 @@ class AgentKibClient {
   }
 
   Future<void> _recoverRoute({bool forceOld = true}) {
-    if (_closed ||
-        !_foreground ||
-        _routed == null ||
-        _hostBackoff.remaining > Duration.zero) {
+    if (_closed || !_foreground || _routed == null) return Future.value();
+    // Suspension cancelled the previous timer. If the host is still limiting
+    // us, restore the wake-up even when there is no further network event.
+    if (_hostBackoff.remaining > Duration.zero) {
+      if (_routeState == ConnectionRouteState.recovering) {
+        _scheduleDirectRefresh();
+      }
       return Future.value();
     }
     // LAN may win while the public verification is still in flight. A later
@@ -774,7 +777,17 @@ class AgentKibClient {
         _access?.approved != true) {
       return;
     }
-    _directTimer = Timer(directRefreshInterval, () {
+    var delay = directRefreshInterval;
+    if (_routeState == ConnectionRouteState.recovering) {
+      final host = _hostBackoff.remaining;
+      final probes = _hostBackoff._waitForStart(_hostBackoff._probeStarts);
+      final wait = host > probes ? host : probes;
+      // Dart timers truncate fractional milliseconds. Never probe early.
+      if (wait > Duration.zero) {
+        delay = Duration(milliseconds: (wait.inMicroseconds + 999) ~/ 1000);
+      }
+    }
+    _directTimer = Timer(delay, () {
       unawaited(_refreshDirect());
     });
   }
@@ -936,6 +949,8 @@ class AgentKibClient {
           _restartStreams();
           _scheduleDirectRefresh();
         } catch (error) {
+          // A shared quota says nothing about the reachability of this LAN.
+          if (_isBudgetWait(error)) return;
           if (current() && !chosen) {
             _publishRouteFailure(
               ConnectionRouteState.lan,

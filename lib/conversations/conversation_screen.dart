@@ -952,15 +952,15 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     }
     if (state == AppLifecycleState.resumed) {
       unawaited(
-        _resume()
+        _resume(fromLifecycle: true)
             .then((_) => _reading.refresh(widget.session.id))
             .whenComplete(_scheduleReadCheck),
       );
     }
   }
 
-  Future<void> _resume() async {
-    await controller.resume();
+  Future<void> _resume({bool fromLifecycle = false}) async {
+    await controller.resume(fromLifecycle: fromLifecycle);
     if (!mounted || !controller.valid) return;
     // Refresh queue and schedule state alongside live/capabilities on
     // foreground return so passive Slot B states update automatically.

@@ -976,6 +976,54 @@ void main() {
     );
   }
 
+  test('retry reads history even while the live stream is healthy', () async {
+    client.page = ConversationEventPage.fromJson({
+      'events': [
+        {'id': 'cached', 'kind': 'agent-message', 'content': 'Cached'},
+      ],
+      'warnings': ['dsh-history-unavailable'],
+    });
+    await ready();
+    expect(controller.connected, isTrue);
+    expect(controller.historyWarnings, ['dsh-history-unavailable']);
+    client.page = eventPage('Recovered');
+    await controller.resume();
+    expect(client.eventReads, 2);
+    expect(controller.historyWarnings, isEmpty);
+    expect(controller.items.last.content, 'Recovered');
+  });
+
+  test(
+    'brief refocus checks a receipt without replacing a healthy stream',
+    () async {
+      await ready();
+      const id = 'pending-on-refocus';
+      client.onSend = () async => throw const ApiException(
+        'network_unknown',
+        controlOutcome: 'unknown',
+        requestId: id,
+      );
+      await expectLater(controller.send('once'), throwsA(isA<ApiException>()));
+      controller.updateDraft('another draft');
+      client.receiptValue = ControlReceipt.fromJson({
+        'found': true,
+        'requestId': id,
+        'sessionId': 'session-test',
+        'operation': 'send',
+        'status': 'accepted',
+      });
+      await controller.resume(fromLifecycle: true);
+      await settle();
+      await settle();
+      expect(client.receiptReads, [id]);
+      expect(client.watches, 1);
+      expect(client.eventReads, 1);
+      expect(client.sends, 1);
+      expect(controller.hasUncertainSend, isFalse);
+      expect(controller.draftText, 'another draft');
+    },
+  );
+
   test('reconnect keeps a missing or foreign receipt unresolved', () async {
     await ready();
     const requestId = 'uncertain-send';

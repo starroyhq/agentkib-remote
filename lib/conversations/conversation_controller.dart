@@ -1083,6 +1083,7 @@ class ConversationController extends ChangeNotifier {
   bool _resumeRequested = false, _resumeRetryPending = false;
   bool _resumePreserveLive = false;
   Future<void>? _resumeFlight;
+  int? _retryAfterCatalogRead;
   int _resumeEpoch = 0;
   bool _streamWasReady = false;
   bool _recoveryRefresh = false, _controlRefresh = false;
@@ -1436,23 +1437,48 @@ class ConversationController extends ChangeNotifier {
     _changed();
   }
 
+  bool get _canKeepStream =>
+      watch &&
+      host.isForeground &&
+      _subscription != null &&
+      _controlsInitialized &&
+      !connectionRestoring;
+
   /// Kept separate from suspension: an off-page draft must never reopen SSE,
   /// while a visible page awaiting network recovery should resume itself.
-  Future<void> resume({bool preserveLive = false}) {
+  Future<void> resume({bool preserveLive = false, bool fromLifecycle = false}) {
     if (!valid) return Future<void>.value();
     if (_resumeFlight != null) return _resumeFlight!;
+    _retryAfterCatalogRead = null;
     _resumeRequested = true;
     _resumePreserveLive = preserveLive;
     final epoch = ++_resumeEpoch;
+    // A manual retry can be for failed history even while SSE is healthy.
+    final previous = fromLifecycle && _canKeepStream ? host.access : null;
     bool current() => valid && epoch == _resumeEpoch && host.isForeground;
     final operation = () async {
       try {
-        await host.resume();
+        await host.resume(forceRefresh: !fromLifecycle);
         if (!current()) return;
+        if (previous != null &&
+            _canKeepStream &&
+            sameJson(previous.json, host.access?.json)) {
+          // A brief focus loss kept the stream and its cursor. Reconcile
+          // uncertain actions read-only, without fetching another baseline.
+          _resumeRequested = false;
+          _receiptRecoveryRefresh |=
+              _hasUnsettledControls || attachments.isNotEmpty;
+          _scheduleConnectedRefresh();
+          return;
+        }
         await initialize(preserveLive: preserveLive);
         if (current() && error == null) _resumeRequested = false;
       } catch (e) {
-        if (current()) reportResumeFailure(e);
+        if (current()) {
+          // A later directory retry can succeed without a route change.
+          if (_suspended) _retryAfterCatalogRead = host.catalogReadsStarted;
+          reportResumeFailure(e);
+        }
       }
     }();
     _resumeFlight = operation;
@@ -2043,7 +2069,17 @@ class ConversationController extends ChangeNotifier {
       invalidAttachmentIds.clear();
       _pendingAttachmentValidationIds.clear();
     }
-    if (valid && _resumeRequested && recovered && host.isForeground) {
+    // Only a newer full read counts. A cached catalog or access notification
+    // cannot resume the page. Join the host's in-flight refresh below.
+    final failedRead = _retryAfterCatalogRead;
+    final catalogRecovered =
+        failedRead != null &&
+        (host.catalogRequestOrder ?? 0) > failedRead &&
+        !host.catalogIsStale;
+    if (valid &&
+        _resumeRequested &&
+        (recovered || catalogRecovered) &&
+        host.isForeground) {
       if (_resumeFlight != null) {
         _resumeRetryPending = true;
       } else {

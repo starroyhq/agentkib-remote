@@ -9,8 +9,13 @@ import 'package:http/http.dart' as http;
 
 import 'support/fakes.dart';
 
-Future<void> _until(String description, bool Function() condition) async {
-  for (var i = 0; i < 400; i++) {
+Future<void> _until(
+  String description,
+  bool Function() condition, {
+  Duration timeout = const Duration(seconds: 2),
+}) async {
+  final elapsed = Stopwatch()..start();
+  while (elapsed.elapsed < timeout) {
     if (condition()) return;
     await Future<void>.delayed(const Duration(milliseconds: 5));
   }
@@ -20,6 +25,9 @@ Future<void> _until(String description, bool Function() condition) async {
 class _Network {
   bool publicOnline = true, lanOnline = true, ready = true;
   bool revoked = false;
+  bool readOnly = false;
+  final failedReads = <String>[];
+  bool limitNextCatalog = false;
   Completer<http.StreamedResponse>? publicAccess;
   Completer<void>? lanAccess;
   final clients = <_Transport>[];
@@ -29,14 +37,18 @@ class _Network {
   JsonMap access(Uri origin) => {
     ...approvedAccess().json,
     if (revoked) 'status': 'ended',
-    'directConnection': {
-      'version': 1,
-      'controlOrigin': origin.origin,
-      'previewOrigin': 'https://preview.synthetic.test',
-      'candidates': [
-        {'address': '192.168.20.5', 'controlPort': 7443, 'previewPort': 7444},
-      ],
-    },
+    if (readOnly) 'device': {...approvedAccess().device!.json, 'send': false},
+    if (origin.scheme == 'http')
+      'bearerToken': 'synthetic'
+    else
+      'directConnection': {
+        'version': 1,
+        'controlOrigin': origin.origin,
+        'previewOrigin': 'https://preview.synthetic.test',
+        'candidates': [
+          {'address': '192.168.20.5', 'controlPort': 7443, 'previewPort': 7444},
+        ],
+      },
   };
 
   _Transport transport(Uri origin, bool lan) {
@@ -59,6 +71,9 @@ class _Network {
   );
   int get lanAccessRequests =>
       requests.where((request) => request == (true, 'GET', 'access')).length;
+  int reads(String path) => requests
+      .where((request) => request.$2 == 'GET' && request.$3 == path)
+      .length;
   int get activeSessionStreams => clients.fold(
     0,
     (count, client) =>
@@ -139,6 +154,14 @@ class _Transport extends http.BaseClient {
     if (closed || !(lan ? network.lanOnline : network.publicOnline)) {
       throw http.ClientException('synthetic offline');
     }
+    if (network.failedReads.isNotEmpty && network.failedReads.first == path) {
+      network.failedReads.removeAt(0);
+      return network.json({'error': 'offline'}, status: 503);
+    }
+    if (path == 'catalog' && network.limitNextCatalog) {
+      network.limitNextCatalog = false;
+      return network.json({'error': 'rate_limited'}, status: 429);
+    }
     if (path == 'stream') {
       final session = request.url.queryParameters['sessionId'] ?? '';
       late final StreamController<List<int>> stream;
@@ -161,6 +184,12 @@ class _Transport extends http.BaseClient {
     }
     await request.finalize().drain<void>();
     return network.json(switch (path) {
+      'info' => {
+        'protocolVersion': 1,
+        'conversationProtocolVersion': 2,
+        'transport': 'lan',
+        'capabilities': {'read': true, 'send': true, 'approve': true},
+      },
       'access' => network.access(origin),
       'catalog' => {
         'sessions': [testSession().json],
@@ -194,7 +223,10 @@ void main() {
   late HostRepository host;
   late ConversationController conversation;
 
-  Future<void> start({Duration timeout = const Duration(seconds: 2)}) async {
+  Future<void> start({
+    Duration timeout = const Duration(seconds: 2),
+    bool manualLan = false,
+  }) async {
     network = _Network();
     host = HostRepository(
       MemorySecrets(),
@@ -212,6 +244,7 @@ void main() {
         requestTimeout: timeout,
         directProbeTimeout: timeout,
         directRefreshInterval: const Duration(hours: 1),
+        hostRateLimitDelay: const Duration(seconds: 1),
         reconnectDelay: const Duration(milliseconds: 10),
       ),
     );
@@ -219,11 +252,15 @@ void main() {
       host.dispose();
       await network.close();
     });
-    await host.connect('https://control.synthetic.test');
-    await _until(
-      'initial LAN route',
-      () => host.routeState == ConnectionRouteState.lan,
+    await host.connect(
+      manualLan ? 'http://192.168.20.5:7443' : 'https://control.synthetic.test',
     );
+    if (!manualLan) {
+      await _until(
+        'initial LAN route',
+        () => host.routeState == ConnectionRouteState.lan,
+      );
+    }
     conversation = ConversationController(host, testSession());
     addTearDown(conversation.dispose);
     await conversation.initialize();
@@ -237,6 +274,219 @@ void main() {
     host.setForeground(false);
     conversation.suspend();
   }
+
+  test(
+    'three brief focus losses keep the verified streams and snapshots',
+    () async {
+      await start();
+      final before = network.requests.length;
+      for (var i = 0; i < 3; i++) {
+        // The app and the visible page both see resumed, with no hidden/paused.
+        await Future.wait([
+          host.resume(),
+          conversation.resume(fromLifecycle: true),
+        ]);
+        expect(conversation.canSend, isTrue);
+        expect(network.activeSessionStreams, 1);
+      }
+      expect(network.sessionStreams, 1);
+      expect(network.reads('stream'), 2);
+      expect(network.reads('catalog'), 1);
+      expect(network.reads('events'), 1);
+      expect(network.reads('live'), 1);
+      expect(network.reads('codex/capabilities'), 1);
+      expect(network.requests.skip(before).map((r) => r.$3), [
+        'access',
+        'access',
+        'access',
+      ]);
+      expect(conversation.draftText, 'synthetic draft');
+      expect(conversation.readingPosition.itemId, 'history-1');
+    },
+  );
+
+  test('refocus reloads when permissions change on the same device', () async {
+    await start(manualLan: true);
+    expect(conversation.canSend, isTrue);
+    network.readOnly = true;
+    await Future.wait([
+      host.resume(),
+      conversation.resume(fromLifecycle: true),
+    ]);
+    expect(host.access!.approved, isTrue);
+    expect(conversation.canSend, isFalse);
+    expect(network.reads('catalog'), 2);
+    expect(network.sessionStreams, 2);
+    expect(network.activeSessionStreams, 1);
+  });
+
+  test('brief loss of focus still checks for revocation', () async {
+    await start(manualLan: true);
+    network.revoked = true;
+    await Future.wait([
+      host.resume(),
+      conversation.resume(fromLifecycle: true),
+    ]);
+    expect(host.access!.approved, isFalse);
+    expect(conversation.valid, isFalse);
+    expect(conversation.draftText, isEmpty);
+    expect(conversation.canSend, isFalse);
+    expect(network.sessionStreams, 1);
+  });
+
+  test(
+    'explicit refresh joining a brief refocus still reads the catalog',
+    () async {
+      await start();
+      network.lanAccess = Completer<void>();
+      final resume = host.resume();
+      final refresh = host.refresh();
+      network.lanAccess!.complete();
+      await Future.wait([resume, refresh]);
+      expect(network.reads('catalog'), 2);
+    },
+  );
+
+  test('rate-limited resume can use LAN when the relay is down', () async {
+    await start();
+    network.limitNextCatalog = true;
+    await expectLater(
+      host.refresh(background: true),
+      throwsA(isA<ApiException>()),
+    );
+    background();
+    network.publicOnline = false;
+    final before = network.lanAccessRequests;
+    final resume = conversation.resume(fromLifecycle: true);
+    await host.client!.networkChanged();
+    expect(network.lanAccessRequests, before);
+    await resume;
+    await _until('LAN recovery after rate limit', () => conversation.canSend);
+    expect(host.routeState, ConnectionRouteState.lan);
+    expect(network.lanAccessRequests, before + 1);
+    expect(network.activeSessionStreams, 1);
+    expect(conversation.draftText, 'synthetic draft');
+    expect(network.requests.where((r) => r.$2 == 'POST'), isEmpty);
+  });
+
+  for (final failed in ['access', 'catalog']) {
+    test(
+      'same-route catalog recovery after failed $failed resumes once',
+      () async {
+        await start(manualLan: true);
+        background();
+        network.failedReads.add(failed);
+        network.ready = false;
+        await conversation.resume(fromLifecycle: true);
+        expect(host.catalogIsStale, isTrue);
+        expect(conversation.suspended, isTrue);
+        expect(network.activeSessionStreams, 0);
+        final catalogs = network.reads('catalog');
+        if (failed == 'catalog') {
+          // Let the background retry run, without a network change or a tap.
+          await _until(
+            'automatic directory retry',
+            () => !host.catalogIsStale && !host.catalogIsCached,
+            timeout: const Duration(seconds: 8),
+          );
+        } else {
+          await host.refresh(background: true);
+        }
+        expect(host.routeRecovery, 0);
+        expect(host.catalogIsStale, isFalse);
+        await _until(
+          'the visible session stream',
+          () => network.activeSessionStreams == 1,
+        );
+        expect(conversation.canSend, isFalse);
+        network.makeReady();
+        await _until(
+          'session after a fresh baseline',
+          () => conversation.canSend,
+        );
+        expect(network.sessionStreams, 2);
+        expect(network.reads('catalog'), catalogs + 1);
+        expect(network.reads('events'), 2);
+        expect(network.reads('live'), 2);
+        expect(conversation.draftText, 'synthetic draft');
+        expect(network.requests.where((r) => r.$2 == 'POST'), isEmpty);
+      },
+    );
+  }
+
+  for (final relay in [true, false]) {
+    test(
+      'two failed catalog reads on HTTPS (relay: $relay) recover without another route event',
+      () async {
+        await start();
+        background();
+        network.lanOnline = !relay;
+        network.failedReads.addAll(['catalog', 'catalog']);
+        await conversation.resume(fromLifecycle: true);
+        await _until(
+          'second failed read',
+          () =>
+              network.failedReads.isEmpty &&
+              host.catalogIsStale &&
+              !conversation.resuming,
+        );
+        final recovery = host.routeRecovery;
+        expect(network.activeSessionStreams, 0);
+        expect(network.reads('catalog'), 3);
+        await host.refresh(background: true);
+        await _until(
+          'ready after directory recovery',
+          () => conversation.canSend,
+        );
+        expect(
+          host.routeState,
+          relay ? ConnectionRouteState.public : ConnectionRouteState.lan,
+        );
+        expect(host.routeRecovery, recovery);
+        expect(network.reads('catalog'), 4);
+        expect(network.activeSessionStreams, 1);
+        expect(network.sessionStreams, 2);
+        expect(conversation.draftText, 'synthetic draft');
+        expect(network.requests.where((r) => r.$2 == 'POST'), isEmpty);
+      },
+    );
+  }
+
+  test(
+    'a pending catalog invalidation refreshes only the directory on refocus',
+    () async {
+      await start(manualLan: true);
+      final stream = network.clients
+          .expand((c) => c.streams)
+          .singleWhere((s) => s.$1.isEmpty)
+          .$2;
+      stream.add(utf8.encode('event: catalog-invalidated\ndata: {}\n\n'));
+      await Future<void>.delayed(Duration.zero);
+      await Future.wait([
+        host.resume(),
+        conversation.resume(fromLifecycle: true),
+      ]);
+      expect(network.reads('catalog'), 2);
+      expect(network.sessionStreams, 1);
+      expect(network.reads('events'), 1);
+      expect(network.reads('live'), 1);
+      await conversation.resume(fromLifecycle: true);
+      expect(network.reads('catalog'), 2);
+    },
+  );
+
+  test('same-route refresh cannot resume a released conversation', () async {
+    await start(manualLan: true);
+    background();
+    network.failedReads.add('catalog');
+    await conversation.resume(fromLifecycle: true);
+    conversation.suspend();
+    await host.refresh(background: true);
+    expect(host.catalogIsStale, isFalse);
+    expect(conversation.suspended, isTrue);
+    expect(network.sessionStreams, 1);
+    expect(network.activeSessionStreams, 0);
+  });
 
   test(
     'verified LAN resumes without waiting for public and keeps ready gating',
