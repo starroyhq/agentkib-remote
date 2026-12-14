@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../core/strings.dart';
 import '../ui/activity_indicator.dart';
@@ -528,17 +527,11 @@ class _SlotActionButtonState extends State<_SlotActionButton> {
     onPressed();
   }
 
-  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
-    if (!isQueueResumeActivationKey(event.logicalKey)) {
-      return KeyEventResult.ignored;
-    }
-    if (event is KeyRepeatEvent || event.synthesized) {
-      return KeyEventResult.handled;
-    }
-    if (event is! KeyDownEvent) return KeyEventResult.ignored;
-    _activate(fromPointer: false);
-    return KeyEventResult.handled;
-  }
+  KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) =>
+      handleQueueResumeKeyEvent(
+        event,
+        onActivate: () => _activate(fromPointer: false),
+      );
 
   @override
   Widget build(BuildContext context) {

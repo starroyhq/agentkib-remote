@@ -682,7 +682,12 @@ class ConversationControls extends ChangeNotifier {
     SessionQueue snapshot,
     String action, {
     JsonMap parameters = const {},
+    int? expectedPauseGeneration,
   }) async {
+    if (expectedPauseGeneration != null &&
+        expectedPauseGeneration != _queuePauseGeneration) {
+      return;
+    }
     if (!identical(snapshot, queue) || !queueFresh) {
       _showStaleQueue(context);
       return;

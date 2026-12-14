@@ -1,13 +1,34 @@
 import 'dart:async';
 
-import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 
 /// Activation keys that trigger focused pause-queue resume buttons.
 bool isQueueResumeActivationKey(LogicalKeyboardKey key) =>
     key == LogicalKeyboardKey.enter ||
     key == LogicalKeyboardKey.numpadEnter ||
     key == LogicalKeyboardKey.space;
+
+/// Shared keyboard activation policy for every queue-resume control.
+///
+/// Accepts only a fresh, non-synthesized [KeyDownEvent] on Enter, Numpad
+/// Enter, or Space. Consumes auto-repeat, synthesized, and key-up events on
+/// those keys so a held key cannot trigger a later pause batch or leak into
+/// ancestor shortcuts.
+KeyEventResult handleQueueResumeKeyEvent(
+  KeyEvent event, {
+  required VoidCallback onActivate,
+}) {
+  if (!isQueueResumeActivationKey(event.logicalKey)) {
+    return KeyEventResult.ignored;
+  }
+  if (event is KeyRepeatEvent || event is KeyUpEvent || event.synthesized) {
+    return KeyEventResult.handled;
+  }
+  if (event is! KeyDownEvent) return KeyEventResult.ignored;
+  onActivate();
+  return KeyEventResult.handled;
+}
 
 /// Shared pointer and batch-generation guard for paused-queue resume controls.
 ///

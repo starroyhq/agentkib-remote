@@ -7,6 +7,7 @@ import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/conversations/chat_composer.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
 import 'package:agentkib_remote/conversations/queue_dock.dart';
+import 'package:agentkib_remote/conversations/session_status_slot.dart';
 import 'package:agentkib_remote/core/preferences.dart';
 import 'package:agentkib_remote/core/providers.dart';
 import 'package:agentkib_remote/hosts/host_repository.dart';
@@ -339,6 +340,7 @@ void main() {
     bool highContrast = false,
     bool disableAnimations = false,
     Locale locale = const Locale('zh'),
+    TargetPlatform? platform,
     Future<ControlResult> Function(ControlContext context)? onStopOverride,
     Future<ControlResult> Function(String action, ControlContext context)?
     onSessionAction,
@@ -412,9 +414,10 @@ void main() {
           locale: locale,
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
-          theme: highContrast
-              ? buildHighContrastAppTheme(brightness)
-              : buildAppTheme(brightness),
+          theme: (highContrast
+                  ? buildHighContrastAppTheme(brightness)
+                  : buildAppTheme(brightness))
+              .copyWith(platform: platform),
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(context).copyWith(
               highContrast: highContrast,
@@ -3003,6 +3006,546 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 50));
         expect(client.dispatched, [('queue-resume', 14, 'claude-code')]);
+      },
+    );
+
+    testWidgets(
+      'Slot B stale SessionStatusAction.onPressed closure captured from batch '
+      '1 is rejected after batch 2 arrives',
+      (tester) async {
+        for (final scenario in [
+          'claude-readonly',
+          'claude-writer-lock',
+          'codex-readonly',
+        ]) {
+          final isCodex = scenario == 'codex-readonly';
+          final withSchedule = !isCodex;
+          final expectedAgent = isCodex ? 'codex' : 'claude-code';
+          for (final useReady in [true, false]) {
+            final client = await openReplacedSlotSession(
+              tester,
+              scenario: scenario,
+            );
+            final slotWidget = tester.widget<SessionStatusSlot>(
+              find.byType(SessionStatusSlot),
+            );
+            final oldAction = slotWidget.data.actions.singleWhere(
+              (a) => a.key == const ValueKey('slot-b-queue-resume'),
+            );
+            final staleClosure = oldAction.onPressed!;
+
+            setBatch1Ended(client, withSchedule: withSchedule);
+            if (useReady) {
+              client.ready();
+            } else {
+              client.emitState();
+              client.invalidateQueue();
+            }
+            await tester.idle();
+
+            setBatch2Paused(client, withSchedule: withSchedule);
+            if (useReady) {
+              client.ready();
+            } else {
+              client.emitState();
+              client.invalidateQueue();
+            }
+            await tester.idle();
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 50));
+
+            staleClosure();
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 50));
+            expect(
+              client.dispatched,
+              isEmpty,
+              reason: '$scenario/$useReady: stale batch-1 closure must not dispatch',
+            );
+
+            await tester.tap(slotResume);
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 50));
+            expect(
+              client.dispatched,
+              [('queue-resume', 14, expectedAgent)],
+              reason: '$scenario/$useReady: fresh tap resumes batch 2 once',
+            );
+          }
+        }
+      },
+    );
+  });
+
+  group('Legacy QueueDock resume guard & composer forward Tab traversal', () {
+    final dockResume = find.byKey(const ValueKey('queue-dock-resume'));
+    final composerResume = find.byKey(const ValueKey('composer-resume'));
+
+    Future<_P31Client> openLegacyDockSession(
+      WidgetTester tester, {
+      required TargetPlatform platform,
+      required bool withSchedule,
+      bool omitProviderQueue = false,
+    }) async {
+      final env = await openSession(
+        tester,
+        platform: platform,
+        agent: 'claude-code',
+        executionMode: 'claude-managed',
+        stopPausesQueue: false,
+        omitProviderQueue: omitProviderQueue,
+        queuePaused: true,
+        queueReason: 'cancelled',
+        live: LiveState.fromJson({
+          ...idleLive(12).json,
+          'executionMode': 'claude-managed',
+          'sendEnabled': true,
+          if (withSchedule)
+            'schedule': {'paused': true, 'reason': 'cancelled', 'revision': 3},
+        }),
+      );
+      expect(find.byKey(const ValueKey('composer-resume')), findsNothing);
+      expect(dockResume, findsOneWidget);
+      if (!withSchedule) {
+        expect(
+          tester.widget<QueueDock>(find.byType(QueueDock)).scheduleResumeAction,
+          isNull,
+        );
+      }
+      return env.client;
+    }
+
+    void pushLegacyBatch1Ended(
+      _P31Client client, {
+      required bool withSchedule,
+      required bool useReady,
+    }) {
+      client.queueItems = [];
+      client.queuePaused = false;
+      client.queueReason = null;
+      client.state = client.state.merge({
+        'status': 'idle',
+        'stopEnabled': false,
+        'turnId': null,
+        'revision': 13,
+        if (withSchedule)
+          'schedule': {'paused': false, 'reason': null, 'revision': 4},
+      });
+      if (useReady) {
+        client.ready();
+      } else {
+        client.emitState();
+        client.invalidateQueue();
+      }
+    }
+
+    void pushLegacyBatch2Paused(
+      _P31Client client, {
+      required bool withSchedule,
+      required bool useReady,
+    }) {
+      client.queueItems = [
+        {'id': 'q-new', 'text': 'New item', 'status': 'pending'},
+      ];
+      client.queuePaused = true;
+      client.queueReason = 'cancelled';
+      client.state = client.state.merge({
+        'status': 'idle',
+        'stopEnabled': false,
+        'turnId': null,
+        'revision': 14,
+        if (withSchedule)
+          'schedule': {'paused': true, 'reason': 'cancelled', 'revision': 5},
+      });
+      if (useReady) {
+        client.ready();
+      } else {
+        client.emitState();
+        client.invalidateQueue();
+      }
+    }
+
+    bool focusIsInside(WidgetTester tester, Finder target) {
+      final ctx = FocusManager.instance.primaryFocus?.context;
+      if (ctx == null || target.evaluate().isEmpty) return false;
+      final targetEl = tester.element(target);
+      var inside = identical(ctx, targetEl);
+      if (!inside) {
+        ctx.visitAncestorElements((ancestor) {
+          if (identical(ancestor, targetEl)) {
+            inside = true;
+            return false;
+          }
+          return true;
+        });
+      }
+      return inside;
+    }
+
+    for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+      for (final omitProvider in [false, true]) {
+        for (final useReady in [true, false]) {
+          final driver =
+              useReady ? 'session-ready' : 'state + invalidate(queue)';
+          for (final timing in ['held-at-12', 'down-after-14']) {
+            testWidgets(
+              'legacy QueueDock without schedule blocks stale pointer across '
+              'batches ($platform, omitProvider: $omitProvider, $driver, $timing)',
+              (tester) async {
+                final client = await openLegacyDockSession(
+                  tester,
+                  platform: platform,
+                  withSchedule: false,
+                  omitProviderQueue: omitProvider,
+                );
+                final controls = tester
+                    .widget<QueueDock>(find.byType(QueueDock))
+                    .controls;
+                final initialGen = controls.queuePauseGeneration;
+                final pos = tester.getCenter(dockResume);
+                TestGesture? finger;
+
+                if (timing == 'held-at-12') {
+                  finger = await tester.startGesture(pos);
+                  await tester.pump(const Duration(milliseconds: 50));
+                }
+
+                pushLegacyBatch1Ended(
+                  client,
+                  withSchedule: false,
+                  useReady: useReady,
+                );
+                await tester.idle();
+                expect(controls.queuePauseEnded, isTrue);
+                expect(controls.queuePauseGeneration, greaterThan(initialGen));
+
+                pushLegacyBatch2Paused(
+                  client,
+                  withSchedule: false,
+                  useReady: useReady,
+                );
+                await tester.idle();
+
+                if (timing == 'down-after-14') {
+                  expect(find.text('First queued item'), findsOneWidget);
+                  expect(find.text('New item'), findsNothing);
+                  finger = await tester.startGesture(pos);
+                }
+
+                await tester.pump(const Duration(milliseconds: 16));
+                await tester.pump(const Duration(milliseconds: 65));
+                expect(find.text('New item'), findsOneWidget);
+                expect(find.text('First queued item'), findsNothing);
+
+                await finger!.up();
+                await tester.idle();
+                await tester.pump(const Duration(milliseconds: 50));
+                expect(client.dispatched, isEmpty);
+
+                // Fresh tap on painted batch 2 resumes revision 14 once.
+                await tester.tap(dockResume);
+                await tester.pump();
+                await tester.pump(const Duration(milliseconds: 50));
+                expect(client.dispatched, [('queue-resume', 14, 'claude-code')]);
+              },
+            );
+          }
+        }
+      }
+
+      for (final withSchedule in [true, false]) {
+        for (final key in const [
+          LogicalKeyboardKey.enter,
+          LogicalKeyboardKey.numpadEnter,
+          LogicalKeyboardKey.space,
+        ]) {
+          testWidgets(
+            'legacy QueueDock blocks KeyRepeatEvent across batches '
+            '($platform, withSchedule: $withSchedule, ${key.debugName})',
+            (tester) async {
+              final client = await openLegacyDockSession(
+                tester,
+                platform: platform,
+                withSchedule: withSchedule,
+              );
+
+              // Reach queue-dock-resume via natural forward Tab.
+              var focusedDock = false;
+              for (var i = 0; i < 12; i++) {
+                await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+                await tester.pump();
+                if (focusIsInside(tester, dockResume)) {
+                  focusedDock = true;
+                  break;
+                }
+              }
+              expect(
+                focusedDock,
+                isTrue,
+                reason: '$platform/schedule=$withSchedule: Tab reaches dock resume',
+              );
+
+              // Initial key down dispatches batch 1 (revision 12).
+              await tester.sendKeyDownEvent(key);
+              await tester.idle();
+              expect(client.dispatched, [('queue-resume', 12, 'claude-code')]);
+
+              // Keep key held across batch 1 end (13) -> batch 2 pause (14).
+              pushLegacyBatch1Ended(
+                client,
+                withSchedule: withSchedule,
+                useReady: false,
+              );
+              await tester.idle();
+              pushLegacyBatch2Paused(
+                client,
+                withSchedule: withSchedule,
+                useReady: false,
+              );
+              await tester.idle();
+
+              await tester.pump(const Duration(milliseconds: 16));
+              await tester.pump(const Duration(milliseconds: 35));
+              await tester.pump(const Duration(milliseconds: 520));
+              expect(find.text('New item'), findsOneWidget);
+              expect(
+                focusIsInside(tester, dockResume),
+                isTrue,
+                reason: '$platform/schedule=$withSchedule: dock resume stays focused',
+              );
+
+              // Auto-repeat and key-up of the held key must NOT dispatch 14.
+              await tester.sendKeyRepeatEvent(key);
+              await tester.pump();
+              await tester.sendKeyUpEvent(key);
+              await tester.pump();
+              await tester.pump(const Duration(milliseconds: 50));
+              expect(client.dispatched, [('queue-resume', 12, 'claude-code')]);
+
+              // A fresh key press after releasing dispatches batch 2 once.
+              await tester.sendKeyEvent(key);
+              await tester.pump();
+              await tester.pump(const Duration(milliseconds: 50));
+              expect(client.dispatched, [
+                ('queue-resume', 12, 'claude-code'),
+                ('queue-resume', 14, 'claude-code'),
+              ]);
+            },
+          );
+        }
+      }
+
+      testWidgets(
+        'legacy QueueDock allows same-batch revision bump, blocks stale '
+        'semantics tap, and ignores synthesized keys ($platform)',
+        (tester) async {
+          final client = await openLegacyDockSession(
+            tester,
+            platform: platform,
+            withSchedule: false,
+          );
+          final focus = tester.widget<IconButton>(dockResume).focusNode!;
+          focus.requestFocus();
+          await tester.pump();
+
+          final synResult = focus.onKeyEvent!(
+            focus,
+            const KeyDownEvent(
+              physicalKey: PhysicalKeyboardKey.enter,
+              logicalKey: LogicalKeyboardKey.enter,
+              timeStamp: Duration.zero,
+              synthesized: true,
+            ),
+          );
+          expect(synResult, KeyEventResult.handled);
+          await tester.pump();
+          expect(client.dispatched, isEmpty);
+
+          // Same-batch revision bump on held pointer dispatches 14 once.
+          final finger = await tester.startGesture(tester.getCenter(dockResume));
+          await tester.pump(const Duration(milliseconds: 40));
+          client.state = client.state.merge({'revision': 14});
+          client.ready();
+          await tester.idle();
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 50));
+          await finger.up();
+          await tester.idle();
+          await tester.pump(const Duration(milliseconds: 50));
+          expect(client.dispatched, [('queue-resume', 14, 'claude-code')]);
+
+          // Stale SemanticsAction.tap on unrepainted batch 1 after batch 2
+          // arrives dispatches nothing; after repaint it dispatches once.
+          final staleClient = await openLegacyDockSession(
+            tester,
+            platform: platform,
+            withSchedule: false,
+          );
+          pushLegacyBatch1Ended(
+            staleClient,
+            withSchedule: false,
+            useReady: true,
+          );
+          await tester.idle();
+          pushLegacyBatch2Paused(
+            staleClient,
+            withSchedule: false,
+            useReady: true,
+          );
+          await tester.idle();
+          final semantics = tester.ensureSemantics();
+          try {
+            final staleNode = tester.getSemantics(dockResume);
+            tester.semantics.tap(find.semantics.byLabel(staleNode.label));
+            await tester.idle();
+            expect(staleClient.dispatched, isEmpty);
+
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 50));
+            final freshNode = tester.getSemantics(dockResume);
+            tester.semantics.tap(find.semantics.byLabel(freshNode.label));
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 50));
+            expect(staleClient.dispatched, [('queue-resume', 14, 'claude-code')]);
+          } finally {
+            semantics.dispose();
+          }
+        },
+      );
+
+      testWidgets(
+        'forward Tab traverses empty writable composer without looping and '
+        'reaches ▶; Shift+Tab reaches ▶ in one step ($platform)',
+        (tester) async {
+          final env = await openSession(
+            tester,
+            platform: platform,
+            agent: 'claude-code',
+            executionMode: 'claude-managed',
+            stopPausesQueue: true,
+            queuePaused: true,
+            queueReason: 'cancelled',
+            live: LiveState.fromJson({
+              ...idleLive(12).json,
+              'executionMode': 'claude-managed',
+              'sendEnabled': true,
+              'schedule': {'paused': true, 'reason': 'cancelled', 'revision': 3},
+            }),
+          );
+          expect(composerResume, findsOneWidget);
+
+          var reachedResume = false;
+          var enteredField = false;
+          for (var i = 0; i < 20; i++) {
+            await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 400));
+            await tester.pump(const Duration(milliseconds: 400));
+            if (focusIsInside(tester, find.byType(TextField))) {
+              enteredField = true;
+              // Empty-draft Enter inside TextField must never trigger resume.
+              await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+              await tester.pump();
+              expect(env.client.dispatched, isEmpty);
+            }
+            if (focusIsInside(tester, composerResume)) {
+              reachedResume = true;
+              break;
+            }
+          }
+          expect(enteredField, isTrue, reason: '$platform: Tab visits TextField');
+          expect(
+            reachedResume,
+            isTrue,
+            reason: '$platform: forward Tab must reach composer-resume',
+          );
+
+          await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 50));
+          expect(env.client.dispatched, [('queue-resume', 12, 'claude-code')]);
+
+          // Reverse Shift+Tab from initial page focus reaches ▶ in one step.
+          final revEnv = await openSession(
+            tester,
+            platform: platform,
+            agent: 'claude-code',
+            executionMode: 'claude-managed',
+            stopPausesQueue: true,
+            queuePaused: true,
+            queueReason: 'cancelled',
+            live: LiveState.fromJson({
+              ...idleLive(12).json,
+              'executionMode': 'claude-managed',
+              'sendEnabled': true,
+              'schedule': {'paused': true, 'reason': 'cancelled', 'revision': 3},
+            }),
+          );
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 50));
+          expect(
+            focusIsInside(tester, composerResume),
+            isTrue,
+            reason: '$platform: Shift+Tab reaches composer-resume in 1 step',
+          );
+          await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 50));
+          expect(revEnv.client.dispatched, [
+            ('queue-resume', 12, 'claude-code'),
+          ]);
+        },
+      );
+    }
+
+    testWidgets(
+      'independent SemanticsAction.tap on freshly painted batch 2 succeeds '
+      'consistently across composer, Slot B, and legacy QueueDock even while '
+      'an old touch pointer from batch 1 is still held down',
+      (tester) async {
+        final env = await openSession(
+          tester,
+          agent: 'claude-code',
+          executionMode: 'claude-managed',
+          stopPausesQueue: true,
+          queuePaused: true,
+          queueReason: 'cancelled',
+          live: LiveState.fromJson({
+            ...idleLive(12).json,
+            'executionMode': 'claude-managed',
+            'sendEnabled': true,
+            'schedule': {'paused': true, 'reason': 'cancelled', 'revision': 3},
+          }),
+        );
+        final finger = await tester.startGesture(
+          tester.getCenter(composerResume),
+        );
+        await tester.pump(const Duration(milliseconds: 40));
+
+        pushLegacyBatch1Ended(env.client, withSchedule: true, useReady: true);
+        await tester.idle();
+        pushLegacyBatch2Paused(env.client, withSchedule: true, useReady: true);
+        await tester.idle();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        final semantics = tester.ensureSemantics();
+        try {
+          final node = tester.getSemantics(composerResume);
+          tester.semantics.tap(find.semantics.byLabel(node.label));
+        } finally {
+          semantics.dispose();
+        }
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(env.client.dispatched, [('queue-resume', 14, 'claude-code')]);
+
+        await finger.up();
+        await tester.pump();
+        expect(env.client.dispatched.length, 1);
       },
     );
   });

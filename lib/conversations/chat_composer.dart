@@ -1,9 +1,9 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 
 import '../core/strings.dart';
@@ -223,6 +223,7 @@ class ChatComposer extends StatefulWidget {
 class _ChatComposerState extends State<ChatComposer>
     with SingleTickerProviderStateMixin {
   final _focus = FocusNode();
+  final _expandedToolsFocus = FocusNode(skipTraversal: true);
   late final FocusNode _primaryActionFocus;
   final _editorSurfaceContent = GlobalKey();
   // Graft the editor subtree when accessibility settings remove its animation
@@ -255,6 +256,7 @@ class _ChatComposerState extends State<ChatComposer>
   bool get _needsExpansion =>
       widget.alwaysExpanded ||
       _focus.hasFocus ||
+      _expandedToolsFocus.hasFocus ||
       widget.text.text.isNotEmpty ||
       widget.attachments.isNotEmpty ||
       widget.planOn;
@@ -270,6 +272,7 @@ class _ChatComposerState extends State<ChatComposer>
     _wasShowingResume = _effectiveShowResume;
     _expanded = _needsExpansion;
     _focus.addListener(_updateLayout);
+    _expandedToolsFocus.addListener(_updateLayout);
     widget.text.addListener(_updateLayout);
     if (widget.busy) _scheduleBusyIndicator();
     _reportExpansion();
@@ -372,22 +375,14 @@ class _ChatComposerState extends State<ChatComposer>
   }
 
   KeyEventResult _handlePrimaryActionKeyEvent(FocusNode node, KeyEvent event) {
-    if (!isQueueResumeActivationKey(event.logicalKey)) {
-      return KeyEventResult.ignored;
-    }
-    // Flutter delivers a fresh down only for a new press. The corresponding
-    // up can go to another focus node when ■ becomes a disabled ▶.
-    if (event is KeyRepeatEvent || event.synthesized) {
-      return KeyEventResult.handled;
-    }
-    if (event is! KeyDownEvent) return KeyEventResult.ignored;
     if (widget.showStop) {
-      _triggerStop();
-      return KeyEventResult.handled;
+      return handleQueueResumeKeyEvent(event, onActivate: _triggerStop);
     }
     if (_effectiveShowResume) {
-      _triggerResume(fromPointer: false);
-      return KeyEventResult.handled;
+      return handleQueueResumeKeyEvent(
+        event,
+        onActivate: () => _triggerResume(fromPointer: false),
+      );
     }
     return KeyEventResult.ignored;
   }
@@ -451,6 +446,8 @@ class _ChatComposerState extends State<ChatComposer>
     _guardTimer?.cancel();
     _guardController.dispose();
     widget.text.removeListener(_updateLayout);
+    _expandedToolsFocus.removeListener(_updateLayout);
+    _expandedToolsFocus.dispose();
     _primaryActionFocus.dispose();
     _focus.dispose();
     super.dispose();
@@ -463,221 +460,272 @@ class _ChatComposerState extends State<ChatComposer>
     final showAdd = composer.showAdd || composer.onAdd != null;
     final content = KeyedSubtree(
       key: _contentKey,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (composer.attachments.isNotEmpty)
-            ComposerAttachmentStrip(
-              items: [for (final item in composer.attachments) item.toItem()],
-            ),
-          // Keep the field in the same tree position across both layouts so
-          // focus, selection and an IME composing range survive expansion.
-          Stack(
-            key: const ValueKey('composer-layout'),
-            children: [
-              ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 48),
-                child: Padding(
-                  padding: _expanded
-                      ? const EdgeInsets.fromLTRB(12, 0, 12, 52)
-                      : EdgeInsetsDirectional.only(
-                          start: showAdd ? 56 : 12,
-                          end: 56,
-                        ),
-                  child: TextField(
-                    key: composer.fieldKey,
-                    controller: composer.text,
-                    focusNode: _focus,
-                    style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                      fontSize: kChatFontSize,
-                      height: 1.4,
-                    ),
-                    minLines: _expanded ? 2 : 1,
-                    maxLines: 6,
-                    enabled: composer.enabled,
-                    textInputAction: TextInputAction.newline,
-                    decoration: InputDecoration(
-                      hintText: composer.hint,
-                      isDense: true,
-                      contentPadding: EdgeInsets.symmetric(
-                        vertical: _expanded ? 8 : 12,
-                      ),
-                      // Long translated hints must not turn the resting field
-                      // into multiple lines before the person starts editing.
-                      hintMaxLines: _expanded ? null : 1,
-                      counterText: '',
-                      filled: false,
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      disabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                    ),
-                    onChanged: composer.onChanged,
-                  ),
-                ),
-              ),
-              PositionedDirectional(
-                start: 0,
-                end: 0,
-                top: _expanded ? null : 0,
-                bottom: 0,
-                child: Row(
-                  children: [
-                    if (showAdd)
-                      Builder(
-                        builder: (anchor) => KeyedSubtree(
-                          key: const ValueKey('composer-actions'),
-                          child: ComposerCircleButton(
-                            key: const ValueKey('composer-attach'),
-                            semanticLabel: s.attach,
-                            icon: Icons.add,
-                            prominent: false,
-                            onPressed: composer.enabled && composer.onAdd != null
-                                ? () => composer.onAdd!(anchor)
-                                : null,
-                          ),
-                        ),
-                      ),
-                    if (composer.planOn) ...[
-                      const SizedBox(width: 8),
-                      _PlanCapsule(
-                        onPressed: composer.enabled ? composer.onPlanOff : null,
-                      ),
-                    ],
-                    if (_expanded &&
-                        (composer.model != null || composer.permission != null))
-                      Expanded(
-                        child: Padding(
-                          padding: const EdgeInsetsDirectional.only(start: 8),
-                          child: LayoutBuilder(
-                            builder: (context, constraints) {
-                              final permission = composer.permission;
-                              final model = composer.model;
-                              final permissionChip = permission == null
-                                  ? null
-                                  : Builder(
-                                      builder: (anchor) {
-                                        final tap = !composer.enabled
-                                            ? null
-                                            : composer.onPermissionAnchor !=
-                                                  null
-                                            ? () =>
-                                                  composer.onPermissionAnchor!(
-                                                    anchor,
-                                                  )
-                                            : composer.onPermission;
-                                        return composer.compactPermission
-                                            ? _PermissionShield(
-                                                value: permission,
-                                                risky: composer.permissionRisky,
-                                                dimmed:
-                                                    composer.permissionDimmed,
-                                                onPressed: tap,
-                                              )
-                                            : _ModelCapsule(
-                                                label: permission,
-                                                controlKey: const ValueKey(
-                                                  'composer-permission',
-                                                ),
-                                                icon: Icons.shield_outlined,
-                                                risky: composer.permissionRisky,
-                                                dimmed:
-                                                    composer.permissionDimmed,
-                                                onPressed: tap,
-                                              );
-                                      },
-                                    );
-                              final modelChip = model == null
-                                  ? null
-                                  : Builder(
-                                      builder: (anchor) => _ModelCapsule(
-                                        label: model,
-                                        effort: composer.modelEffort,
-                                        controlKey: const ValueKey(
-                                          'composer-model',
-                                        ),
-                                        dimmed: composer.modelDimmed,
-                                        onPressed: !composer.enabled
-                                            ? null
-                                            : composer.onModelAnchor != null
-                                            ? () => composer.onModelAnchor!(
-                                                anchor,
-                                              )
-                                            : composer.onModel,
-                                      ),
-                                    );
-                              if (composer.compactPermission &&
-                                  constraints.maxWidth >= 88) {
-                                return Row(
-                                  children: [
-                                    ?permissionChip,
-                                    if (modelChip != null)
-                                      Expanded(
-                                        child: Align(
-                                          alignment:
-                                              AlignmentDirectional.centerEnd,
-                                          child: modelChip,
-                                        ),
-                                      ),
-                                  ],
-                                );
-                              }
-                              if (permissionChip != null && modelChip != null) {
-                                final limit = BoxConstraints(
-                                  maxWidth: constraints.maxWidth,
-                                );
-                                return SingleChildScrollView(
-                                  key: const ValueKey('composer-capsules'),
-                                  scrollDirection: Axis.horizontal,
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      ConstrainedBox(
-                                        constraints: limit,
-                                        child: permissionChip,
-                                      ),
-                                      const SizedBox(width: 6),
-                                      ConstrainedBox(
-                                        constraints: limit,
-                                        child: modelChip,
-                                      ),
-                                    ],
-                                  ),
-                                );
-                              }
-                              return Align(
-                                alignment: AlignmentDirectional.centerStart,
-                                child: permissionChip ?? modelChip!,
-                              );
-                            },
-                          ),
-                        ),
-                      )
-                    else
-                      const Spacer(),
-                    const SizedBox(width: 8),
-                    Listener(
-                      behavior: HitTestBehavior.translucent,
-                      onPointerDown: (event) => _resumeGuard.handlePointerDown(
-                        event,
-                        ready: _isResumeReady,
-                        displayedGeneration: widget.displayedResumeGeneration,
-                        liveGeneration: widget.resumeGeneration?.call(),
-                      ),
-                      onPointerUp: (event) => _resumeGuard.handlePointerUp(
-                        event,
-                        liveGeneration: widget.resumeGeneration?.call(),
-                      ),
-                      onPointerCancel: _resumeGuard.handlePointerCancel,
-                      child: _buildPrimaryActionButton(context, s, composer),
-                    ),
+      child: FocusTraversalGroup(
+        policy: OrderedTraversalPolicy(),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (composer.attachments.isNotEmpty)
+              FocusTraversalOrder(
+                order: const NumericFocusOrder(0),
+                child: ComposerAttachmentStrip(
+                  items: [
+                    for (final item in composer.attachments) item.toItem(),
                   ],
                 ),
               ),
-            ],
-          ),
-        ],
+            // Keep the field in the same tree position across both layouts so
+            // focus, selection and an IME composing range survive expansion.
+            Stack(
+              key: const ValueKey('composer-layout'),
+              children: [
+                ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 48),
+                  child: Padding(
+                    padding: _expanded
+                        ? const EdgeInsets.fromLTRB(12, 0, 12, 52)
+                        : EdgeInsetsDirectional.only(
+                            start: showAdd ? 56 : 12,
+                            end: 56,
+                          ),
+                    child: FocusTraversalOrder(
+                      order: const NumericFocusOrder(2),
+                      child: TextField(
+                        key: composer.fieldKey,
+                        controller: composer.text,
+                        focusNode: _focus,
+                        style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                          fontSize: kChatFontSize,
+                          height: 1.4,
+                        ),
+                        minLines: _expanded ? 2 : 1,
+                        maxLines: 6,
+                        enabled: composer.enabled,
+                        textInputAction: TextInputAction.newline,
+                        decoration: InputDecoration(
+                          hintText: composer.hint,
+                          isDense: true,
+                          contentPadding: EdgeInsets.symmetric(
+                            vertical: _expanded ? 8 : 12,
+                          ),
+                          // Long translated hints must not turn the resting field
+                          // into multiple lines before the person starts editing.
+                          hintMaxLines: _expanded ? null : 1,
+                          counterText: '',
+                          filled: false,
+                          border: InputBorder.none,
+                          enabledBorder: InputBorder.none,
+                          disabledBorder: InputBorder.none,
+                          focusedBorder: InputBorder.none,
+                        ),
+                        onChanged: composer.onChanged,
+                      ),
+                    ),
+                  ),
+                ),
+                PositionedDirectional(
+                  start: 0,
+                  end: 0,
+                  top: _expanded ? null : 0,
+                  bottom: 0,
+                  child: Row(
+                    children: [
+                      if (showAdd)
+                        FocusTraversalOrder(
+                          order: const NumericFocusOrder(1),
+                          child: Builder(
+                            builder: (anchor) => KeyedSubtree(
+                              key: const ValueKey('composer-actions'),
+                              child: ComposerCircleButton(
+                                key: const ValueKey('composer-attach'),
+                                semanticLabel: s.attach,
+                                icon: Icons.add,
+                                prominent: false,
+                                onPressed:
+                                    composer.enabled && composer.onAdd != null
+                                    ? () => composer.onAdd!(anchor)
+                                    : null,
+                              ),
+                            ),
+                          ),
+                        ),
+                      if (composer.planOn) ...[
+                        const SizedBox(width: 8),
+                        FocusTraversalOrder(
+                          order: const NumericFocusOrder(3),
+                          child: _PlanCapsule(
+                            onPressed: composer.enabled
+                                ? composer.onPlanOff
+                                : null,
+                          ),
+                        ),
+                      ],
+                      if (_expanded &&
+                          (composer.model != null ||
+                              composer.permission != null))
+                        Expanded(
+                          child: Focus(
+                            focusNode: _expandedToolsFocus,
+                            canRequestFocus: false,
+                            skipTraversal: true,
+                            child: Padding(
+                              padding: const EdgeInsetsDirectional.only(
+                                start: 8,
+                              ),
+                              child: LayoutBuilder(
+                                builder: (context, constraints) {
+                                  final permission = composer.permission;
+                                  final model = composer.model;
+                                  final permissionChip = permission == null
+                                      ? null
+                                      : FocusTraversalOrder(
+                                          order: const NumericFocusOrder(4),
+                                          child: Builder(
+                                            builder: (anchor) {
+                                              final tap = !composer.enabled
+                                                  ? null
+                                                  : composer
+                                                            .onPermissionAnchor !=
+                                                        null
+                                                  ? () => composer
+                                                        .onPermissionAnchor!(
+                                                      anchor,
+                                                    )
+                                                  : composer.onPermission;
+                                              return composer.compactPermission
+                                                  ? _PermissionShield(
+                                                      value: permission,
+                                                      risky: composer
+                                                          .permissionRisky,
+                                                      dimmed: composer
+                                                          .permissionDimmed,
+                                                      onPressed: tap,
+                                                    )
+                                                  : _ModelCapsule(
+                                                      label: permission,
+                                                      controlKey:
+                                                          const ValueKey(
+                                                            'composer-permission',
+                                                          ),
+                                                      icon: Icons
+                                                          .shield_outlined,
+                                                      risky: composer
+                                                          .permissionRisky,
+                                                      dimmed: composer
+                                                          .permissionDimmed,
+                                                      onPressed: tap,
+                                                    );
+                                            },
+                                          ),
+                                        );
+                                  final modelChip = model == null
+                                      ? null
+                                      : FocusTraversalOrder(
+                                          order: const NumericFocusOrder(5),
+                                          child: Builder(
+                                            builder: (anchor) => _ModelCapsule(
+                                              label: model,
+                                              effort: composer.modelEffort,
+                                              controlKey: const ValueKey(
+                                                'composer-model',
+                                              ),
+                                              dimmed: composer.modelDimmed,
+                                              onPressed: !composer.enabled
+                                                  ? null
+                                                  : composer.onModelAnchor !=
+                                                        null
+                                                  ? () =>
+                                                        composer.onModelAnchor!(
+                                                          anchor,
+                                                        )
+                                                  : composer.onModel,
+                                            ),
+                                          ),
+                                        );
+                                  if (composer.compactPermission &&
+                                      constraints.maxWidth >= 88) {
+                                    return Row(
+                                      children: [
+                                        ?permissionChip,
+                                        if (modelChip != null)
+                                          Expanded(
+                                            child: Align(
+                                              alignment: AlignmentDirectional
+                                                  .centerEnd,
+                                              child: modelChip,
+                                            ),
+                                          ),
+                                      ],
+                                    );
+                                  }
+                                  if (permissionChip != null &&
+                                      modelChip != null) {
+                                    final limit = BoxConstraints(
+                                      maxWidth: constraints.maxWidth,
+                                    );
+                                    return SingleChildScrollView(
+                                      key: const ValueKey('composer-capsules'),
+                                      scrollDirection: Axis.horizontal,
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          ConstrainedBox(
+                                            constraints: limit,
+                                            child: permissionChip,
+                                          ),
+                                          const SizedBox(width: 6),
+                                          ConstrainedBox(
+                                            constraints: limit,
+                                            child: modelChip,
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                  }
+                                  return Align(
+                                    alignment: AlignmentDirectional.centerStart,
+                                    child: permissionChip ?? modelChip!,
+                                  );
+                                },
+                              ),
+                            ),
+                          ),
+                        )
+                      else
+                        const Spacer(),
+                      const SizedBox(width: 8),
+                      FocusTraversalOrder(
+                        order: const NumericFocusOrder(6),
+                        child: Listener(
+                          behavior: HitTestBehavior.translucent,
+                          onPointerDown: (event) =>
+                              _resumeGuard.handlePointerDown(
+                                event,
+                                ready: _isResumeReady,
+                                displayedGeneration:
+                                    widget.displayedResumeGeneration,
+                                liveGeneration: widget.resumeGeneration?.call(),
+                              ),
+                          onPointerUp: (event) => _resumeGuard.handlePointerUp(
+                            event,
+                            liveGeneration: widget.resumeGeneration?.call(),
+                          ),
+                          onPointerCancel: _resumeGuard.handlePointerCancel,
+                          child: _buildPrimaryActionButton(
+                            context,
+                            s,
+                            composer,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
     final duration = reduceMotionOf(context)
@@ -762,6 +810,9 @@ class _ChatComposerState extends State<ChatComposer>
           guardRingProgress: progress,
           guardRingColor: showRing ? palette.ring : null,
           onPressed: _isResumeReady ? _triggerResume : null,
+          onSemanticTap: _isResumeReady
+              ? () => _triggerResume(fromPointer: false)
+              : null,
         );
         if (cooling) return button;
         return Tooltip(message: s.resumeQueue, child: button);
@@ -820,6 +871,7 @@ class ComposerCircleButton extends StatelessWidget {
     this.guardRingColor,
     this.focusNode,
     this.onPressed,
+    this.onSemanticTap,
     this.onLongPress,
   });
 
@@ -836,6 +888,7 @@ class ComposerCircleButton extends StatelessWidget {
   final Color? guardRingColor;
   final FocusNode? focusNode;
   final VoidCallback? onPressed;
+  final VoidCallback? onSemanticTap;
   final VoidCallback? onLongPress;
 
   @override
@@ -884,7 +937,7 @@ class ComposerCircleButton extends StatelessWidget {
       button: true,
       enabled: enabled,
       label: semanticLabel,
-      onTap: onPressed,
+      onTap: onSemanticTap ?? onPressed,
       onLongPress: onLongPress,
       excludeSemantics: true,
       child: InkResponse(

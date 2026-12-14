@@ -39,6 +39,10 @@ class QueueDock extends StatefulWidget {
 
 class _QueueDockState extends State<QueueDock> {
   final QueuePauseActionGuard _resumeGuard = QueuePauseActionGuard();
+  late final FocusNode _resumeFocusNode;
+  VoidCallback? _activeResumeCallback;
+  int? _activeResumeDisplayedGeneration;
+  int Function()? _activeResumeLiveGeneration;
   bool _rebuildScheduled = false;
 
   ConversationControls get controls => widget.controls;
@@ -46,6 +50,7 @@ class _QueueDockState extends State<QueueDock> {
   @override
   void initState() {
     super.initState();
+    _resumeFocusNode = FocusNode(onKeyEvent: _handleResumeKeyEvent);
     controls.addListener(_onControlsChanged);
   }
 
@@ -62,8 +67,29 @@ class _QueueDockState extends State<QueueDock> {
   @override
   void dispose() {
     controls.removeListener(_onControlsChanged);
+    _resumeFocusNode.dispose();
     super.dispose();
   }
+
+  void _activateResume({required bool fromPointer}) {
+    final callback = _activeResumeCallback;
+    if (callback == null) return;
+    if (!_resumeGuard.allowActivation(
+      ready: true,
+      displayedGeneration: _activeResumeDisplayedGeneration,
+      liveGeneration: _activeResumeLiveGeneration?.call(),
+      fromPointer: fromPointer,
+    )) {
+      return;
+    }
+    callback();
+  }
+
+  KeyEventResult _handleResumeKeyEvent(FocusNode node, KeyEvent event) =>
+      handleQueueResumeKeyEvent(
+        event,
+        onActivate: () => _activateResume(fromPointer: false),
+      );
 
   void _onControlsChanged() {
     if (!mounted) return;
@@ -110,6 +136,32 @@ class _QueueDockState extends State<QueueDock> {
         can('queue-resume');
     final showResume =
         !hideWholeQueueToggle && (scheduleResume != null || canResumeQueue);
+    final int? resumeDisplayedGeneration;
+    final int Function()? resumeLiveGeneration;
+    final VoidCallback? resumeCallback;
+    if (!retry && showResume) {
+      final displayed =
+          scheduleResume?.displayedGeneration ?? controls.queuePauseGeneration;
+      resumeDisplayedGeneration = displayed;
+      resumeLiveGeneration =
+          scheduleResume?.liveGeneration ?? () => controls.queuePauseGeneration;
+      resumeCallback = scheduleResume != null
+          ? scheduleResume.onPressed
+          : () => controls.runQueue(
+              context,
+              q,
+              'queue-resume',
+              expectedPauseGeneration: displayed,
+            );
+    } else {
+      resumeDisplayedGeneration = null;
+      resumeLiveGeneration = null;
+      resumeCallback = null;
+    }
+    _activeResumeDisplayedGeneration = resumeDisplayedGeneration;
+    _activeResumeLiveGeneration = resumeLiveGeneration;
+    _activeResumeCallback = resumeCallback;
+    final resumeEnabled = resumeCallback != null;
     final stateActions = <Widget>[
       if (!showResume &&
           !paused &&
@@ -134,49 +186,40 @@ class _QueueDockState extends State<QueueDock> {
           onPressed: () => controls.load(capabilities: false),
         )
       else if (showResume)
-        scheduleResume != null
-            ? Listener(
-                behavior: HitTestBehavior.translucent,
-                onPointerDown: (event) => _resumeGuard.handlePointerDown(
-                  event,
-                  ready: scheduleResume.onPressed != null,
-                  displayedGeneration: scheduleResume.displayedGeneration,
-                  liveGeneration: scheduleResume.liveGeneration?.call(),
-                ),
-                onPointerUp: (event) => _resumeGuard.handlePointerUp(
-                  event,
-                  liveGeneration: scheduleResume.liveGeneration?.call(),
-                ),
-                onPointerCancel: _resumeGuard.handlePointerCancel,
-                child: _queueDockAction(
-                  context,
-                  key: const ValueKey('queue-dock-resume'),
-                  icon: Icons.play_arrow,
-                  tooltip: s.resumeQueue,
-                  onPressed: scheduleResume.onPressed == null
-                      ? null
-                      : () {
-                          if (!_resumeGuard.allowActivation(
-                            ready: true,
-                            displayedGeneration:
-                                scheduleResume.displayedGeneration,
-                            liveGeneration:
-                                scheduleResume.liveGeneration?.call(),
-                            fromPointer: true,
-                          )) {
-                            return;
-                          }
-                          scheduleResume.onPressed!();
-                        },
-                ),
-              )
-            : _queueDockAction(
-                context,
-                key: const ValueKey('queue-dock-resume'),
-                icon: Icons.play_arrow,
-                tooltip: s.resumeQueue,
-                onPressed: () => controls.runQueue(context, q, 'queue-resume'),
-              )
+        Semantics(
+          container: true,
+          button: true,
+          enabled: resumeEnabled,
+          label: s.resumeQueue,
+          onTap: resumeEnabled
+              ? () => _activateResume(fromPointer: false)
+              : null,
+          excludeSemantics: true,
+          child: Listener(
+            behavior: HitTestBehavior.translucent,
+            onPointerDown: (event) => _resumeGuard.handlePointerDown(
+              event,
+              ready: resumeEnabled,
+              displayedGeneration: resumeDisplayedGeneration,
+              liveGeneration: resumeLiveGeneration?.call(),
+            ),
+            onPointerUp: (event) => _resumeGuard.handlePointerUp(
+              event,
+              liveGeneration: resumeLiveGeneration?.call(),
+            ),
+            onPointerCancel: _resumeGuard.handlePointerCancel,
+            child: _queueDockAction(
+              context,
+              key: const ValueKey('queue-dock-resume'),
+              focusNode: _resumeFocusNode,
+              icon: Icons.play_arrow,
+              tooltip: s.resumeQueue,
+              onPressed: resumeEnabled
+                  ? () => _activateResume(fromPointer: true)
+                  : null,
+            ),
+          ),
+        )
       else if (!hideWholeQueueToggle &&
           !paused &&
           controls.queueOffers('pause'))
@@ -354,12 +397,14 @@ Widget _queueDockAction(
   required IconData icon,
   required String tooltip,
   required VoidCallback? onPressed,
+  FocusNode? focusNode,
   String? semanticLabel,
   bool destructive = false,
 }) {
   final colors = AppColors.of(context);
   return IconButton(
     key: key,
+    focusNode: focusNode,
     tooltip: tooltip,
     onPressed: onPressed,
     visualDensity: VisualDensity.compact,
