@@ -208,6 +208,33 @@ class _P31Client extends FakeHostClient {
     });
   }
 
+  void emitState([String sessionId = 'session-test']) {
+    final event = SessionStreamEvent.fromJson({
+      'protocolVersion': 2,
+      'subscriptionId': 'subscription',
+      'sessionId': sessionId,
+      'runtimeBootId': 'boot-test',
+      'epoch': 'epoch',
+      'seq': state.revision,
+      'cursor': '${state.revision}',
+      'type': 'state',
+      'payload': state.json,
+    });
+    updates.add(
+      ConversationUpdate(
+        state: ConversationState(
+          sessionId: sessionId,
+          live: state,
+          ready: true,
+          seq: event.seq,
+          cursor: event.cursor,
+        ),
+        event: HostEvent(type: 'session-event', data: event.json),
+        connected: true,
+      ),
+    );
+  }
+
   void invalidateQueue([String sessionId = 'session-test']) {
     final event = SessionStreamEvent.fromJson({
       'protocolVersion': 2,
@@ -581,6 +608,93 @@ void main() {
       );
     }
 
+    for (final useReady in [true, false]) {
+      final driver = useReady ? 'session-ready' : 'state + invalidate(queue)';
+      void pushUpdate(_P31Client client) {
+        if (useReady) {
+          client.ready();
+        } else {
+          client.emitState();
+          client.invalidateQueue();
+        }
+      }
+
+      for (final paintBatch2 in [false, true]) {
+        testWidgets(
+          'completed pause retires an already held pointer before repaint '
+          '($driver, paint batch 2: $paintBatch2)',
+          (tester) async {
+            final client = await openCodex(tester);
+            final finger = await tester.startGesture(tester.getCenter(resume));
+            await tester.pump(const Duration(milliseconds: 120));
+
+            // Revision 13 confirms the original pause ended without painting
+            // an intermediate empty frame.
+            client.queueItems = [];
+            client.queuePaused = false;
+            client.queueReason = null;
+            client.state = client.state.merge({'revision': 13});
+            pushUpdate(client);
+            await tester.idle();
+
+            // Revision 14 starts a brand-new pause batch with the same reason.
+            client.queueItems = [
+              {'id': 'q-new', 'text': 'New item', 'status': 'pending'},
+            ];
+            client.queuePaused = true;
+            client.queueReason = 'cancelled';
+            client.state = client.state.merge({'revision': 14});
+            pushUpdate(client);
+            await tester.idle();
+
+            if (paintBatch2) {
+              await tester.pump();
+              await tester.pump(const Duration(milliseconds: 50));
+              expect(find.text('New item'), findsOneWidget);
+              expect(find.text('First queued item'), findsNothing);
+            } else {
+              expect(find.text('First queued item'), findsOneWidget);
+              expect(find.text('New item'), findsNothing);
+            }
+
+            await finger.up();
+            await tester.idle();
+            expect(client.dispatched, isEmpty);
+
+            // A fresh tap after releasing the retired pointer resumes batch 2.
+            await tester.pump();
+            await tester.tap(resume);
+            await tester.pump();
+            expect(client.dispatched, [('queue-resume', 14, 'codex')]);
+          },
+        );
+      }
+
+      for (final paintRefresh in [false, true]) {
+        testWidgets(
+          'same pause refreshed to a newer revision keeps an active pointer '
+          '($driver, painted: $paintRefresh)',
+          (tester) async {
+            final client = await openCodex(tester);
+            final finger = await tester.startGesture(tester.getCenter(resume));
+            await tester.pump(const Duration(milliseconds: 120));
+
+            client.state = client.state.merge({'revision': 14});
+            pushUpdate(client);
+            await tester.idle();
+            if (paintRefresh) {
+              await tester.pump();
+              await tester.pump(const Duration(milliseconds: 50));
+            }
+
+            await finger.up();
+            await tester.idle();
+            expect(client.dispatched, [('queue-resume', 14, 'codex')]);
+          },
+        );
+      }
+    }
+
     testWidgets(
       'a confirmed end during cooling leaves the next system pause ready immediately',
       (tester) async {
@@ -652,6 +766,37 @@ void main() {
         );
       }
     }
+
+    testWidgets(
+      'synthesized activation key events on focused resume do not dispatch, while a real press does',
+      (tester) async {
+        final client = await openCodex(tester);
+        final focus = tester.widget<ComposerCircleButton>(resume).focusNode!;
+        focus.requestFocus();
+        await tester.pump();
+        for (final (physical, logical) in const [
+          (PhysicalKeyboardKey.enter, LogicalKeyboardKey.enter),
+          (PhysicalKeyboardKey.space, LogicalKeyboardKey.space),
+        ]) {
+          final result = focus.onKeyEvent!(
+            focus,
+            KeyDownEvent(
+              physicalKey: physical,
+              logicalKey: logical,
+              timeStamp: Duration.zero,
+              synthesized: true,
+            ),
+          );
+          expect(result, KeyEventResult.handled);
+        }
+        await tester.pump();
+        expect(client.dispatched, isEmpty);
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+        expect(client.dispatched, [('queue-resume', 12, 'codex')]);
+      },
+    );
 
     for (final lateFailure in [true, false]) {
       testWidgets(

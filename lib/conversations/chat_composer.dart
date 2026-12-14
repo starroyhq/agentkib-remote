@@ -103,6 +103,7 @@ class ChatComposer extends StatefulWidget {
     this.showStop = false,
     this.showResume = false,
     this.onResume,
+    this.resumeGeneration,
     this.stopGuardResetCount = 0,
     this.sendLabel,
     this.onSend,
@@ -160,6 +161,12 @@ class ChatComposer extends StatefulWidget {
   /// Resumes the paused queue on an explicit tap or focused key activation.
   /// Empty-draft `Enter` in the text field never invokes this callback.
   final VoidCallback? onResume;
+
+  /// Live getter returning the current paused-queue batch generation.
+  /// Captured on pointer down and rechecked on tap/release so a finger held
+  /// down on `▶` during an older pause cannot resume a later pause batch even
+  /// when no intermediate empty frame was painted.
+  final int Function()? resumeGeneration;
 
   /// Incremented by the host screen when an attempted stop is rejected or
   /// settles without pausing a queue, cancelling any armed stop-to-resume guard.
@@ -224,6 +231,7 @@ class _ChatComposerState extends State<ChatComposer>
   bool _resumeCooling = false;
   bool _wasShowingResume = false;
   final Set<int> _blockedResumePointers = <int>{};
+  final Map<int, int?> _resumeDownGenerations = <int, int?>{};
   bool _suppressNextResumeTap = false;
 
   bool get _hasDraftContent =>
@@ -306,6 +314,7 @@ class _ChatComposerState extends State<ChatComposer>
     _resumeCooling = false;
     if (clearBlockedInputs) {
       _blockedResumePointers.clear();
+      _resumeDownGenerations.clear();
       _suppressNextResumeTap = false;
     }
   }
@@ -346,8 +355,17 @@ class _ChatComposerState extends State<ChatComposer>
     widget.onStop!();
   }
 
-  void _triggerResume() {
-    if (!_isResumeReady || _suppressNextResumeTap) return;
+  bool get _hasRetiredResumePointer {
+    if (_resumeDownGenerations.isEmpty) return false;
+    final current = widget.resumeGeneration?.call();
+    return _resumeDownGenerations.values.any((gen) => gen != current);
+  }
+
+  void _triggerResume({bool fromPointer = true}) {
+    if (!_isResumeReady) return;
+    if (fromPointer && (_suppressNextResumeTap || _hasRetiredResumePointer)) {
+      return;
+    }
     widget.onResume!();
   }
 
@@ -369,7 +387,7 @@ class _ChatComposerState extends State<ChatComposer>
       return KeyEventResult.handled;
     }
     if (_effectiveShowResume) {
-      _triggerResume();
+      _triggerResume(fromPointer: false);
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
@@ -645,12 +663,27 @@ class _ChatComposerState extends State<ChatComposer>
                       onPointerDown: (event) {
                         if (!_isResumeReady) {
                           _blockedResumePointers.add(event.pointer);
+                          _resumeDownGenerations.remove(event.pointer);
                         } else {
                           _blockedResumePointers.remove(event.pointer);
+                          _resumeDownGenerations[event.pointer] = widget
+                              .resumeGeneration
+                              ?.call();
                         }
                       },
                       onPointerUp: (event) {
-                        if (_blockedResumePointers.remove(event.pointer)) {
+                        final blocked = _blockedResumePointers.remove(
+                          event.pointer,
+                        );
+                        final hadGeneration = _resumeDownGenerations
+                            .containsKey(event.pointer);
+                        final downGeneration = _resumeDownGenerations.remove(
+                          event.pointer,
+                        );
+                        final retired =
+                            hadGeneration &&
+                            downGeneration != widget.resumeGeneration?.call();
+                        if (blocked || retired) {
                           _suppressNextResumeTap = true;
                           scheduleMicrotask(
                             () => _suppressNextResumeTap = false,
@@ -659,6 +692,7 @@ class _ChatComposerState extends State<ChatComposer>
                       },
                       onPointerCancel: (event) {
                         _blockedResumePointers.remove(event.pointer);
+                        _resumeDownGenerations.remove(event.pointer);
                       },
                       child: _buildPrimaryActionButton(context, s, composer),
                     ),

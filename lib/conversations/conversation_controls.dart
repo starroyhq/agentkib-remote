@@ -85,6 +85,7 @@ class ConversationControls extends ChangeNotifier {
   ConversationControls(this.c) {
     _observedQueueReadKey = _queueReadKey;
     _observedLiveRevision = c.live?.revision;
+    _syncQueuePauseGeneration();
     c.addListener(_changed);
   }
 
@@ -99,6 +100,9 @@ class ConversationControls extends ChangeNotifier {
   bool staleAction = false;
   String? _resumeScope;
   bool _hadScheduleReconcile = false;
+  int _queuePauseGeneration = 0;
+  bool _queuePauseObserved = false;
+  int? _observedScheduleRevision;
   int _epoch = 0;
   late (int, int?, String?) _observedQueueReadKey;
   int? _observedLiveRevision;
@@ -343,6 +347,42 @@ class ConversationControls extends ChangeNotifier {
   bool get resumeQueueFailed =>
       !resumingQueue && _resumeScope != null && _resumeScope == _scheduleScope;
 
+  /// Monotonic generation of the active paused queue batch.
+  ///
+  /// Advances synchronously as soon as a verified snapshot confirms the prior
+  /// pause ended (or a new turn / schedule revision supersedes it), before any
+  /// frame repaints, so a pointer already held on `▶` cannot cross into a
+  /// later pause batch.
+  int get queuePauseGeneration => _queuePauseGeneration;
+
+  void _retireQueuePauseGeneration() {
+    if (!_queuePauseObserved) return;
+    _queuePauseObserved = false;
+    _observedScheduleRevision = null;
+    _queuePauseGeneration++;
+  }
+
+  void _syncQueuePauseGeneration() {
+    if (!c.valid ||
+        queuePauseEnded ||
+        c.live?.status == 'running' ||
+        c.live?.turnId != null) {
+      _retireQueuePauseGeneration();
+      return;
+    }
+    if (isQueuePaused) {
+      final rev = schedule?.revision;
+      if (_queuePauseObserved &&
+          _observedScheduleRevision != null &&
+          rev != null &&
+          rev != _observedScheduleRevision) {
+        _queuePauseGeneration++;
+      }
+      _queuePauseObserved = true;
+      _observedScheduleRevision = rev;
+    }
+  }
+
   /// Only a verified snapshot can retire a pause. Temporary loss of actions
   /// (refresh, takeover or reconciliation) does not establish that it ended.
   bool get queuePauseEnded {
@@ -493,6 +533,7 @@ class ConversationControls extends ChangeNotifier {
     } else if (revisionChanged || !queueHasVisibleItems) {
       _scheduleQuietQueueRead();
     }
+    _syncQueuePauseGeneration();
     notifyListeners();
   }
 
@@ -566,6 +607,7 @@ class ConversationControls extends ChangeNotifier {
         // A later pause can reuse the same reason without a schedule revision.
         // Retire even an in-flight attempt so a late failure cannot revive it.
         if (_resumeScope != null && queuePauseEnded) _resumeScope = null;
+        _syncQueuePauseGeneration();
         _scheduleQuietQueueRead();
         _notify();
       }

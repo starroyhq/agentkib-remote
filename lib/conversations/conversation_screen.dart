@@ -2575,6 +2575,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
       onResume: showResume && controls.isQueueResumable
           ? _resumeFromComposer
           : null,
+      resumeGeneration: () => controls.queuePauseGeneration,
       sendLabel: _composerSendLabel(
         s,
         sendable: sendable,
