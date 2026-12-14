@@ -102,8 +102,7 @@ class ConversationControls extends ChangeNotifier {
   String? _resumeScope;
   bool _hadScheduleReconcile = false;
   int _queuePauseGeneration = 0;
-  int _legacyQueueContentEpoch = 0;
-  SessionQueue? _observedLegacyPendingSnapshot;
+  SessionQueue? _observedPendingSnapshot;
   bool _queuePauseObserved = false;
   int? _observedScheduleRevision;
   int _epoch = 0;
@@ -350,57 +349,53 @@ class ConversationControls extends ChangeNotifier {
   bool get resumeQueueFailed =>
       !resumingQueue && _resumeScope != null && _resumeScope == _scheduleScope;
 
-  /// Monotonic generation of the active paused queue batch.
+  /// Strictly monotonic, never-reused sequence number for the active paused
+  /// queue batch across both scheduled and unscheduled (legacy) projections.
   ///
-  /// Advances synchronously as soon as a verified snapshot confirms the prior
-  /// pause ended (or a new turn / schedule revision supersedes it), before any
-  /// frame repaints, so a pointer already held on `▶` cannot cross into a
-  /// later pause batch.
+  /// Advances synchronously before any frame repaints whenever a verified
+  /// snapshot confirms the pause ended, a new turn or schedule revision
+  /// supersedes it, or the visible pending queue substantively changes (order,
+  /// identity, text, attachments, completeness, or pagination cursor), while
+  /// remaining stable across equivalent same-batch rereads.
   int get queuePauseGeneration => _queuePauseGeneration;
 
-  /// Monotonic generation for legacy queue resumption (older hosts without a
-  /// `schedule` projection). Advances on every pause-batch boundary and
-  /// whenever a verified queue snapshot substantively changes the visible
-  /// pending items (order, identity, text, attachments, completeness, or
-  /// pagination cursor), while remaining stable across equivalent rereads.
-  int get legacyResumeGeneration =>
-      _queuePauseGeneration + _legacyQueueContentEpoch;
-
-  void _syncLegacyQueueContentEpoch() {
-    final current = queue;
-    if (!c.valid || current == null) {
-      if (_observedLegacyPendingSnapshot != null) {
-        _observedLegacyPendingSnapshot = null;
-        _legacyQueueContentEpoch++;
-      }
-      return;
-    }
-    final observed = _observedLegacyPendingSnapshot;
-    if (observed == null) {
-      _observedLegacyPendingSnapshot = current;
-      return;
-    }
-    if (identical(observed, current)) return;
-    if (!_samePendingQueueSnapshot(observed, current)) {
-      _legacyQueueContentEpoch++;
-    }
-    _observedLegacyPendingSnapshot = current;
-  }
-
-  void _retireQueuePauseGeneration() {
-    if (!_queuePauseObserved) return;
-    _queuePauseObserved = false;
-    _observedScheduleRevision = null;
-    _queuePauseGeneration++;
-  }
-
   void _syncQueuePauseGeneration() {
-    _syncLegacyQueueContentEpoch();
+    var advanced = false;
+    void advanceOnce() {
+      if (!advanced) {
+        _queuePauseGeneration++;
+        advanced = true;
+      }
+    }
+
+    final currentQueue = c.valid ? queue : null;
+    final observedQueue = _observedPendingSnapshot;
+    if (currentQueue == null) {
+      if (observedQueue != null) {
+        _observedPendingSnapshot = null;
+        advanceOnce();
+      }
+    } else if (observedQueue == null) {
+      if (_observedScheduleRevision != null && schedule == null) {
+        advanceOnce();
+      }
+      _observedPendingSnapshot = currentQueue;
+    } else if (!identical(observedQueue, currentQueue)) {
+      if (!_sameObservedPendingContent(observedQueue, currentQueue)) {
+        advanceOnce();
+      }
+      _observedPendingSnapshot = currentQueue;
+    }
+
     if (!c.valid ||
         queuePauseEnded ||
         c.live?.status == 'running' ||
         c.live?.turnId != null) {
-      _retireQueuePauseGeneration();
+      if (_queuePauseObserved) {
+        _queuePauseObserved = false;
+        _observedScheduleRevision = null;
+        advanceOnce();
+      }
       return;
     }
     if (isQueuePaused) {
@@ -409,10 +404,12 @@ class ConversationControls extends ChangeNotifier {
           _observedScheduleRevision != null &&
           rev != null &&
           rev != _observedScheduleRevision) {
-        _queuePauseGeneration++;
+        advanceOnce();
       }
       _queuePauseObserved = true;
-      _observedScheduleRevision = rev;
+      if (rev != null) {
+        _observedScheduleRevision = rev;
+      }
     }
   }
 
@@ -742,7 +739,7 @@ class ConversationControls extends ChangeNotifier {
         !c.valid ||
         c.session.id != expectedSessionId ||
         stopPausesQueue ||
-        expectedGeneration != legacyResumeGeneration) {
+        expectedGeneration != _queuePauseGeneration) {
       return;
     }
     final current = queue;
@@ -768,7 +765,7 @@ class ConversationControls extends ChangeNotifier {
     await run(context, 'queue-resume', revision: currentRevision);
   }
 
-  bool _samePendingQueueSnapshot(SessionQueue a, SessionQueue b) {
+  bool _sameObservedPendingContent(SessionQueue a, SessionQueue b) {
     if (a.sessionId != b.sessionId ||
         a.paused != b.paused ||
         a.requiresResume != b.requiresResume ||
@@ -779,7 +776,7 @@ class ConversationControls extends ChangeNotifier {
     }
     final pendingA = a.items.where(pendingItem).toList();
     final pendingB = b.items.where(pendingItem).toList();
-    if (pendingA.isEmpty || pendingA.length != pendingB.length) return false;
+    if (pendingA.length != pendingB.length) return false;
     for (var i = 0; i < pendingA.length; i++) {
       final x = pendingA[i], y = pendingB[i];
       if (x.id != y.id ||
@@ -792,6 +789,9 @@ class ConversationControls extends ChangeNotifier {
     }
     return true;
   }
+
+  bool _samePendingQueueSnapshot(SessionQueue a, SessionQueue b) =>
+      _sameObservedPendingContent(a, b) && a.items.any(pendingItem);
 
   void clearStaleAction() {
     if (!staleAction) return;
@@ -928,6 +928,19 @@ class ConversationControls extends ChangeNotifier {
     if (expectedPauseGeneration != null &&
         expectedPauseGeneration != _queuePauseGeneration) {
       return null;
+    }
+    // If a compatibility host lost its schedule projection before repaint,
+    // require a fresh paused pending queue before dispatching from an older
+    // schedule-backed button closure.
+    if (!inline && schedule == null) {
+      final current = queue;
+      if (current == null ||
+          !queueFresh ||
+          queueRevision != revision ||
+          !(current.paused || current.requiresResume) ||
+          !current.items.any(pendingItem)) {
+        return null;
+      }
     }
     _resumeScope = _scheduleScope;
     resumingQueue = true;

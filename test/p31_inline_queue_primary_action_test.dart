@@ -4230,7 +4230,7 @@ void main() {
         final controls = tester
             .widget<QueueDock>(find.byType(QueueDock))
             .controls;
-        final beforeLegacyGen = controls.legacyResumeGeneration;
+        final beforeGen = controls.queuePauseGeneration;
         client.queueItems = const [
           {'id': 'q1', 'text': 'Edited queued item', 'status': 'pending'},
           {'id': 'q2', 'text': 'Second queued item', 'status': 'pending'},
@@ -4238,7 +4238,7 @@ void main() {
         client.invalidateQueue();
         await tester.idle();
         expect(controls.queueFresh, isTrue);
-        expect(controls.legacyResumeGeneration, greaterThan(beforeLegacyGen));
+        expect(controls.queuePauseGeneration, greaterThan(beforeGen));
 
         await tester.tap(dockResume);
         await tester.idle();
@@ -4680,7 +4680,7 @@ void main() {
               final controls = tester
                   .widget<QueueDock>(find.byType(QueueDock))
                   .controls;
-              final genBefore = controls.legacyResumeGeneration;
+              final genBefore = controls.queuePauseGeneration;
               final semantics = tester.ensureSemantics();
               try {
                 final node12 = tester.getSemantics(dockResume);
@@ -4717,7 +4717,7 @@ void main() {
                 client.invalidateQueue();
                 await tester.idle();
                 expect(
-                  controls.legacyResumeGeneration,
+                  controls.queuePauseGeneration,
                   genBefore,
                   reason: '$label: equivalent noise reread must keep generation',
                 );
@@ -4739,6 +4739,473 @@ void main() {
                   client.dispatched,
                   [('queue-resume', 14, 'claude-code')],
                   reason: '$label: equivalent noise reread must dispatch rev 14',
+                );
+              } finally {
+                semantics.dispose();
+              }
+            }
+          } finally {
+            debugDefaultTargetPlatformOverride = null;
+          }
+        }
+      },
+    );
+
+    testWidgets(
+      'QueueDock switching between unscheduled and scheduled projections '
+      'never collides generations across batch end or direct head change',
+      (tester) async {
+        for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+          debugDefaultTargetPlatformOverride = platform;
+          try {
+            // 1) Unscheduled edit (rev 13) -> clear (rev 14, optionally running)
+            //    with no intermediate frame -> scheduled new batch (rev 15).
+            for (final driver in ['ready', 'state-clear', 'state-running']) {
+              for (final input in ['held-touch', 'delayed-semantics']) {
+                final label = '$platform/$driver/$input';
+                final client = await openLegacyDockSession(
+                  tester,
+                  platform: platform,
+                  withSchedule: false,
+                );
+                final controls = tester
+                    .widget<QueueDock>(find.byType(QueueDock))
+                    .controls;
+                // Rev 13: still schedule: null, edit q1 text, paint 13.
+                client.state = client.state.merge({
+                  'revision': 13,
+                  'schedule': null,
+                });
+                client.queueItems = const [
+                  {
+                    'id': 'q1',
+                    'text': 'Edited first at 13',
+                    'status': 'pending',
+                  },
+                  {
+                    'id': 'q2',
+                    'text': 'Second queued item',
+                    'status': 'pending',
+                  },
+                ];
+                if (driver == 'ready') {
+                  client.ready();
+                } else {
+                  client.emitState();
+                  client.invalidateQueue();
+                }
+                await tester.idle();
+                await tester.pumpAndSettle();
+                expect(find.text('Edited first at 13'), findsOneWidget);
+
+                final semantics = tester.ensureSemantics();
+                try {
+                  final node13 = tester.getSemantics(dockResume);
+                  TestGesture? held;
+                  if (input == 'held-touch') {
+                    held = await tester.startGesture(
+                      tester.getCenter(dockResume),
+                    );
+                  }
+                  await tester.pump(const Duration(milliseconds: 30));
+
+                  // Rev 14: explicit clear & pause end (no intermediate frame).
+                  client.queueItems = const [];
+                  client.queuePaused = false;
+                  client.queueReason = null;
+                  client.state = client.state.merge({
+                    'revision': 14,
+                    'status': driver == 'state-running' ? 'running' : 'idle',
+                    'turnId': driver == 'state-running' ? 'turn-14' : null,
+                    'schedule': null,
+                  });
+                  if (driver == 'ready') {
+                    client.ready();
+                  } else {
+                    client.emitState();
+                    client.invalidateQueue();
+                  }
+                  await tester.idle();
+                  expect(controls.queuePauseEnded, isTrue, reason: label);
+
+                  // Rev 15: new batch with paused schedule; paint one 16ms frame.
+                  client.queueItems = const [
+                    {
+                      'id': 'q-new-1',
+                      'text': 'Brand new head 15',
+                      'status': 'pending',
+                    },
+                    {
+                      'id': 'q-new-2',
+                      'text': 'Brand new tail 15',
+                      'status': 'pending',
+                    },
+                  ];
+                  client.queuePaused = true;
+                  client.queueReason = 'cancelled';
+                  client.state = client.state.merge({
+                    'revision': 15,
+                    'status': 'idle',
+                    'turnId': null,
+                    'schedule': {
+                      'paused': true,
+                      'reason': 'cancelled',
+                      'revision': 3,
+                    },
+                  });
+                  if (driver == 'ready') {
+                    client.ready();
+                  } else {
+                    client.emitState();
+                    client.invalidateQueue();
+                  }
+                  await tester.idle();
+                  await tester.pump(const Duration(milliseconds: 16));
+                  expect(find.text('Brand new head 15'), findsOneWidget);
+                  expect(controls.queueFresh, isTrue, reason: label);
+
+                  final node15 = tester.getSemantics(dockResume);
+                  expect(
+                    node15.id,
+                    isNot(node13.id),
+                    reason: '$label: node ID must rotate across schedule switch',
+                  );
+
+                  if (input == 'held-touch') {
+                    await held!.up();
+                  } else {
+                    tester.binding.platformDispatcher.onSemanticsActionEvent!(
+                      SemanticsActionEvent(
+                        type: SemanticsAction.tap,
+                        viewId: tester.view.viewId,
+                        nodeId: node13.id,
+                      ),
+                    );
+                  }
+                  await tester.idle();
+                  await tester.pump(const Duration(milliseconds: 40));
+                  expect(
+                    client.dispatched,
+                    isEmpty,
+                    reason:
+                        '$label: old unscheduled action must not resume scheduled rev 15',
+                  );
+
+                  // Fresh action on painted rev 15 dispatches once.
+                  if (input == 'held-touch') {
+                    await tester.tap(dockResume);
+                  } else {
+                    tester.binding.platformDispatcher.onSemanticsActionEvent!(
+                      SemanticsActionEvent(
+                        type: SemanticsAction.tap,
+                        viewId: tester.view.viewId,
+                        nodeId: node15.id,
+                      ),
+                    );
+                  }
+                  await tester.idle();
+                  await tester.pump(const Duration(milliseconds: 40));
+                  expect(
+                    client.dispatched,
+                    [('queue-resume', 15, 'claude-code')],
+                    reason: '$label: fresh action on rev 15 dispatches once',
+                  );
+                } finally {
+                  semantics.dispose();
+                }
+              }
+            }
+
+            // 2) Direct unscheduled -> scheduled switch with swapped head (no clear).
+            for (final repaintAfter in [false, true]) {
+              final label = '$platform/direct-to-sched/$repaintAfter';
+              final client = await openLegacyDockSession(
+                tester,
+                platform: platform,
+                withSchedule: false,
+              );
+              final semantics = tester.ensureSemantics();
+              try {
+                final node12 = tester.getSemantics(dockResume);
+                final held = await tester.startGesture(
+                  tester.getCenter(dockResume),
+                );
+                await tester.pump(const Duration(milliseconds: 30));
+
+                client.queueItems = const [
+                  {
+                    'id': 'q2',
+                    'text': 'Second queued item',
+                    'status': 'pending',
+                  },
+                  {
+                    'id': 'q1',
+                    'text': 'First queued item',
+                    'status': 'pending',
+                  },
+                ];
+                client.state = client.state.merge({
+                  'revision': 14,
+                  'schedule': {
+                    'paused': true,
+                    'reason': 'cancelled',
+                    'revision': 3,
+                  },
+                });
+                client.emitState();
+                client.invalidateQueue();
+                await tester.idle();
+                if (repaintAfter) {
+                  await tester.pump(const Duration(milliseconds: 16));
+                  expect(
+                    tester.getSemantics(dockResume).id,
+                    isNot(node12.id),
+                    reason: label,
+                  );
+                }
+                await held.up();
+                await tester.idle();
+                await tester.pump(const Duration(milliseconds: 40));
+                expect(client.dispatched, isEmpty, reason: label);
+
+                await tester.tap(dockResume);
+                await tester.idle();
+                await tester.pump(const Duration(milliseconds: 40));
+                expect(
+                  client.dispatched,
+                  [('queue-resume', 14, 'claude-code')],
+                  reason: label,
+                );
+              } finally {
+                semantics.dispose();
+              }
+            }
+          } finally {
+            debugDefaultTargetPlatformOverride = null;
+          }
+        }
+      },
+    );
+
+    testWidgets(
+      'scheduled QueueDock losing schedule rejects stale action before and '
+      'after repaint when pending head changes or reread is in flight, while '
+      'equivalent schedule-cleared rereads stay seamless',
+      (tester) async {
+        for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+          debugDefaultTargetPlatformOverride = platform;
+          try {
+            // 1) Scheduled rev 12 [q1, q2] -> schedule: null rev 14 [q2, q1].
+            for (final input in ['held-touch', 'delayed-semantics']) {
+              for (final repaintAfter in [false, true]) {
+                final label =
+                    '$platform/sched-to-unsched/$input/${repaintAfter ? 'after' : 'before'}';
+                final client = await openLegacyDockSession(
+                  tester,
+                  platform: platform,
+                  withSchedule: true,
+                );
+                final controls = tester
+                    .widget<QueueDock>(find.byType(QueueDock))
+                    .controls;
+                expect(controls.schedule, isNotNull, reason: label);
+
+                final semantics = tester.ensureSemantics();
+                try {
+                  final node12 = tester.getSemantics(dockResume);
+                  TestGesture? held;
+                  if (input == 'held-touch') {
+                    held = await tester.startGesture(
+                      tester.getCenter(dockResume),
+                    );
+                  }
+                  await tester.pump(const Duration(milliseconds: 30));
+
+                  client.queueItems = const [
+                    {
+                      'id': 'q2',
+                      'text': 'Second queued item',
+                      'status': 'pending',
+                    },
+                    {
+                      'id': 'q1',
+                      'text': 'First queued item',
+                      'status': 'pending',
+                    },
+                  ];
+                  client.state = client.state.merge({
+                    'revision': 14,
+                    'schedule': null,
+                  });
+                  client.emitState();
+                  client.invalidateQueue();
+                  await tester.idle();
+                  expect(controls.schedule, isNull, reason: label);
+                  expect(controls.queueFresh, isTrue, reason: label);
+                  expect(controls.queueRevision, 14, reason: label);
+                  expect(controls.queue!.items.first.id, 'q2', reason: label);
+
+                  if (repaintAfter) {
+                    await tester.pump(const Duration(milliseconds: 16));
+                    expect(
+                      tester.getSemantics(dockResume).id,
+                      isNot(node12.id),
+                      reason: '$label: semantics ID must rotate after repaint',
+                    );
+                  }
+
+                  if (input == 'held-touch') {
+                    await held!.up();
+                  } else {
+                    tester.binding.platformDispatcher.onSemanticsActionEvent!(
+                      SemanticsActionEvent(
+                        type: SemanticsAction.tap,
+                        viewId: tester.view.viewId,
+                        nodeId: node12.id,
+                      ),
+                    );
+                  }
+                  await tester.idle();
+                  await tester.pump(const Duration(milliseconds: 16));
+                  await tester.pump(const Duration(milliseconds: 40));
+                  expect(
+                    client.dispatched,
+                    isEmpty,
+                    reason:
+                        '$label: stale scheduled action must not resume changed unscheduled queue',
+                  );
+
+                  final node14 = tester.getSemantics(dockResume);
+                  expect(node14.id, isNot(node12.id), reason: label);
+                  if (input == 'held-touch') {
+                    await tester.tap(dockResume);
+                  } else {
+                    tester.binding.platformDispatcher.onSemanticsActionEvent!(
+                      SemanticsActionEvent(
+                        type: SemanticsAction.tap,
+                        viewId: tester.view.viewId,
+                        nodeId: node14.id,
+                      ),
+                    );
+                  }
+                  await tester.idle();
+                  await tester.pump(const Duration(milliseconds: 40));
+                  expect(
+                    client.dispatched,
+                    [('queue-resume', 14, 'claude-code')],
+                    reason: '$label: fresh action on rev 14 dispatches once',
+                  );
+                } finally {
+                  semantics.dispose();
+                }
+              }
+            }
+
+            // 2) schedule cleared to null while queue reread is still in flight
+            //    (!queueFresh): old schedule closure must not dispatch before read finishes.
+            {
+              final label = '$platform/sched-to-unsched-inflight';
+              final client = await openLegacyDockSession(
+                tester,
+                platform: platform,
+                withSchedule: true,
+              );
+              final controls = tester
+                  .widget<QueueDock>(find.byType(QueueDock))
+                  .controls;
+              final pendingRead = Completer<SessionQueue>();
+              final held = await tester.startGesture(
+                tester.getCenter(dockResume),
+              );
+              await tester.pump(const Duration(milliseconds: 30));
+
+              client.onQueueOverride = () => pendingRead.future;
+              client.state = client.state.merge({
+                'revision': 14,
+                'schedule': null,
+              });
+              client.emitState();
+              client.invalidateQueue();
+              await tester.idle();
+              expect(controls.schedule, isNull, reason: label);
+              expect(controls.queueFresh, isFalse, reason: label);
+
+              await held.up();
+              await tester.idle();
+              expect(
+                client.dispatched,
+                isEmpty,
+                reason: '$label: must not dispatch while unscheduled reread is in flight',
+              );
+
+              pendingRead.complete(
+                SessionQueue.fromJson({
+                  'sessionId': testSession().id,
+                  'paused': true,
+                  'requiresResume': true,
+                  'reason': 'cancelled',
+                  'data': const [
+                    {
+                      'id': 'q2',
+                      'text': 'Second queued item',
+                      'status': 'pending',
+                    },
+                    {
+                      'id': 'q1',
+                      'text': 'First queued item',
+                      'status': 'pending',
+                    },
+                  ],
+                }),
+              );
+              await tester.idle();
+              await tester.pumpAndSettle();
+              expect(client.dispatched, isEmpty, reason: label);
+            }
+
+            // 3) Control: schedule cleared to null with EQUIVALENT [q1, q2]
+            //    keeps semantics ID and dispatches rev 14 both before and after repaint.
+            for (final repaintAfter in [false, true]) {
+              final label =
+                  '$platform/sched-to-unsched-equiv/${repaintAfter ? 'after' : 'before'}';
+              final client = await openLegacyDockSession(
+                tester,
+                platform: platform,
+                withSchedule: true,
+              );
+              final semantics = tester.ensureSemantics();
+              try {
+                final node12 = tester.getSemantics(dockResume);
+                final held = await tester.startGesture(
+                  tester.getCenter(dockResume),
+                );
+                await tester.pump(const Duration(milliseconds: 30));
+
+                client.state = client.state.merge({
+                  'revision': 14,
+                  'schedule': null,
+                });
+                client.emitState();
+                client.invalidateQueue();
+                await tester.idle();
+
+                if (repaintAfter) {
+                  await tester.pump(const Duration(milliseconds: 16));
+                  await tester.pump(const Duration(milliseconds: 40));
+                }
+                expect(
+                  tester.getSemantics(dockResume).id,
+                  node12.id,
+                  reason: '$label: equivalent schedule-cleared reread keeps node ID',
+                );
+
+                await held.up();
+                await tester.idle();
+                await tester.pump(const Duration(milliseconds: 40));
+                expect(
+                  client.dispatched,
+                  [('queue-resume', 14, 'claude-code')],
+                  reason: '$label: equivalent schedule-cleared reread dispatches rev 14',
                 );
               } finally {
                 semantics.dispose();

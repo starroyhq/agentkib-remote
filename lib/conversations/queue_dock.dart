@@ -141,13 +141,11 @@ class _QueueDockState extends State<QueueDock> {
     final VoidCallback? resumeCallback;
     if (!retry && showResume) {
       final displayed =
-          scheduleResume?.displayedGeneration ??
-          controls.legacyResumeGeneration;
+          scheduleResume?.displayedGeneration ?? controls.queuePauseGeneration;
       final sessionId = scheduleResume?.guardScope ?? controls.c.session.id;
       resumeDisplayedGeneration = displayed;
       resumeLiveGeneration =
-          scheduleResume?.liveGeneration ??
-          () => controls.legacyResumeGeneration;
+          scheduleResume?.liveGeneration ?? () => controls.queuePauseGeneration;
       resumeCallback = scheduleResume != null
           ? scheduleResume.onPressed
           : () => controls.resumeLegacyQueue(
