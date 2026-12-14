@@ -552,6 +552,21 @@ class AppScrollEdgeEffect extends StatefulWidget {
   State<AppScrollEdgeEffect> createState() => _AppScrollEdgeEffectState();
 }
 
+class _UserScrollAction extends ScrollAction {
+  _UserScrollAction({required this.onVerticalUserScroll});
+
+  final VoidCallback onVerticalUserScroll;
+
+  @override
+  void invoke(ScrollIntent intent, [BuildContext? context]) {
+    if (intent.direction == AxisDirection.up ||
+        intent.direction == AxisDirection.down) {
+      onVerticalUserScroll();
+    }
+    super.invoke(intent, context);
+  }
+}
+
 class _AppScrollEdgeEffectState extends State<AppScrollEdgeEffect> {
   bool _underTop = false;
   bool _listeningFocus = false;
@@ -559,6 +574,9 @@ class _AppScrollEdgeEffectState extends State<AppScrollEdgeEffect> {
   bool _revealPending = false;
   bool _jumpingForReveal = false;
   FocusNode? _userScrolledFocus;
+  late final _UserScrollAction _scrollAction = _UserScrollAction(
+    onVerticalUserScroll: _onUserScroll,
+  );
 
   bool get _hasOcclusion => widget.top > 0 || widget.bottom > 0;
 
@@ -765,6 +783,16 @@ class _AppScrollEdgeEffectState extends State<AppScrollEdgeEffect> {
     return false;
   }
 
+  Widget _wrapUserScrollObservers(Widget child) => Actions(
+    actions: <Type, Action<Intent>>{ScrollIntent: _scrollAction},
+    child: Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerSignal: _handlePointerSignal,
+      onPointerPanZoomStart: (_) => _onUserScroll(),
+      child: child,
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final content = LiquidGlassScrollEdgeEffect(
@@ -774,11 +802,8 @@ class _AppScrollEdgeEffectState extends State<AppScrollEdgeEffect> {
     );
     if (!_hasOcclusion) return content;
     if (widget.top <= 0) {
-      return Listener(
-        behavior: HitTestBehavior.translucent,
-        onPointerSignal: _handlePointerSignal,
-        onPointerPanZoomStart: (_) => _onUserScroll(),
-        child: NotificationListener<ScrollNotification>(
+      return _wrapUserScrollObservers(
+        NotificationListener<ScrollNotification>(
           onNotification: _handleScrollNotification,
           child: content,
         ),
@@ -794,11 +819,8 @@ class _AppScrollEdgeEffectState extends State<AppScrollEdgeEffect> {
             MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
         : const Duration(milliseconds: 180);
-    return Listener(
-      behavior: HitTestBehavior.translucent,
-      onPointerSignal: _handlePointerSignal,
-      onPointerPanZoomStart: (_) => _onUserScroll(),
-      child: NotificationListener<ScrollMetricsNotification>(
+    return _wrapUserScrollObservers(
+      NotificationListener<ScrollMetricsNotification>(
         onNotification: (notification) =>
             notification.depth == 0 ? _observe(notification.metrics) : false,
         child: NotificationListener<ScrollNotification>(

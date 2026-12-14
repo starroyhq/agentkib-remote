@@ -20,6 +20,7 @@ import 'package:agentkib_remote/ui/chrome.dart';
 import 'package:agentkib_remote/ui/file_rows.dart';
 import 'package:agentkib_remote/ui/inspector_header.dart';
 import 'package:agentkib_remote/ui/preview_parts.dart';
+import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -1797,6 +1798,199 @@ void main() {
       await tester.pumpAndSettle();
       controller.dispose();
       host.dispose();
+    },
+  );
+
+  testWidgets(
+    'keyboard PageUp, PageDown, and modifier-arrow scrolling lock current focus reveal across bottom bar growth until focus changes',
+    (tester) async {
+      bool focusMatchesText(String needle) {
+        final ctx = FocusManager.instance.primaryFocus?.context;
+        if (ctx == null) return false;
+        var matched = false;
+        void visit(Element el) {
+          if (matched) return;
+          final w = el.widget;
+          if (w is Text && w.data == needle) {
+            matched = true;
+            return;
+          }
+          el.visitChildren(visit);
+        }
+        (ctx as Element).visitChildren(visit);
+        return matched;
+      }
+
+      for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+        debugDefaultTargetPlatformOverride = platform;
+        try {
+          for (final opaque in [false, true]) {
+            for (final direction in ['pageDown', 'pageUp', 'modArrowDown']) {
+              final label = '$platform/${opaque ? 'opaque' : 'glass'}/$direction';
+              _setPhoneViewport(tester, size: const Size(390, 844));
+              late _ResourceClient client;
+              final host = HostRepository(
+                MemorySecrets(),
+                clientFactory: (connection, _, _) =>
+                    client = _ResourceClient(connection, count: 26),
+              );
+              await host.connect('https://resources.example.test');
+              final controller = ConversationController(host, testSession());
+              await controller.initialize();
+              client.ready();
+
+              final navKey = GlobalKey<NavigatorState>();
+              await tester.pumpWidget(
+                _app(
+                  Navigator(
+                    key: navKey,
+                    onGenerateRoute: (_) => MaterialPageRoute<void>(
+                      builder: (_) => const Scaffold(body: Text('Root')),
+                    ),
+                  ),
+                  textScale: 1.5,
+                  platform: platform,
+                  padding: const EdgeInsets.only(top: 59, bottom: 34),
+                  reduceTransparency: opaque,
+                ),
+              );
+              await tester.pumpAndSettle();
+              navKey.currentState!.push(
+                MaterialPageRoute<void>(
+                  builder: (_) => ResourcePicker(controller: controller),
+                ),
+              );
+              await tester.pumpAndSettle();
+
+              final startRow = direction == 'pageUp' ? 'File 16' : 'File 3';
+              var reachedStart = false;
+              for (var i = 0; i < 30; i++) {
+                await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+                await tester.pumpAndSettle();
+                if (focusMatchesText(startRow)) {
+                  reachedStart = true;
+                  break;
+                }
+              }
+              expect(reachedStart, isTrue, reason: '$label: reach $startRow');
+
+              final scrollable = tester.state<ScrollableState>(
+                find.byWidgetPredicate(
+                  (w) => w is Scrollable && w.axis == Axis.vertical,
+                ),
+              );
+              final position = scrollable.position;
+              final beforePage = position.pixels;
+
+              if (direction == 'modArrowDown') {
+                final mod = platform == TargetPlatform.iOS
+                    ? LogicalKeyboardKey.metaLeft
+                    : LogicalKeyboardKey.controlLeft;
+                await tester.sendKeyDownEvent(mod);
+                await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+                await tester.sendKeyUpEvent(mod);
+              } else {
+                await tester.sendKeyEvent(
+                  direction == 'pageDown'
+                      ? LogicalKeyboardKey.pageDown
+                      : LogicalKeyboardKey.pageUp,
+                );
+              }
+              await tester.pumpAndSettle();
+              final pagedPixels = position.pixels;
+              if (direction == 'pageDown') {
+                expect(
+                  pagedPixels,
+                  greaterThan(beforePage + 100),
+                  reason: '$label: PageDown should advance scroll',
+                );
+              } else if (direction == 'modArrowDown') {
+                expect(
+                  pagedPixels,
+                  greaterThan(beforePage + 10),
+                  reason: '$label: modifier+ArrowDown should advance scroll',
+                );
+              } else {
+                expect(
+                  pagedPixels,
+                  lessThan(beforePage - 100),
+                  reason: '$label: PageUp should scroll upward',
+                );
+              }
+
+              // Wait 2 seconds idle, then select a currently visible row
+              // (first selection grows SelectionBar while focus stays on startRow).
+              await tester.pump(const Duration(seconds: 2));
+              final pickKey = ValueKey(
+                direction == 'pageDown'
+                    ? 'resource-r16'
+                    : direction == 'modArrowDown'
+                    ? 'resource-r6'
+                    : 'resource-r5',
+              );
+              final pickFinder = find.byKey(pickKey);
+              expect(pickFinder, findsOneWidget, reason: label);
+              await tester.tap(pickFinder);
+              await tester.pumpAndSettle();
+
+              expect(
+                position.pixels,
+                closeTo(pagedPixels, 0.5),
+                reason:
+                    '$label: first selection after $direction must not jump back (paged=$pagedPixels, after=${position.pixels})',
+              );
+              final edge = tester.widget<AppScrollEdgeEffect>(
+                find.byType(AppScrollEdgeEffect),
+              );
+              final pickedRect = tester.getRect(pickFinder);
+              expect(
+                pickedRect.top,
+                greaterThanOrEqualTo(edge.top - 0.5),
+                reason: '$label: selected row must stay below top header',
+              );
+              expect(
+                pickedRect.bottom,
+                lessThanOrEqualTo(844 - edge.bottom + 0.5),
+                reason: '$label: selected row must stay above bottom bar',
+              );
+
+              // Moving focus via Tab / Shift+Tab restores normal reveal.
+              if (direction == 'pageUp') {
+                await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+                await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+                await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+              } else {
+                await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+              }
+              await tester.pumpAndSettle();
+              final nextFocusCtx = FocusManager.instance.primaryFocus?.context;
+              expect(nextFocusCtx, isNotNull, reason: label);
+              final nextBox = nextFocusCtx!.findRenderObject()! as RenderBox;
+              final nextRect = nextBox.localToGlobal(Offset.zero) & nextBox.size;
+              final edgeAfter = tester.widget<AppScrollEdgeEffect>(
+                find.byType(AppScrollEdgeEffect),
+              );
+              expect(
+                nextRect.top,
+                greaterThanOrEqualTo(edgeAfter.top - 0.5),
+                reason: '$label: next focus row clear of top bar ($nextRect)',
+              );
+              expect(
+                nextRect.bottom,
+                lessThanOrEqualTo(844 - edgeAfter.bottom + 0.5),
+                reason: '$label: next focus row clear of bottom bar ($nextRect)',
+              );
+
+              await tester.pumpWidget(const SizedBox.shrink());
+              await tester.pumpAndSettle();
+              controller.dispose();
+              host.dispose();
+            }
+          }
+        } finally {
+          debugDefaultTargetPlatformOverride = null;
+        }
+      }
     },
   );
 }
