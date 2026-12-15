@@ -1,6 +1,7 @@
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/account/account_repository.dart';
 import 'package:agentkib_remote/core/config.dart';
+import 'package:agentkib_remote/core/diagnostics.dart';
 import 'package:agentkib_remote/core/providers.dart';
 import 'package:agentkib_remote/core/strings.dart';
 import 'package:agentkib_remote/hosts/computers_screen.dart';
@@ -48,8 +49,11 @@ Future<(GoRouter, HostRepository, List<_PairClient>)> _mount(
   WidgetTester tester,
 ) async {
   final clients = <_PairClient>[];
+  final diagnostics = AppDiagnostics();
+  addTearDown(diagnostics.dispose);
   final host = HostRepository(
     MemorySecrets(),
+    diagnostics: diagnostics,
     clientFactory: (connection, _, _) {
       final client = _PairClient(connection);
       clients.add(client);

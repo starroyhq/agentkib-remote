@@ -185,7 +185,14 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                 Builder(
                   builder: (context) {
                     if (snapshot.hasError) {
-                      return ErrorNotice(snapshot.error!, retry: _refresh);
+                      return ErrorNotice(
+                        snapshot.error!,
+                        retry: _refresh,
+                        message: accountComputerDirectoryError(
+                          context,
+                          snapshot.error!,
+                        ),
+                      );
                     }
                     if (!account.hasDeviceDirectory && !snapshot.hasData) {
                       return const SizedBox.shrink();
@@ -215,23 +222,29 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                       header: header,
                       separatorIndent: ComputerRow.textInset,
                       children: [
-                        for (final device in items)
+                        for (final (device, revoked) in items.map(
+                          (device) => (
+                            device,
+                            device.revoked ||
+                                account.isDeviceRevocationConfirmed(device.id),
+                          ),
+                        ))
                           ComputerRow(
                             name: s.accountDeviceName(device),
-                            icon: device.revoked
+                            icon: revoked
                                 ? Icons.desktop_access_disabled_outlined
                                 : Icons.laptop_mac_outlined,
-                            tone: !device.revoked && device.online
+                            tone: !revoked && device.online
                                 ? StatusTone.completed
                                 : StatusTone.neutral,
-                            state: device.revoked
+                            state: revoked
                                 ? s.revoked
                                 : device.online
                                 ? s.online
                                 : s.offline,
                             detail: displayTime(context, device.lastSeenAt),
                             onTap:
-                                device.revoked ||
+                                revoked ||
                                     device.connectionUri == null ||
                                     host.busy
                                 ? null
@@ -239,7 +252,7 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                                     device.connectionUri.toString(),
                                     identity: identity,
                                   ),
-                            trailing: device.revoked
+                            trailing: revoked
                                 ? null
                                 : Builder(
                                     builder: (anchor) => IconButton(
@@ -326,25 +339,12 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                                                   !identity.valid) {
                                                 return;
                                               }
-                                              final result = await perform(
+                                              await revokeVerifiedAccountComputer(
                                                 context,
-                                                () => account.mutate(
-                                                  '/v1/account/devices/${Uri.encodeComponent(device.id)}',
-                                                  {},
-                                                  'DELETE',
-                                                ),
+                                                identity,
+                                                host,
+                                                device,
                                               );
-                                              if (result != null &&
-                                                  identity.valid &&
-                                                  device.connectionUri !=
-                                                      null) {
-                                                await host
-                                                    .clearComputerSnapshot(
-                                                      device
-                                                          .connectionUri!
-                                                          .origin,
-                                                    );
-                                              }
                                               if (mounted && identity.valid) {
                                                 await _refresh();
                                               }

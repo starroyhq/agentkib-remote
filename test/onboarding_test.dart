@@ -4,6 +4,7 @@ import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/account/account_repository.dart';
 import 'package:agentkib_remote/conversations/catalog_screen.dart';
 import 'package:agentkib_remote/core/config.dart';
+import 'package:agentkib_remote/core/diagnostics.dart';
 import 'package:agentkib_remote/core/providers.dart';
 import 'package:agentkib_remote/history/history_search_screen.dart';
 import 'package:agentkib_remote/hosts/computers_screen.dart';
@@ -157,8 +158,11 @@ Future<void> _pair(WidgetTester tester) async {
 
 Future<(HostRepository, _PairClient)> _pairHost() async {
   late _PairClient client;
+  final diagnostics = AppDiagnostics();
+  addTearDown(diagnostics.dispose);
   final host = HostRepository(
     MemorySecrets(),
+    diagnostics: diagnostics,
     clientFactory: (connection, _, _) => client = _PairClient(connection),
   );
   await host.connect('https://synthetic.example.test');

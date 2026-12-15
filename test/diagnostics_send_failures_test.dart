@@ -14,6 +14,19 @@ final _start = DateTime.utc(2026, 12, 5, 12);
 List<Object?> _exportedFailures(AppDiagnostics log) =>
     (jsonDecode(log.exportJson()) as Map)['sendFailureEvents'] as List? ?? [];
 
+void _expectRenumberedFailures(List stored, List exported) {
+  List withoutComputer(List rows) => [
+    for (final row in rows) Map.of(row as Map)..remove('computer'),
+  ];
+  expect(withoutComputer(exported), withoutComputer(stored));
+  final storedNumbers = stored.map((row) => (row as Map)['computer']).toSet();
+  final exportedNumbers = exported
+      .map((row) => (row as Map)['computer'])
+      .toSet();
+  expect(exportedNumbers.single, matches(r'^computer-[0-9a-f]{16}$'));
+  expect(exportedNumbers.single, isNot(isIn(storedNumbers)));
+}
+
 void _recordFailure(AppDiagnostics log) => log.recordError(
   const ApiException(
     'stale_state',
@@ -84,7 +97,10 @@ void main() {
       final saved = store.getString(_failuresKey)!;
       expect(saved, isNot(contains('private')));
       expect(saved, contains('send-admission-revision-unavailable'));
-      expect(jsonDecode(saved), _exportedFailures(log));
+      _expectRenumberedFailures(
+        jsonDecode(saved) as List,
+        _exportedFailures(log),
+      );
       expect(
         _exportedFailures(
           log,
@@ -129,7 +145,7 @@ void main() {
       expect(bytes + firstBytes, greaterThan(_limit));
       expect(saved.first['at'], isNot(_start.toIso8601String()));
       expect(saved.last['at'], now.toIso8601String());
-      expect(_exportedFailures(log), saved);
+      _expectRenumberedFailures(saved, _exportedFailures(log));
     },
   );
 
