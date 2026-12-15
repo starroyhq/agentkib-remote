@@ -112,7 +112,12 @@ final class GlassInteractionUITests: XCTestCase {
     requireHittable(field)
     field.tap()
     app.waitForInputKeyboard()
-    field.typeText("Acceptance session")
+    let sessionName = "Acceptance session"
+    field.typeText(sessionName)
+    // A cold simulator can report that typing finished before Flutter receives the value.
+    app.waitForPageState("The full session name must arrive before submitting", timeout: AppPageWait.coldStart) {
+      field.exists && (field.value as? String) == sessionName
+    }
     // The solid sheet gives its action wrapper the identifier and its button the label.
     let action = app.descendants(matching: .any).matching(identifier: "input-confirm").firstMatch
     XCTAssertTrue(action.waitForExistence(timeout: 10))
@@ -124,7 +129,7 @@ final class GlassInteractionUITests: XCTestCase {
     XCTAssertLessThanOrEqual(confirm.frame.maxY, visibleAppFrame().maxY,
                              "The pinned submit action must remain above the keyboard")
     tapVisible(confirm)
-    expectText("Input: Acceptance session")
+    expectText("Input: \(sessionName)")
     XCTAssertTrue(action.waitForNonExistence(timeout: 10))
     XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10))
     for appearance in ["light", "dark"] {
