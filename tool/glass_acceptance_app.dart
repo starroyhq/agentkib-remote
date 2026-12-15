@@ -1,6 +1,7 @@
 // Dedicated system-input acceptance host. Never imported by lib/main.dart.
 // Compile with the dev flavor in Debug; all state is synthetic and in memory.
 import 'package:agentkib_remote/ui/common.dart';
+import 'package:agentkib_remote/ui/duo_layout.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
@@ -70,9 +71,11 @@ class _GlassAcceptanceAppState extends State<GlassAcceptanceApp> {
     theme: _theme(Brightness.light),
     darkTheme: _theme(Brightness.dark),
     themeMode: _dark ? ThemeMode.dark : ThemeMode.light,
-    builder: (context, child) => LiquidGlassAppearance(
-      mode: _dark ? ThemeMode.dark : ThemeMode.light,
-      child: LiquidGlassTheme(child: child!),
+    builder: (context, child) => NonNegativeViewInsets(
+      child: LiquidGlassAppearance(
+        mode: _dark ? ThemeMode.dark : ThemeMode.light,
+        child: LiquidGlassTheme(child: child!),
+      ),
     ),
     home: _AcceptanceHome(
       dark: _dark,

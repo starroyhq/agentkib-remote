@@ -573,21 +573,24 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
       darkTheme: buildAppTheme(Brightness.dark, opaque: opaque),
       highContrastTheme: buildHighContrastAppTheme(Brightness.light),
       highContrastDarkTheme: buildHighContrastAppTheme(Brightness.dark),
-      builder: (context, child) => LiquidGlassWindowGeometryScope(
-        child: LiquidGlassAppearance(
-          mode: preferences.theme,
-          child: LiquidGlassTheme(
-            data: LiquidGlassThemeData(
-              // The native tab bar keeps its UIKit interaction but needs the
-              // merged flag to put an opaque surface behind it.
-              reduceTransparency: opaque || MediaQuery.highContrastOf(context),
-              reduceMotion:
-                  preferences.reduceMotion ||
-                  MediaQuery.disableAnimationsOf(context),
-            ),
-            child: AccountComputerNames(
-              account: ref.read(accountProvider),
-              child: child!,
+      builder: (context, child) => NonNegativeViewInsets(
+        child: LiquidGlassWindowGeometryScope(
+          child: LiquidGlassAppearance(
+            mode: preferences.theme,
+            child: LiquidGlassTheme(
+              data: LiquidGlassThemeData(
+                // The native tab bar keeps its UIKit interaction but needs the
+                // merged flag to put an opaque surface behind it.
+                reduceTransparency:
+                    opaque || MediaQuery.highContrastOf(context),
+                reduceMotion:
+                    preferences.reduceMotion ||
+                    MediaQuery.disableAnimationsOf(context),
+              ),
+              child: AccountComputerNames(
+                account: ref.read(accountProvider),
+                child: child!,
+              ),
             ),
           ),
         ),
