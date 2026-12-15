@@ -35,6 +35,20 @@ import Network
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "AgentKibBuildInfo") {
+      FlutterMethodChannel(
+        name: "ai.agentkib.remote/build-info", binaryMessenger: registrar.messenger()
+      ).setMethodCallHandler { call, result in
+        guard call.method == "read" else {
+          result(FlutterMethodNotImplemented)
+          return
+        }
+        result([
+          "appVersion": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
+          "buildNumber": Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "",
+        ])
+      }
+    }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "AgentKibNetwork") {
       let channel = FlutterEventChannel(
         name: "ai.agentkib.remote/network", binaryMessenger: registrar.messenger())

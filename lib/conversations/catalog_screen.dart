@@ -31,6 +31,8 @@ import 'session_row_menu.dart';
 export 'new_conversation_screen.dart'
     show canCreateConversation, createConversation;
 
+typedef _CatalogSourceNotice = ({String message, ReasonActionKind? action});
+
 /// The conversations of the current computer: active or archived, by
 /// agent, grouped by workspace with a way into each workspace's files.
 /// Searching lives on the tab bar.
@@ -110,63 +112,84 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
     );
   }
 
-  Widget? _catalogSourceNotice(
-    BuildContext context,
-    HostRepository host,
-    ConversationCatalog? catalog,
-  ) {
-    if (catalog == null || host.catalogIsCached || host.catalogIsStale) {
-      return null;
+  ({Map<String, _CatalogSourceNotice> byAgent, bool hasCoverageGap})
+  _catalogSourceNotices(HostRepository host, ConversationCatalog catalog) {
+    if (!_canUseComputer(host) ||
+        host.catalogIsCached ||
+        host.catalogReadError != null) {
+      return (byAgent: const {}, hasCoverageGap: false);
     }
-    final issues = catalog.sourceIssues
-        .where(
-          (issue) =>
-              host.access?.disabledProviderIds.contains(issue.agent) != true,
-        )
-        .toList();
-    final reasons = [for (final issue in issues) ...issue.reasons];
-    if (reasons.isEmpty &&
-        (catalog.complete != false ||
-            (host.hasUsableCatalog && catalog.hasOnlyScanProgress) ||
-            (issues.isEmpty && catalog.sourceIssues.isNotEmpty))) {
-      return null;
+    final disabled = host.access?.disabledProviderIds ?? const <String>{};
+    final attributed = <(String, String)>{};
+    final reasonsByAgent = <String, Set<String>>{};
+    for (final issue in catalog.sourceIssues) {
+      if (issue.agent.isEmpty || disabled.contains(issue.agent)) continue;
+      attributed.add((issue.workspaceId, issue.agent));
+      (reasonsByAgent[issue.agent] ??= {}).addAll(issue.reasons);
     }
-    final s = context.strings;
+
+    // The host scopes both fields to the pairing. Match the workspace as well
+    // as the provider so a known failure cannot hide a separate coverage gap.
+    final hasCoverageGap =
+        catalog.complete == false &&
+        (catalog.json['incompleteSources'] is! List ||
+            catalog.incompleteSources.any(
+              (source) =>
+                  !disabled.contains(source.agent) &&
+                  !attributed.contains((source.workspaceId, source.agent)) &&
+                  (!source.progressOnly || !host.hasUsableCatalog),
+            ));
     final locale = Localizations.localeOf(context);
-    final resolvedList = reasons.isEmpty
-        ? [
-            resolveReasonCode(
-              const ApiException('source-partial'),
-              locale,
-              scope: ReasonScope.catalog,
-            ),
-          ]
-        : [
-            for (final code in reasons.toSet())
-              resolveReasonCode(
-                ApiException(code),
-                locale,
-                scope: ReasonScope.catalog,
-              ),
-          ];
-    final phrases = {for (final item in resolvedList) item.phrase}.toList();
-    final actionable = resolvedList.cast<ResolvedReason?>().firstWhere(
-      (item) =>
-          item!.action == ReasonActionKind.retry ||
-          item.action == ReasonActionKind.refresh,
-      orElse: () => null,
-    );
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: ErrorNotice(
-        reasons.isEmpty ? 'source-partial' : reasons.first,
-        key: const ValueKey('catalog-source-issues'),
-        message: phrases.join(' · '),
-        actionLabel: actionable == null
-            ? null
-            : reasonActionLabel(actionable.action, s),
-        retry: actionable == null ? null : () => _refreshCatalog(host),
-      ),
+    final fallback = resolveReasonCode(
+      'source-unavailable',
+      locale,
+      scope: ReasonScope.catalog,
+    ).phrase;
+    final byAgent = <String, _CatalogSourceNotice>{};
+    for (final MapEntry(key: name, value: codes) in reasonsByAgent.entries) {
+      final messages = <String>{};
+      ReasonActionKind? action;
+      for (final code in codes) {
+        final reason = resolveReasonCode(
+          code,
+          locale,
+          scope: ReasonScope.catalog,
+        );
+        messages.add(reason.recognized ? reason.phrase : fallback);
+        if (reason.action == ReasonActionKind.retry ||
+            reason.action == ReasonActionKind.refresh) {
+          action ??= reason.action;
+        }
+      }
+      byAgent[name] = (message: messages.join(' · '), action: action);
+    }
+    return (byAgent: byAgent, hasCoverageGap: hasCoverageGap);
+  }
+
+  Widget _catalogCoverageNotice(HostRepository host) => ErrorNotice(
+    'source-partial',
+    key: const ValueKey('catalog-source-issues'),
+    message: resolveReasonCode(
+      'source-partial',
+      Localizations.localeOf(context),
+      scope: ReasonScope.catalog,
+    ).phrase,
+    retry: host.busy ? null : () => _refreshCatalog(host),
+  );
+
+  Widget _catalogSourceNotice(
+    HostRepository host,
+    _CatalogSourceNotice notice,
+  ) {
+    final action = notice.action;
+    return ErrorNotice(
+      'source-unavailable',
+      key: ValueKey('catalog-source-issue:$agent'),
+      message: notice.message,
+      actionLabel: action == null
+          ? null
+          : reasonActionLabel(action, context.strings),
+      retry: action == null || host.busy ? null : () => _refreshCatalog(host),
     );
   }
 
@@ -211,7 +234,10 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
     if (choice != null && mounted) handleComputerChoice(choice);
   }
 
-  Future<void> _pickAgent(List<String> agents) async {
+  Future<void> _pickAgent(
+    List<String> agents,
+    Map<String, _CatalogSourceNotice> sourceNotices,
+  ) async {
     final s = context.strings;
     final chosen = await showLiquidGlassMenu<String>(
       context: context,
@@ -223,6 +249,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
           LiquidGlassMenuItem<String>(
             value: name,
             label: name.isEmpty ? s.allAgents : agentName(name),
+            subtitle: sourceNotices[name]?.message,
             selected: agent == name,
           ),
       ],
@@ -239,6 +266,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
     HostRepository host, {
     required bool live,
     List<String> agents = const [],
+    Map<String, _CatalogSourceNotice> sourceNotices = const {},
     LiquidGlassAction? foldAll,
   }) {
     final s = context.strings;
@@ -261,7 +289,9 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
         : null;
     final agentFilter =
         agents.isEmpty ||
-            (host.access?.disabledProviderIds.isNotEmpty == true &&
+            (agent.isEmpty &&
+                sourceNotices.isEmpty &&
+                host.access?.disabledProviderIds.isNotEmpty == true &&
                 agents.length < 2)
         ? null
         : LiquidGlassAction(
@@ -271,7 +301,7 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                 ? 'line.3.horizontal.decrease'
                 : 'line.3.horizontal.decrease.circle.fill',
             label: agent.isEmpty ? s.allAgents : agentName(agent),
-            onPressed: () => _pickAgent(agents),
+            onPressed: () => _pickAgent(agents, sourceNotices),
           );
     return AppLargeTitle(
       archive == 'archived' ? s.archived : s.sessions,
@@ -378,9 +408,10 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
         ],
       );
     }
-    final catalog = host.catalog;
+    final catalog = host.catalog!;
+    final sources = _catalogSourceNotices(host, catalog);
     // 删除成功后行被乐观地排除；刷新前不再出现在目录里。
-    final visibleSessions = (catalog?.sessions ?? [])
+    final visibleSessions = catalog.sessions
         .where(
           (item) => isSessionVisible(item) && !host.isSessionExcluded(item.id),
         )
@@ -394,15 +425,14 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
             a.updatedAt ?? DateTime(1970),
           ),
         );
-    final agents =
-        visibleSessions
-            .map((v) => v.agent)
-            .where((v) => v.isNotEmpty)
-            .toSet()
-            .toList()
-          ..sort();
+    final agents = {
+      for (final item in visibleSessions)
+        if (item.agent.isNotEmpty) item.agent,
+      ...sources.byAgent.keys,
+      if (agent.isNotEmpty) agent,
+    }.toList()..sort();
     final workspaces = {
-      for (final v in catalog?.workspaces ?? <WorkspaceSummary>[]) v.id: v,
+      for (final v in catalog.workspaces ?? <WorkspaceSummary>[]) v.id: v,
     };
     // 为 workspace_id 不在目录里的会话合成占位工作区（不丢会话）；旧 host 无
     // workspaces 时整体退化为按 id 平铺。groupSessions 据此做 worktree 感知归组。
@@ -462,7 +492,13 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
           SliverToBoxAdapter(
-            child: _header(host, live: live, agents: agents, foldAll: foldAll),
+            child: _header(
+              host,
+              live: live,
+              agents: agents,
+              sourceNotices: sources.byAgent,
+              foldAll: foldAll,
+            ),
           ),
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
@@ -474,12 +510,14 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                   ),
                 if (host.catalogReadError != null)
                   _catalogReadNotice(host)
-                else if (live)
-                  ?_catalogSourceNotice(context, host, catalog),
+                else if (sources.hasCoverageGap)
+                  _catalogCoverageNotice(host),
                 _CatalogFilters(
                   archive: archive,
                   onArchive: (value) => setState(() => archive = value),
                 ),
+                if (sources.byAgent[agent] case final notice?)
+                  _catalogSourceNotice(host, notice),
               ],
             ),
           ),
@@ -648,10 +686,8 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
                                 expanded: showAll,
                                 waiting: hiddenWaiting,
                                 running: hiddenRunning,
-                                onToggle: () => expansion.toggle(
-                                  expansionScope,
-                                  group.id,
-                                ),
+                                onToggle: () =>
+                                    expansion.toggle(expansionScope, group.id),
                               ),
                           ],
                         ),

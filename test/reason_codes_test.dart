@@ -208,12 +208,7 @@ void main() {
           'Invalid search criteria',
         ),
         // D09 catalog / general busy
-        (
-          'operation_busy',
-          ReasonActionKind.retry,
-          '暂时繁忙',
-          'Temporarily busy',
-        ),
+        ('operation_busy', ReasonActionKind.retry, '暂时繁忙', 'Temporarily busy'),
         (
           'rate_limited',
           ReasonActionKind.retry,
@@ -370,7 +365,8 @@ void main() {
       late FakeHostClient client;
       final host = HostRepository(
         MemorySecrets(),
-        clientFactory: (connection, _, _) => client = FakeHostClient(connection),
+        clientFactory: (connection, _, _) =>
+            client = FakeHostClient(connection),
       );
       addTearDown(host.dispose);
       await host.connect('https://synthetic.example.test');
@@ -404,12 +400,16 @@ void main() {
       late FakeHostClient client;
       final host = HostRepository(
         MemorySecrets(),
-        clientFactory: (connection, _, _) => client = FakeHostClient(connection),
+        clientFactory: (connection, _, _) =>
+            client = FakeHostClient(connection),
       );
       addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
       await host.connect('https://synthetic.example.test');
       host.catalog = ConversationCatalog.fromJson({
         'complete': false,
+        'incompleteSources': [
+          {'workspaceId': 'w1', 'agent': 'devin'},
+        ],
         'sourceIssues': [
           {
             'workspaceId': 'w1',
@@ -473,7 +473,17 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final sourceNotice = find.byKey(const ValueKey('catalog-source-issues'));
+      expect(find.byKey(const ValueKey('catalog-source-issues')), findsNothing);
+      expect(find.text('Devin 会话来源正忙'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('catalog-agent')));
+      await tester.pumpAndSettle();
+      expect(find.text('Devin 会话来源正忙'), findsOneWidget);
+      expect(find.text('Antigravity'), findsNothing);
+      await tester.tap(find.text('Devin').last);
+      await tester.pumpAndSettle();
+      final sourceNotice = find.byKey(
+        const ValueKey('catalog-source-issue:devin'),
+      );
       expect(sourceNotice, findsOneWidget);
       expect(find.text('Devin 会话来源正忙'), findsOneWidget);
       expect(find.text('重试'), findsOneWidget);
@@ -483,7 +493,8 @@ void main() {
       // Verify DSH cached-history warning renders on ConversationScreen (D08).
       final dshHost = HostRepository(
         MemorySecrets(),
-        clientFactory: (connection, _, _) => client = FakeHostClient(connection),
+        clientFactory: (connection, _, _) =>
+            client = FakeHostClient(connection),
       );
       await dshHost.connect('https://synthetic.example.test');
       client.page = ConversationEventPage.fromJson({

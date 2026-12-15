@@ -73,6 +73,66 @@ Future<void> pumpDiagnostics(
 );
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const buildInfoChannel = MethodChannel('ai.agentkib.remote/build-info');
+
+  test(
+    'diagnostic export uses the actual installed version and build',
+    () async {
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(buildInfoChannel, (call) async {
+        expect(call.method, 'read');
+        return {'appVersion': '1.0.0', 'buildNumber': '21'};
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(buildInfoChannel, null),
+      );
+      final log = AppDiagnostics(
+        buildInfo: DiagnosticBuildInfo(
+          appVersion: '0.9.0',
+          buildNumber: '12',
+          appSha: 'a' * 40,
+          system: DiagnosticSystem.ios,
+        ),
+      );
+      addTearDown(log.dispose);
+      await log.readInstalledBuildInfo();
+
+      final build = (jsonDecode(log.exportJson()) as Map)['build'] as Map;
+      expect(build['appVersion'], '1.0.0');
+      expect(build['buildNumber'], '21');
+      expect(build['appSha'], 'a' * 40);
+      expect(build['system'], 'ios');
+    },
+  );
+
+  test(
+    'invalid or unavailable package metadata keeps the validated fallback',
+    () async {
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(buildInfoChannel, null),
+      );
+      final log = AppDiagnostics(
+        buildInfo: DiagnosticBuildInfo(appVersion: '1.0.0', buildNumber: '12'),
+      );
+      addTearDown(log.dispose);
+      await log.readInstalledBuildInfo();
+      expect(log.buildInfo.appVersion, '1.0.0');
+      expect(log.buildInfo.buildNumber, '12');
+
+      messenger.setMockMethodCallHandler(buildInfoChannel, (_) async {
+        return {'appVersion': '/private/fixture/path', 'buildNumber': '21'};
+      });
+      await log.readInstalledBuildInfo();
+      expect(log.buildInfo.appVersion, '1.0.0');
+      expect(log.buildInfo.buildNumber, '21');
+      expect(log.exportJson(), isNot(contains('/private/fixture/path')));
+    },
+  );
+
   testWidgets('preview and clear work with only retained send failures', (
     tester,
   ) async {

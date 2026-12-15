@@ -165,7 +165,7 @@ void main() {
         },
       ],
     });
-    expect(sourceNotice, findsOneWidget);
+    expect(sourceNotice, findsNothing);
     await refresh({'complete': false});
     expect(sourceNotice, findsOneWidget);
     await refresh({
@@ -178,6 +178,121 @@ void main() {
     await refresh({'complete': true});
     expect(sourceNotice, findsNothing);
   });
+
+  testWidgets('an AGY issue stays in its filter even when AGY has no rows', (
+    tester,
+  ) async {
+    final host = await _mount(
+      tester,
+      [_session('Current Codex conversation')],
+      providers: {'devin': 'session-unavailable'},
+      coverage: const {
+        'complete': false,
+        'incompleteSources': [
+          {'workspaceId': 'public', 'agent': 'antigravity'},
+        ],
+        'sourceIssues': [
+          {
+            'workspaceId': 'public',
+            'agent': 'antigravity',
+            'reasons': ['antigravity-acp-list'],
+          },
+        ],
+      },
+    );
+    final agyNotice = find.byKey(
+      const ValueKey('catalog-source-issue:antigravity'),
+    );
+    final status = find.text('Conversation source temporarily unavailable');
+
+    expect(sourceNotice, findsNothing);
+    expect(status, findsNothing);
+    expect(find.text('Current Codex conversation'), findsOneWidget);
+    await _openAgents(tester);
+    expect(status, findsOneWidget);
+    expect(find.text('Antigravity'), findsOneWidget);
+    await tester.tap(find.text('Codex').last);
+    await tester.pumpAndSettle();
+    expect(status, findsNothing);
+    expect(find.text('Current Codex conversation'), findsOneWidget);
+
+    await _openAgents(tester);
+    await tester.tap(find.text('Antigravity').last);
+    await tester.pumpAndSettle();
+    expect(sourceNotice, findsNothing);
+    expect(agyNotice, findsOneWidget);
+    expect(status, findsOneWidget);
+
+    (host.client! as _CatalogClient).coverage = const {
+      'complete': true,
+      'incompleteSources': [],
+    };
+    await tester.tap(
+      find.descendant(of: agyNotice, matching: find.text('Retry')),
+    );
+    await tester.pumpAndSettle();
+    expect(agyNotice, findsNothing);
+    expect(host.catalog?.complete, true);
+    await _openAgents(tester);
+    await tester.tap(find.text('All agents').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Current Codex conversation'), findsOneWidget);
+  });
+
+  testWidgets(
+    'attribution matches workspace and agent, keeping mixed notices',
+    (tester) async {
+      final host = await _mount(
+        tester,
+        [_session('Current conversation')],
+        coverage: const {
+          'complete': false,
+          'incompleteSources': [
+            {'workspaceId': 'public', 'agent': 'devin'},
+            {'workspaceId': 'internal', 'agent': 'devin'},
+          ],
+          'sourceIssues': [
+            {
+              'workspaceId': 'internal',
+              'agent': 'devin',
+              'reasons': ['devin-source-busy'],
+            },
+          ],
+        },
+      );
+      final devinNotice = find.byKey(
+        const ValueKey('catalog-source-issue:devin'),
+      );
+      expect(sourceNotice, findsOneWidget);
+      expect(find.text('Some conversations could not be read'), findsOneWidget);
+      expect(find.text('Devin conversation source busy'), findsNothing);
+
+      await _openAgents(tester);
+      await tester.tap(find.text('Devin').last);
+      await tester.pumpAndSettle();
+      expect(sourceNotice, findsOneWidget);
+      expect(devinNotice, findsOneWidget);
+      expect(find.text('Devin conversation source busy'), findsOneWidget);
+
+      final client = host.client! as _CatalogClient;
+      final issues = client.coverage['sourceIssues'];
+      client.coverage = {'complete': false, 'sourceIssues': issues};
+      await host.refresh();
+      await tester.pumpAndSettle();
+      expect(sourceNotice, findsOneWidget);
+      expect(devinNotice, findsOneWidget);
+
+      client.coverage = {
+        'complete': true,
+        'incompleteSources': [],
+        'sourceIssues': issues,
+      };
+      await host.refresh();
+      await tester.pumpAndSettle();
+      expect(sourceNotice, findsNothing);
+      expect(devinNotice, findsOneWidget);
+    },
+  );
 
   testWidgets('an initially partial empty directory still shows its notice', (
     tester,
