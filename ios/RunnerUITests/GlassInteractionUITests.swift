@@ -10,7 +10,7 @@ final class GlassInteractionUITests: XCTestCase {
     app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
     app.launch()
     expectText("Renderer: native", timeout: 30)
-    XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 10), "An actual UIKit tab bar is required")
+    app.waitForVisibleNativeTab("Controls", timeout: AppPageWait.coldStart)
     expectThemeBusinessLabel()
     capture("Native host initial state")
   }
@@ -414,13 +414,15 @@ final class GlassInteractionUITests: XCTestCase {
 
   private func selectTab(_ title: String) {
     let item = app.tabBars.buttons[title].firstMatch
-    requireHittable(item)
+    let ready = app.waitForPageState("The native \(title) tab must be hittable", timeout: AppPageWait.nativeTabTarget) {
+      item.isHittable
+    }
+    guard ready else { return }
     item.tap()
     expectTab(title)
   }
 
   private func expectTab(_ title: String) {
-    let item = app.tabBars.buttons[title].firstMatch
     // Check UIKit selection and Flutter content independently. Merely tapping
     // away and back can pass while a lost navigation callback leaves the old
     // platform view mounted throughout.
@@ -429,11 +431,9 @@ final class GlassInteractionUITests: XCTestCase {
       XCTFail("Unknown acceptance tab: \(title)")
       return
     }
-    let arrived = NSPredicate { [self] _, _ in
-      item.exists && item.isSelected && textStarting(prefix).exists
+    app.waitForPageSnapshot("Tab selection and content did not both change to \(title)") { page in
+      page.nativeTab(title)?.isSelected == true && page.containsLabel(startingWith: prefix)
     }
-    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: arrived, object: nil)], timeout: 15), .completed,
-                   "Tab selection and content did not both change to \(title)")
   }
 
   private func requireHittable(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
@@ -642,7 +642,7 @@ final class RemotePageUITests: XCTestCase {
     continueAfterFailure = false
     app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
     app.launch()
-    ready(app.tabBars.buttons["首页"].firstMatch, timeout: AppPageWait.coldStart)
+    app.waitForVisibleNativeTab("首页", timeout: AppPageWait.coldStart)
     record("Actual App inbox page")
   }
 
@@ -652,24 +652,25 @@ final class RemotePageUITests: XCTestCase {
   }
 
   func testCatalogAttachmentDraftThemeAndReturn() throws {
-    let create = app.buttons["catalog-create"].firstMatch
-    let home = app.buttons["home-create"].firstMatch
-    let account = app.buttons["登录 / 注册"].firstMatch
-    try app.openFirstTab("会话", from: "首页", marker: home, destination: create)
+    let catalogCreate = "catalog-create"
+    let homeCreate = "home-create"
+    let signIn = "登录 / 注册"
+    let create = app.buttons[catalogCreate].firstMatch
+    try app.openFirstTab("会话", from: "首页", marker: app.buttons[homeCreate].firstMatch, destination: create)
     touch(create)
     // The full-screen composer exposes an Agent button and its selected value separately.
     let agent = app.buttons["create-agent"].firstMatch
     let codex = app.staticTexts["Codex"].firstMatch
     app.waitForPageState("The enabled Agent control must announce Agent and contain its selected Codex value") { [self] in
-      guard let agentFrame = app.visiblePageFrame(of: agent), agent.isEnabled,
-            agent.label == "Agent", codex.exists else { return false }
-      let frame = codex.frame
+      guard let control = try? agent.snapshot(), control.isEnabled, control.label == "Agent",
+            let agentFrame = app.visiblePageFrame(of: control),
+            let frame = try? codex.snapshot().frame else { return false }
       return !frame.isEmpty && agentFrame.contains(frame.insetBy(dx: 1, dy: 1))
     }
     tap("返回")
     XCTAssertTrue(agent.waitForNonExistence(timeout: AppPageWait.transition), "The Agent control must leave with the composer")
     ready(create)
-    ready(app.tabBars.buttons["我的"].firstMatch)
+    app.waitForVisibleNativeTab("我的")
     openConversation()
     tap("添加附件")
     ready(app.buttons["照片"].firstMatch)
@@ -684,25 +685,25 @@ final class RemotePageUITests: XCTestCase {
     dismissMenu("照片")
     expectDraft("Remote page draft")
     tap("返回")
-    tab("我的", showing: account)
+    tab("我的", showing: signIn)
     chooseAppearance("浅色")
     record("Actual App light account page")
-    tab("会话", showing: create)
+    tab("会话", showing: catalogCreate)
     openConversation()
     expectDraft("Remote page draft")
     tap("添加附件")
     ready(app.buttons["照片"].firstMatch)
     dismissMenu("照片")
     tap("返回")
-    tab("我的", showing: account)
+    tab("我的", showing: signIn)
     chooseAppearance("深色")
-    tab("会话", showing: create)
+    tab("会话", showing: catalogCreate)
     openConversation()
     expectDraft("Remote page draft")
     record("Actual App dark conversation and retained draft")
     tap("返回")
-    tab("首页", showing: home)
-    ready(app.tabBars.buttons["会话"].firstMatch)
+    tab("首页", showing: homeCreate)
+    app.waitForVisibleNativeTab("会话")
     record("Actual App restored native tabs")
   }
 
@@ -711,10 +712,10 @@ final class RemotePageUITests: XCTestCase {
     let appearance = app.buttons[label].firstMatch
     touch(appearance)
     app.waitForPageState("The requested App appearance must be applied: \(label)") {
-      appearance.exists && appearance.isSelected
+      (try? appearance.snapshot().isSelected) == true
     }
     touch(app.buttons.matching(identifier: "back").firstMatch)
-    ready(app.tabBars.buttons["我的"].firstMatch)
+    app.waitForVisibleNativeTab("我的")
   }
 
   private func openConversation() {
@@ -741,7 +742,8 @@ final class RemotePageUITests: XCTestCase {
     // Its actual value is stable through chooser dismissal and route restores.
     let draft = app.descendants(matching: .any).matching(NSPredicate(format: "value == %@", value)).firstMatch
     app.waitForPageState("The retained editor value must be visible: \(value)") {
-      draft.exists && (draft.value as? String) == value && !draft.frame.isEmpty
+      guard let editor = try? draft.snapshot() else { return false }
+      return (editor.value as? String) == value && !editor.frame.isEmpty
     }
   }
 
@@ -755,24 +757,25 @@ final class RemotePageUITests: XCTestCase {
     touch(item)
   }
 
-  private func tab(_ label: String, showing marker: XCUIElement) {
-    let item = app.tabBars.buttons[label].firstMatch
-    touch(item)
-    app.waitForPageState("Native tab selection and actual page content must both be \(label)") { [self] in
-      item.exists && item.isSelected && app.visiblePageFrame(of: marker) != nil
+  private func tab(_ label: String, showing marker: String, file: StaticString = #filePath, line: UInt = #line) {
+    guard let target = app.waitForNativeTabCoordinate(label, file: file, line: line) else { return }
+    target.tap()
+    app.waitForPageSnapshot("Native tab selection and actual page content must both be \(label)", file: file, line: line) { page in
+      guard let content = page.button(marker) else { return false }
+      return page.nativeTab(label)?.isSelected == true && page.isVisible(content)
     }
   }
 
-  private func ready(_ item: XCUIElement, timeout: TimeInterval = AppPageWait.transition,
-                     file: StaticString = #filePath, line: UInt = #line) {
-    app.waitForPageState("Actual App element missing, disabled or obscured: \(item)", timeout: timeout,
+  private func ready(_ item: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+    app.waitForPageState("Actual App element missing, disabled or obscured: \(item)",
                          file: file, line: line) { [self] in
-      app.visiblePageFrame(of: item) != nil && item.isEnabled
+      guard let target = try? item.snapshot(), target.isEnabled else { return false }
+      return app.visiblePageFrame(of: target) != nil
     }
   }
 
   private func touch(_ item: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
-    app.waitForStablePageTarget(item, file: file, line: line)
+    guard app.waitForStablePageTarget(item, file: file, line: line) else { return }
     if item.isHittable {
       item.tap()
     } else {
@@ -833,7 +836,7 @@ final class RemoteEmptyTabUITests: XCTestCase {
       touch(app.buttons[appearance].firstMatch)
       let theme = app.buttons[appearance].firstMatch
       app.waitForPageState("The requested App appearance must be applied: \(appearance)") {
-        theme.exists && theme.isSelected
+        (try? theme.snapshot().isSelected) == true
       }
       touch(app.buttons.matching(identifier: "back").firstMatch)
       expectPage("我的")
@@ -860,43 +863,41 @@ final class RemoteEmptyTabUITests: XCTestCase {
   private func expectPage(_ label: String, timeout: TimeInterval = AppPageWait.transition,
                           file: StaticString = #filePath, line: UInt = #line) {
     let expected = ["首页": inboxPrompt, "会话": sessionPrompt, "我的": accountPrompt][label]!
-    let tab = app.tabBars.buttons[label].firstMatch
-    let current = text(expected)
-    app.waitForPageState("Native tab selection and actual page content must both be \(label)", timeout: timeout,
-                         file: file, line: line) { [self] in
-      tab.exists && tab.isSelected && app.visiblePageFrame(of: current) != nil
+    let page = app.waitForPageSnapshot("Native tab selection and actual page content must both be \(label)", timeout: timeout,
+                                       file: file, line: line) { page in
+      guard let current = page.textLine(expected) else { return false }
+      return page.nativeTab(label)?.isSelected == true && page.isVisible(current)
     }
+    guard let page else { return }
     for oldPrompt in [inboxPrompt, sessionPrompt, accountPrompt] where oldPrompt != expected {
-      XCTAssertFalse(text(oldPrompt).exists, "A previous page's Flutter text remains after selecting \(label): \(oldPrompt)")
+      XCTAssertNil(page.textLine(oldPrompt), "A previous page's Flutter text remains after selecting \(label): \(oldPrompt)")
     }
     for title in inboxActions {
-      let action = app.buttons[title].firstMatch
+      let action = page.button(title)
       if label == "首页" {
-        XCTAssertTrue(action.exists && action.isEnabled && !action.frame.isEmpty,
+        XCTAssertTrue(action?.isEnabled == true && action?.frame.isEmpty == false,
                       "The empty inbox must offer its connection action: \(title)")
       } else {
-        XCTAssertFalse(action.exists, "A previous inbox page's action remains on \(label): \(title)")
+        XCTAssertNil(action, "A previous inbox page's action remains on \(label): \(title)")
       }
     }
-    XCTAssertFalse(text("外观").exists, "Appearance belongs to the dedicated settings page")
-    XCTAssertEqual(app.buttons["设置"].firstMatch.exists, label == "我的", "Settings opens only from the current account tab")
-    XCTAssertEqual(app.buttons["登录 / 注册"].firstMatch.exists, label == "我的", "Only the current unpaired account page has its native sign-in button")
+    XCTAssertNil(page.textLine("外观"), "Appearance belongs to the dedicated settings page")
+    XCTAssertEqual(page.button("设置") != nil, label == "我的", "Settings opens only from the current account tab")
+    XCTAssertEqual(page.button("登录 / 注册") != nil, label == "我的", "Only the current unpaired account page has its native sign-in button")
     // The EmptyState icon is decorative and has no accessibility element. Its
     // disappearance is reviewed in these actual screenshots; the Widget test
     // separately asserts removal of the icon subtree on the first frame.
   }
 
-  private func selectTab(_ label: String) {
-    let item = app.tabBars.buttons[label].firstMatch
-    touch(item, isTab: true)
-    expectPage(label)
+  private func selectTab(_ label: String, file: StaticString = #filePath, line: UInt = #line) {
+    guard let target = app.waitForNativeTabCoordinate(label, file: file, line: line) else { return }
+    target.press(forDuration: 0.1)
+    expectPage(label, file: file, line: line)
   }
 
-  private func touch(_ item: XCUIElement, isTab: Bool = false, file: StaticString = #filePath, line: UInt = #line) {
-    app.waitForStablePageTarget(item, file: file, line: line)
-    if isTab {
-      item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1)
-    } else if item.isHittable {
+  private func touch(_ item: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+    guard app.waitForStablePageTarget(item, file: file, line: line) else { return }
+    if item.isHittable {
       item.tap()
     } else {
       record("Empty App measured-center touch: \(item.label)")
@@ -920,39 +921,139 @@ private enum AppPageWait {
   // On the hosted simulator, Flutter content can paint well before the first
   // UIKit tab bar is mounted. Give the initial mixed view its own deadline.
   static let coldStart: TimeInterval = 90
+  // A hosted XCTest query and its retries can consume over 43s on their own.
+  // Keep enough time for fresh stable samples after one slow AX response.
+  static let nativeTabTarget: TimeInterval = 75
   static let transition: TimeInterval = 45
 }
 
+private struct PageAccessibilitySnapshot {
+  let frame: CGRect
+  private let elements: [XCUIElementSnapshot]
+  private let tabElements: [XCUIElementSnapshot]
+  private let visibleFrame: CGRect
+
+  init(_ root: XCUIElementSnapshot) {
+    frame = root.frame
+    elements = root.descendants
+    tabElements = elements.filter { $0.elementType == .tabBar }.flatMap(\.descendants)
+    let keyboardFrames = elements.filter {
+      $0.elementType == .keyboard || ($0.elementType == .other &&
+        ($0.identifier == "inputView" || $0.identifier == "SystemInputAssistantView"))
+    }.map(\.frame)
+    visibleFrame = frame.aboveKeyboardFrames(keyboardFrames)
+  }
+
+  func nativeTab(_ name: String) -> XCUIElementSnapshot? {
+    tabElements.first { $0.matchesButton(name) }
+  }
+
+  func button(_ name: String) -> XCUIElementSnapshot? {
+    elements.first { $0.matchesButton(name) }
+  }
+
+  func textLine(_ label: String) -> XCUIElementSnapshot? {
+    elements.first { $0.label.split(separator: "\n").contains { $0 == label } }
+  }
+
+  func containsLabel(startingWith prefix: String) -> Bool {
+    elements.contains { $0.label.hasPrefix(prefix) }
+  }
+
+  func isVisible(_ element: XCUIElementSnapshot) -> Bool {
+    !element.frame.isEmpty && visibleFrame.contains(element.frame.insetBy(dx: 1, dy: 1))
+  }
+}
+
+private extension XCUIElementSnapshot {
+  var descendants: [XCUIElementSnapshot] {
+    children.flatMap { [$0] + $0.descendants }
+  }
+
+  func matchesButton(_ name: String) -> Bool {
+    elementType == .button && (identifier == name || label == name)
+  }
+}
+
 private extension XCUIApplication {
+  @discardableResult
   func waitForPageState(_ message: @autoclosure () -> String,
                         timeout: TimeInterval = AppPageWait.transition,
                         file: StaticString = #filePath, line: UInt = #line,
-                        until condition: @escaping () -> Bool) {
+                        until condition: @escaping () -> Bool) -> Bool {
     let predicate = NSPredicate { _, _ in condition() }
     let result = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: nil)], timeout: timeout)
     XCTAssertEqual(result, .completed, "\(message()) (deadline: \(Int(timeout))s)", file: file, line: line)
+    return result == .completed
   }
 
-  func visiblePageFrame(of item: XCUIElement) -> CGRect? {
-    guard item.exists else { return nil }
+  @discardableResult
+  func waitForPageSnapshot(_ message: @autoclosure () -> String,
+                           timeout: TimeInterval = AppPageWait.transition,
+                           file: StaticString = #filePath, line: UInt = #line,
+                           matching predicate: @escaping (PageAccessibilitySnapshot) -> Bool) -> PageAccessibilitySnapshot? {
+    var matched: PageAccessibilitySnapshot?
+    let ready = waitForPageState(message(), timeout: timeout, file: file, line: line) { [self] in
+      guard let root = try? snapshot() else { return false }
+      let page = PageAccessibilitySnapshot(root)
+      guard predicate(page) else { return false }
+      matched = page
+      return true
+    }
+    return ready ? matched : nil
+  }
+
+  func waitForVisibleNativeTab(_ name: String, timeout: TimeInterval = AppPageWait.transition,
+                               file: StaticString = #filePath, line: UInt = #line) {
+    waitForPageSnapshot("Native tab missing, disabled or obscured: \(name)", timeout: timeout, file: file, line: line) { page in
+      guard let tab = page.nativeTab(name) else { return false }
+      return tab.isEnabled && page.isVisible(tab)
+    }
+  }
+
+  func waitForNativeTabCoordinate(_ name: String, file: StaticString, line: UInt) -> XCUICoordinate? {
+    // Read the tab, viewport and keyboard from the same AX snapshot per poll.
+    let frame = waitForStablePageFrame("A stable, enabled native tab above the keyboard is required: \(name)",
+                                       timeout: AppPageWait.nativeTabTarget, file: file, line: line) { [self] in
+      guard let root = try? snapshot() else { return nil }
+      let page = PageAccessibilitySnapshot(root)
+      guard let tab = page.nativeTab(name), tab.isEnabled, page.isVisible(tab) else { return nil }
+      return tab.frame.offsetBy(dx: -page.frame.minX, dy: -page.frame.minY)
+    }
+    guard let frame else { return nil }
+    return coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.midY))
+  }
+
+  func visiblePageFrame(of item: XCUIElementSnapshot) -> CGRect? {
     let frame = item.frame
     guard !frame.isEmpty && frameAboveKeyboard.contains(frame.insetBy(dx: 1, dy: 1)) else { return nil }
     return frame
   }
 
-  func waitForStablePageTarget(_ item: XCUIElement, file: StaticString, line: UInt) {
+  func waitForStablePageTarget(_ item: XCUIElement, file: StaticString, line: UInt) -> Bool {
+    let frame = waitForStablePageFrame("A stable, enabled touch target above the keyboard is required: \(item)",
+                                       timeout: AppPageWait.transition, file: file, line: line) { [self] in
+      guard let target = try? item.snapshot(), target.isEnabled else { return nil }
+      return visiblePageFrame(of: target)
+    }
+    return frame != nil
+  }
+
+  private func waitForStablePageFrame(_ message: @autoclosure () -> String, timeout: TimeInterval,
+                                      file: StaticString, line: UInt, reading frame: @escaping () -> CGRect?) -> CGRect? {
     var previous: CGRect?
     var unchangedSamples = 0
-    waitForPageState("A stable, enabled touch target above the keyboard is required: \(item)", file: file, line: line) { [self] in
-      guard let frame = visiblePageFrame(of: item), item.isEnabled else {
+    let ready = waitForPageState(message(), timeout: timeout, file: file, line: line) {
+      guard let current = frame() else {
         previous = nil
         unchangedSamples = 0
         return false
       }
-      unchangedSamples = frame == previous ? unchangedSamples + 1 : 0
-      previous = frame
+      unchangedSamples = current == previous ? unchangedSamples + 1 : 0
+      previous = current
       return unchangedSamples >= 2
     }
+    return ready ? previous : nil
   }
 
   @discardableResult
@@ -980,15 +1081,18 @@ private extension XCUIApplication {
     let previous = tabBars.buttons[source].firstMatch
     let target = tabBars.buttons[title].firstMatch
     var lastFrame: CGRect?
-    waitForPageState("The initial \(source) page and a stable, hittable \(title) tab must be ready") { [self] in
-      guard let frame = visiblePageFrame(of: target), target.isEnabled, target.isHittable,
-            previous.exists, previous.isSelected, !target.isSelected, marker.exists else {
+    let ready = waitForPageSnapshot("The initial \(source) page and a stable, hittable \(title) tab must be ready",
+                                    timeout: AppPageWait.nativeTabTarget) { page in
+      guard page.nativeTab(source)?.isSelected == true,
+            let tab = page.nativeTab(title), tab.isEnabled, !tab.isSelected, page.isVisible(tab),
+            marker.exists, target.isHittable else {
         lastFrame = nil
         return false
       }
-      defer { lastFrame = frame }
-      return frame == lastFrame
+      defer { lastFrame = tab.frame }
+      return tab.frame == lastFrame
     }
+    guard ready != nil else { return }
     target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1)
     if target.wait(for: \.isSelected, toEqual: true, timeout: 15) { return }
     if previous.exists && previous.isSelected && target.exists && !target.isSelected
@@ -1014,12 +1118,19 @@ private extension XCUIApplication {
   }
 
   var frameAboveKeyboard: CGRect {
-    var visible = frame
+    let windowFrame = frame
     // Include the input assistant above the keyboard in the occluded region.
     let keyboardFrames = keyboards.allElementsBoundByIndex.map(\.frame)
       + otherElements.matching(NSPredicate(format: "identifier == %@ OR identifier == %@",
                                           "inputView", "SystemInputAssistantView"))
         .allElementsBoundByIndex.map(\.frame)
+    return windowFrame.aboveKeyboardFrames(keyboardFrames)
+  }
+}
+
+private extension CGRect {
+  func aboveKeyboardFrames(_ keyboardFrames: [CGRect]) -> CGRect {
+    var visible = self
     for keyboard in keyboardFrames where !keyboard.isEmpty && keyboard.intersects(visible) {
       visible.size.height = max(0, min(visible.maxY, keyboard.minY) - visible.minY)
     }
