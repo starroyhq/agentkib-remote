@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:agentkib_remote/account/account_repository.dart';
 import 'package:agentkib_remote/account/account_screen.dart';
 import 'package:agentkib_remote/core/config.dart';
+import 'package:agentkib_remote/core/diagnostics.dart';
 import 'package:agentkib_remote/core/preferences.dart';
 import 'package:agentkib_remote/core/providers.dart';
 import 'package:agentkib_remote/hosts/catalog_snapshot_store.dart';
@@ -23,8 +24,17 @@ const _baseAddress = 'https://base.example.test';
 const _password = 'synthetic verification password';
 
 class _RevokingAccount extends AccountRepository {
-  _RevokingAccount()
+  _RevokingAccount({required bool hasDeviceAddress})
     : super(config: AppConfig.environment(), store: MemorySecrets()) {
+    if (!hasDeviceAddress) {
+      final first = remaining.first;
+      remaining[0] = AccountDevice(
+        id: first.id,
+        controlHost: '',
+        online: first.online,
+        revoked: first.revoked,
+      );
+    }
     profile = const AccountProfile(
       id: 'synthetic-account',
       username: 'synthetic_user',
@@ -78,14 +88,14 @@ class _RevokingAccount extends AccountRepository {
 }
 
 class _SnapshotHost extends HostRepository {
-  _SnapshotHost(super.store)
+  _SnapshotHost(super.store, {required super.diagnostics})
     : super(clientFactory: (connection, _, _) => FakeHostClient(connection));
 
   final clearedAddresses = <String>[];
 
   @override
-  Future<void> clearComputerSnapshot(String address) {
-    clearedAddresses.add(address);
+  Future<void> clearComputerSnapshot(String? address) {
+    if (address != null) clearedAddresses.add(address);
     return super.clearComputerSnapshot(address);
   }
 }
@@ -97,16 +107,22 @@ Future<
     CatalogSnapshotStore snapshots,
   })
 >
-_mount(WidgetTester tester, {required bool computers}) async {
+_mount(
+  WidgetTester tester, {
+  required bool computers,
+  bool hasDeviceAddress = true,
+}) async {
   tester.view.physicalSize = const Size(390, 844);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
   addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
   final secrets = MemorySecrets();
-  final host = _SnapshotHost(secrets);
+  final diagnostics = AppDiagnostics();
+  final host = _SnapshotHost(secrets, diagnostics: diagnostics);
+  addTearDown(diagnostics.dispose);
   await host.connect(_baseAddress, name: 'Initial computer');
-  final account = _RevokingAccount();
+  final account = _RevokingAccount(hasDeviceAddress: hasDeviceAddress);
   final preferences = Preferences()
     ..locale = const Locale('en')
     ..reduceTransparency = true
@@ -157,10 +173,7 @@ Future<void> _openRevocation(
   );
   await tester.ensureVisible(target);
   await tester.pumpAndSettle();
-  final row = find.ancestor(
-    of: target,
-    matching: find.byType(ComputerRow),
-  );
+  final row = find.ancestor(of: target, matching: find.byType(ComputerRow));
   await tester.tap(
     find.descendant(
       of: row,
@@ -224,6 +237,31 @@ void main() {
           expect(app.host.current?.address, index == 0 ? _baseAddress : null);
           expect(tester.takeException(), isNull);
         }
+      },
+    );
+    testWidgets(
+      '${computers ? 'Computers' : 'Account'} clears diagnostics after revoking a device without an address',
+      (tester) async {
+        final app = await _mount(
+          tester,
+          computers: computers,
+          hasDeviceAddress: false,
+        );
+        final device = app.account.remaining.first;
+        expect(device.connectionUri, isNull);
+        app.host.diagnostics.recordLifecycle(DiagnosticLifecycleState.paused);
+        final generation = app.host.diagnostics.generation;
+
+        await _openRevocation(tester, device, computers: computers);
+        expect(app.host.diagnostics.generation, generation);
+        await _verifyAndConfirm(tester);
+
+        expect(app.account.deletedPaths, ['/v1/account/devices/${device.id}']);
+        expect(app.host.diagnostics.generation, greaterThan(generation));
+        expect(app.host.diagnostics.length, 0);
+        expect(app.host.current?.address, _baseAddress);
+        expect(await app.snapshots.read(_baseAddress), isNotNull);
+        expect(tester.takeException(), isNull);
       },
     );
   }

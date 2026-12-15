@@ -1,6 +1,11 @@
 part of 'diagnostics.dart';
 
-typedef _DiagnosticSendFailure = ({DateTime at, String json, int bytes});
+typedef _DiagnosticSendFailure = ({
+  DateTime at,
+  String json,
+  int bytes,
+  String? computer,
+});
 
 class _DiagnosticSendFailures {
   static const maxBytes = 128 * 1024;
@@ -10,6 +15,9 @@ class _DiagnosticSendFailures {
   int _bytes = 1;
 
   bool get isEmpty => _entries.isEmpty;
+
+  Iterable<String> get computers =>
+      _entries.map((entry) => entry.computer).nonNulls;
 
   static bool includes(Map<String, Object> event) => switch (event) {
     {'kind': 'error', 'request': 'send'} => true,
@@ -35,7 +43,12 @@ class _DiagnosticSendFailures {
 
   void add(Map<String, Object> event, DateTime at) {
     final json = jsonEncode(event);
-    _append((at: at, json: json, bytes: utf8.encode(json).length + 1));
+    _append((
+      at: at,
+      json: json,
+      bytes: utf8.encode(json).length + 1,
+      computer: event['computer'] as String?,
+    ));
   }
 
   void _append(_DiagnosticSendFailure entry) {

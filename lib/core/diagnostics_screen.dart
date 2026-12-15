@@ -72,8 +72,34 @@ class DiagnosticsScreen extends ConsumerStatefulWidget {
 
 class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
   static const _visibleEventLimit = 5;
-  bool _exporting = false;
+  int? _exportGeneration;
+  bool get _exporting => _exportGeneration != null;
   bool _exportFailed = false;
+  bool _openingPreview = false;
+
+  Future<void> _preview(AppDiagnostics log) async {
+    if (_openingPreview) return;
+    _openingPreview = true;
+    final generation = log.generation;
+    final pairingGeneration = log.pairingGeneration;
+    try {
+      await log.initialize();
+      if (!mounted ||
+          generation != log.generation ||
+          pairingGeneration != log.pairingGeneration) {
+        return;
+      }
+      final output = log.captureExport();
+      if (!output.isCurrent()) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => _DiagnosticsJson(log, generation, output),
+        ),
+      );
+    } finally {
+      _openingPreview = false;
+    }
+  }
 
   Future<PushDiagnosticsSnapshot?> _readPushDiagnostics() async {
     try {
@@ -86,12 +112,18 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
   Future<void> _export(AppDiagnostics log, BuildContext buttonContext) async {
     if (_exporting) return;
     final generation = log.generation;
+    final pairingGeneration = log.pairingGeneration;
     final renderBox = buttonContext.findRenderObject() as RenderBox?;
     if (renderBox == null || !renderBox.hasSize) return;
     final origin = renderBox.localToGlobal(Offset.zero) & renderBox.size;
-    bool current() => mounted && generation == log.generation;
+    DiagnosticExport? output;
+    bool current() =>
+        mounted &&
+        generation == log.generation &&
+        pairingGeneration == log.pairingGeneration &&
+        (output?.isCurrent() ?? true);
     setState(() {
-      _exporting = true;
+      _exportGeneration = generation;
       _exportFailed = false;
     });
     try {
@@ -115,19 +147,21 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
       }
       final push = await pushRead;
       if (!current()) return;
-      final document = log.exportJson(
+      final captured = log.captureExport(
         pushDiagnostics: push,
         hostRateDiagnostics: hostRates,
         hostRateStatus: hostRateStatus,
       );
-      await (widget.share?.call(document, origin) ??
-          _share(document, origin, current));
+      output = captured;
+      if (!current()) return;
+      await (widget.share?.call(captured.document, origin) ??
+          _share(captured.document, origin, current));
     } catch (error) {
-      if (!mounted || generation != log.generation) return;
+      if (!current()) return;
       log.recordError(error, source: DiagnosticErrorSource.export);
       setState(() => _exportFailed = true);
     } finally {
-      if (mounted) setState(() => _exporting = false);
+      if (mounted) setState(() => _exportGeneration = null);
     }
   }
 
@@ -136,9 +170,9 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
     Rect origin,
     bool Function() current,
   ) async {
-    final directory = await (await getTemporaryDirectory()).createTemp(
-      'agentkib-diagnostics-',
-    );
+    final temporary = await getTemporaryDirectory();
+    if (!current()) return DiagnosticShareOutcome.cancelled;
+    final directory = await temporary.createTemp('agentkib-diagnostics-');
     try {
       if (!current()) return DiagnosticShareOutcome.cancelled;
       final file = File('${directory.path}/agentkib-diagnostics.json');
@@ -187,39 +221,62 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
             AppSpace.gutter,
             12,
           ),
-          child: Row(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Expanded(
-                child: LiquidGlassButton(
-                  key: const Key('diagnostics-preview'),
-                  id: 'diagnostics-preview',
-                  label: s.previewDiagnostics,
-                  icon: Icons.data_object,
-                  sfSymbol: 'curlybraces',
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => _DiagnosticsJson(log.exportJson()),
+              if (log.clearInProgress || log.clearFailed)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      log.clearInProgress
+                          ? s.diagnosticClearing
+                          : s.diagnosticClearIncomplete,
+                      style: AppText.rowSubtitle.copyWith(
+                        color: log.clearInProgress
+                            ? colors.textSecondary
+                            : colors.failed.text,
+                      ),
                     ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: LiquidGlassButton(
-                  key: const Key('diagnostics-clear'),
-                  id: 'diagnostics-clear',
-                  label: s.clearDiagnostics,
-                  icon: Icons.delete_sweep_outlined,
-                  sfSymbol: 'eraser',
-                  onPressed: _exporting || !log.hasEvents
-                      ? null
-                      : () {
-                          if (_exportFailed) {
-                            setState(() => _exportFailed = false);
-                          }
-                          log.clear();
-                        },
-                ),
+              Row(
+                children: [
+                  Expanded(
+                    child: LiquidGlassButton(
+                      key: const Key('diagnostics-preview'),
+                      id: 'diagnostics-preview',
+                      label: s.previewDiagnostics,
+                      icon: Icons.data_object,
+                      sfSymbol: 'curlybraces',
+                      onPressed: () => _preview(log),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: LiquidGlassButton(
+                      key: const Key('diagnostics-clear'),
+                      id: 'diagnostics-clear',
+                      label: log.clearFailed
+                          ? s.diagnosticRetryClear
+                          : s.clearDiagnostics,
+                      icon: Icons.delete_sweep_outlined,
+                      sfSymbol: 'eraser',
+                      onPressed:
+                          log.clearInProgress ||
+                              (!log.canClear &&
+                                  _exportGeneration != log.generation)
+                          ? null
+                          : () {
+                              if (_exportFailed) {
+                                setState(() => _exportFailed = false);
+                              }
+                              log.clear();
+                            },
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
@@ -262,7 +319,7 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
                       loading: _exporting,
                       onPressed: _exporting
                           ? null
-                          : () => _export(log, buttonContext),
+                          : () async => _export(log, buttonContext),
                     ),
                     if (_exportFailed) ...[
                       const SizedBox(height: 10),
@@ -298,6 +355,13 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
                       ),
                     ],
                   ],
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                s.diagnosticAliasHint,
+                style: AppText.rowSubtitle.copyWith(
+                  color: colors.textSecondary,
                 ),
               ),
               const SizedBox(height: AppSpace.section),
@@ -589,8 +653,10 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
 
 /// Preview of the local log. Host statistics are only read when exporting.
 class _DiagnosticsJson extends StatelessWidget {
-  const _DiagnosticsJson(this.document);
-  final String document;
+  const _DiagnosticsJson(this.log, this.generation, this.output);
+  final AppDiagnostics log;
+  final int generation;
+  final DiagnosticExport output;
 
   @override
   Widget build(BuildContext context) {
@@ -602,8 +668,10 @@ class _DiagnosticsJson extends StatelessWidget {
         title: context.strings.previewDiagnostics,
         subtitle: context.strings.diagnosticHint,
       ),
-      body: Builder(
-        builder: (context) {
+      body: ListenableBuilder(
+        listenable: log,
+        builder: (context, _) {
+          final current = generation == log.generation && output.isCurrent();
           final topClearance = MediaQuery.paddingOf(context).top;
           return AppScrollEdgeEffect(
             top: topClearance,
@@ -621,15 +689,25 @@ class _DiagnosticsJson extends StatelessWidget {
                     color: colors.surface,
                     borderRadius: BorderRadius.circular(AppRadius.lg),
                   ),
-                  child: SelectableText(
-                    document,
-                    key: const Key('diagnostics-json'),
-                    style: appMono.copyWith(
-                      fontSize: 12,
-                      height: 1.5,
-                      color: colors.textPrimary,
-                    ),
-                  ),
+                  child: current
+                      ? SelectableText(
+                          output.document,
+                          key: const Key('diagnostics-json'),
+                          style: appMono.copyWith(
+                            fontSize: 12,
+                            height: 1.5,
+                            color: colors.textPrimary,
+                          ),
+                        )
+                      : Semantics(
+                          liveRegion: true,
+                          child: Text(
+                            context.strings.diagnosticPreviewExpired,
+                            style: AppText.rowSubtitle.copyWith(
+                              color: colors.textSecondary,
+                            ),
+                          ),
+                        ),
                 ),
               ],
             ),

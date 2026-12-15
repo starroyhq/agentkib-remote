@@ -335,14 +335,12 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                                                 ),
                                               );
                                               if (result != null &&
-                                                  identity.valid &&
-                                                  device.connectionUri !=
-                                                      null) {
+                                                  identity.valid) {
                                                 await host
                                                     .clearComputerSnapshot(
                                                       device
-                                                          .connectionUri!
-                                                          .origin,
+                                                          .connectionUri
+                                                          ?.origin,
                                                     );
                                               }
                                               if (mounted && identity.valid) {

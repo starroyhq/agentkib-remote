@@ -125,6 +125,13 @@ class AccountDevice {
       : null;
 }
 
+typedef DiagnosticLoginState = ({
+  int generation,
+  bool signedOut,
+  String? accountId,
+  String? sessionId,
+});
+
 class AccountRepository extends ChangeNotifier {
   AccountRepository({
     required this.config,
@@ -163,6 +170,10 @@ class AccountRepository extends ChangeNotifier {
   Future<void> _storageTail = Future<void>.value();
   int _generation = 0;
   int _sessionGeneration = 0;
+  int _diagnosticLoginGeneration = 0;
+  bool _restoredLogin = false;
+  bool _retiringDiagnosticLogin = false;
+  final _diagnosticBoundaries = StreamController<void>.broadcast(sync: true);
   int _operationTicket = 0;
   int? _authenticationGeneration;
   _LoginVerification? _loginVerification;
@@ -191,6 +202,34 @@ class AccountRepository extends ChangeNotifier {
   /// A failed/canceled credential attempt is not an account identity change.
   /// Restoring or rotating the same saved login also retains this boundary.
   int get sessionGeneration => _sessionGeneration;
+
+  /// Proof already obtained by the login lifecycle. Diagnostics never looks
+  /// up the session itself. An unreadable store cannot prove sign-out.
+  DiagnosticLoginState get diagnosticLogin => (
+    generation: _diagnosticLoginGeneration,
+    signedOut:
+        !_retiringDiagnosticLogin &&
+        _restoredLogin &&
+        profile == null &&
+        _refreshToken == null &&
+        _accessToken == null,
+    accountId: _retiringDiagnosticLogin ? null : profile?.id,
+    sessionId: _retiringDiagnosticLogin ? null : _session?.$2,
+  );
+
+  Stream<void> get diagnosticLoginBoundaries => _diagnosticBoundaries.stream;
+
+  void _advanceDiagnosticLogin() {
+    if (_disposed) return;
+    ++_diagnosticLoginGeneration;
+    _diagnosticBoundaries.add(null);
+  }
+
+  void _retireDiagnosticLogin() {
+    if (_retiringDiagnosticLogin) return;
+    _retiringDiagnosticLogin = true;
+    _advanceDiagnosticLogin();
+  }
 
   /// One event each time this phone's login ends: `true` when it definitely
   /// ended (signed out here, or the account service rejected it: revoked,
@@ -236,7 +275,11 @@ class AccountRepository extends ChangeNotifier {
     try {
       final saved = await _storage(() => store.read(_storageKey));
       _checkIdentity(generation);
-      if (saved == null || busy) return;
+      if (saved == null) {
+        _restoredLogin = true;
+        return;
+      }
+      if (busy) return;
       if (_refreshToken != null || _accessToken != null) {
         await refresh();
         return;
@@ -253,6 +296,7 @@ class AccountRepository extends ChangeNotifier {
         _checkIdentity(generation);
         throw const AccountException('authentication_required');
       }
+      _restoredLogin = true;
       _refreshToken = data['refreshToken'] as String;
       _refreshRecovery = data['refreshRecovery'] == true;
       _refreshPending = data['rotating'] == true;
@@ -563,7 +607,7 @@ class AccountRepository extends ChangeNotifier {
       // signup whose recovery codes were never shown). A replacement attempt,
       // however, must not erase the previous login's recovery journal.
       if (_refreshToken == null && profile == null) {
-        await _clear();
+        await _clear(discardFailedLogin: true);
       }
       if (failure is AccountException) rethrow;
       throw const AccountException('invalid_response');
@@ -861,6 +905,7 @@ class AccountRepository extends ChangeNotifier {
 
   Future<void> logout() => _run(() async {
     final generation = _generation;
+    _retireDiagnosticLogin();
     try {
       if (_accessToken != null || _refreshToken != null) {
         await _request('POST', '/v1/auth/logout', body: {});
@@ -1070,6 +1115,9 @@ class AccountRepository extends ChangeNotifier {
     if (newSession) {
       ++_sessionGeneration;
       _session = null;
+      _restoredLogin = true;
+      _retiringDiagnosticLogin = false;
+      _advanceDiagnosticLogin();
       _devices = const [];
       hasDeviceDirectory = false;
       ++_deviceRead;
@@ -1202,11 +1250,19 @@ class AccountRepository extends ChangeNotifier {
 
   /// Drops this login. [definite] says the login certainly ended, for
   /// [loginEndings]; a login that never completed reports nothing.
-  Future<void> _clear({bool definite = false}) async {
+  Future<void> _clear({
+    bool definite = false,
+    bool discardFailedLogin = false,
+  }) async {
     final ended =
         _accessToken != null || _refreshToken != null || profile != null;
+    if (!discardFailedLogin) {
+      _retireDiagnosticLogin();
+      _restoredLogin = true;
+    }
     ++_generation;
     ++_sessionGeneration;
+    _retiringDiagnosticLogin = false;
     _accessToken = null;
     _refreshToken = null;
     _refreshRecovery = false;
@@ -1258,6 +1314,7 @@ class AccountRepository extends ChangeNotifier {
     _loginVerification = null;
     ++_generation;
     _client.close();
+    unawaited(_diagnosticBoundaries.close());
     unawaited(_endings.close());
     super.dispose();
   }

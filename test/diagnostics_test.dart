@@ -1294,15 +1294,22 @@ void main() {
       await tester.pumpAndSettle();
       final local = at.toLocal();
       String two(int value) => value.toString().padLeft(2, '0');
+      final recentEvents = find.byKey(const Key('diagnostics-events'));
       await tester.scrollUntilVisible(
-        find.byKey(const Key('diagnostics-events')),
+        recentEvents,
         300,
         scrollable: find.byType(Scrollable).first,
       );
       expect(find.text('Recent events · Latest 5 of 7'), findsOneWidget);
       expect(find.text('Connection restored'), findsOneWidget);
       expect(find.text('Offline'), findsOneWidget);
-      expect(find.text('Request timed out'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: recentEvents,
+          matching: find.text('Request timed out'),
+        ),
+        findsOneWidget,
+      );
       expect(find.text('Error category'), findsNothing);
       expect(find.text('Accepted by computer'), findsOneWidget);
       expect(find.text('Moved to background'), findsOneWidget);
@@ -1310,7 +1317,7 @@ void main() {
       expect(find.textContaining('idleTimeout'), findsNothing);
       expect(
         find.descendant(
-          of: find.byKey(const Key('diagnostics-events')),
+          of: recentEvents,
           matching: find.text(
             '${two(local.hour)}:${two(local.minute)}:${two(local.second)}',
           ),
@@ -1324,8 +1331,18 @@ void main() {
       final document = tester
           .widget<SelectableText>(find.byKey(const Key('diagnostics-json')))
           .data!;
-      expect(document, log.exportJson());
-      expect((jsonDecode(document) as Map)['events'], hasLength(7));
+      final preview = (jsonDecode(document) as Map)['events'] as List;
+      final exported = (jsonDecode(log.exportJson()) as Map)['events'] as List;
+      final previewNumbers = preview.map((row) => (row as Map)['computer']);
+      final exportNumbers = exported.map((row) => (row as Map)['computer']);
+      expect(preview, hasLength(7));
+      expect(previewNumbers.whereType<String>().toSet(), hasLength(1));
+      expect(exportNumbers.whereType<String>().toSet(), hasLength(1));
+      expect(previewNumbers, isNot(exportNumbers));
+      expect(
+        preview.map((row) => Map.of(row as Map)..remove('computer')),
+        exported.map((row) => Map.of(row as Map)..remove('computer')),
+      );
       expect(document, contains('idleTimeout'));
       Navigator.of(
         tester.element(find.byKey(const Key('diagnostics-json'))),

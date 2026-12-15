@@ -130,9 +130,10 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
         'DELETE',
       ),
     );
-    final host = ref.read(hostProvider);
-    if (result != null && identity.valid && device.connectionUri != null) {
-      await host.clearComputerSnapshot(device.connectionUri!.origin);
+    if (result != null && identity.valid) {
+      await ref
+          .read(hostProvider)
+          .clearComputerSnapshot(device.connectionUri?.origin);
     }
     if (mounted && identity.valid) {
       setState(() {

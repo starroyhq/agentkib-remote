@@ -14,7 +14,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../account/account_repository.dart';
 import '../push/push_diagnostic.dart';
+import 'secret_store.dart';
 
+part 'diagnostics_alias_table.dart';
+part 'diagnostics_alias_storage.dart';
 part 'diagnostics_send_failures.dart';
 
 const _hostErrors = AgentKibRemoteContract.remoteErrorCodes;
@@ -335,6 +338,27 @@ final class DiagnosticCapabilities {
   };
 }
 
+typedef DiagnosticExport = ({String document, bool Function() isCurrent});
+
+/// Available only from access verified on the connection that owns the event.
+class DiagnosticComputerScope {
+  DiagnosticComputerScope._(
+    this._owner,
+    this._client,
+    this._origin,
+    this._identity,
+    this._generation,
+    this._pairingFence,
+  );
+
+  final AppDiagnostics _owner;
+  final AgentKibClient _client;
+  final String _origin;
+  final _DiagnosticPairingIdentity? _identity;
+  final int _generation, _pairingFence;
+  bool _active = true;
+}
+
 /// Diagnostic writes accept typed fields only. Exception messages, stack traces,
 /// wire payloads and arbitrary field maps are deliberately not part of this API.
 class AppDiagnostics extends ChangeNotifier {
@@ -342,9 +366,11 @@ class AppDiagnostics extends ChangeNotifier {
     DiagnosticBuildInfo? buildInfo,
     DateTime Function()? now,
     Future<SharedPreferences> Function()? loadStore,
+    SecretStore? secretStore,
   }) : buildInfo = buildInfo ?? DiagnosticBuildInfo.environment(),
        _now = now ?? DateTime.now,
-       _loadStore = loadStore;
+       _loadStore = loadStore,
+       _aliasStorage = _DiagnosticAliasStorage(secretStore);
 
   static const capacity = 200;
   static const _maxLegacyRetryMs = 5 * 60 * 1000;
@@ -355,20 +381,44 @@ class AppDiagnostics extends ChangeNotifier {
   final DiagnosticBuildInfo buildInfo;
   final DateTime Function() _now;
   final Future<SharedPreferences> Function()? _loadStore;
+  final _DiagnosticAliasStorage _aliasStorage;
+  _DiagnosticAliasTable _aliases = _DiagnosticAliasTable();
+  var _computerScopes = Expando<DiagnosticComputerScope>();
+  final _confirmedComputers = <String, _DiagnosticPairingIdentity>{};
+  final _pairingFences = <String, int>{};
+  final _processComputers = <String, String>{};
+  final _attemptComputers = <String, String>{};
+  final _linkableStarts = <String, (String, Map<String, Object>)>{};
   final Queue<Map<String, Object>> _events = Queue();
   final _sendFailures = _DiagnosticSendFailures();
-  final _dirtyStorageKeys = <String>{};
   List<int> _salt = _newSalt();
   SharedPreferences? _store;
   Future<void>? _initialization, _saving;
-  Timer? _sendFailureExpiry;
+  Timer? _sendFailureExpiry, _aliasExpiry;
+  DateTime? _aliasExpiryAt, _lastAliasTime;
+  bool _storageDirty = false;
+  bool _aliasRestoreComplete = false;
+  bool _clearRequested = false;
+  bool _clearInProgress = false;
+  bool _clearFailed = false;
+  bool _pairingErasurePending = false;
+  int _pairingGeneration = 0;
+  int _exportEpoch = 0;
   int _generation = 0;
   int _attemptSerial = 0;
   bool _notificationQueued = false;
   bool _disposed = false;
   int get generation => _generation;
+  int get pairingGeneration => _pairingGeneration;
   int get length => _events.length;
   bool get hasEvents => _events.isNotEmpty || !_sendFailures.isEmpty;
+  bool get canClear =>
+      hasEvents ||
+      _aliases.groups.isNotEmpty ||
+      _aliasStorage.mayContainAliases ||
+      _clearFailed;
+  bool get clearInProgress => _clearInProgress;
+  bool get clearFailed => _clearFailed;
 
   static List<int> _newSalt() {
     final random = Random.secure();
@@ -378,26 +428,347 @@ class AppDiagnostics extends ChangeNotifier {
   String _alias(String kind, List<String> keys) =>
       '$kind-${Hmac(sha256, _salt).convert(utf8.encode(jsonEncode(keys))).toString().substring(0, 16)}';
 
-  Map<String, Object> _identity(String? hostKey, String? sessionKey) => {
-    if (hostKey != null) 'computer': _alias('computer', [hostKey]),
+  bool get _canGroupComputers =>
+      _aliasRestoreComplete &&
+      _aliasStorage.ready &&
+      _aliasStorage.logsAccessible &&
+      !_clearInProgress &&
+      !_clearFailed &&
+      !_disposed;
+
+  DiagnosticComputerScope? computerScope(AgentKibClient? client) {
+    final scope = client == null ? null : _computerScopes[client];
+    return scope != null && _ownsComputer(scope) ? scope : null;
+  }
+
+  /// Holds the boundary of an operation even when access is unverified.
+  DiagnosticComputerScope captureComputer(AgentKibClient client) {
+    final origin = client.connection.baseUri.origin;
+    return computerScope(client) ??
+        DiagnosticComputerScope._(
+          this,
+          client,
+          origin,
+          null,
+          _generation,
+          _pairingFences[origin] ?? 0,
+        );
+  }
+
+  bool _sameRecordingScope(DiagnosticComputerScope scope, String? origin) =>
+      identical(scope._owner, this) &&
+      scope._origin == origin &&
+      scope._generation == _generation &&
+      scope._pairingFence == (_pairingFences[origin] ?? 0);
+
+  bool _ownsComputer(DiagnosticComputerScope scope) {
+    final identity = scope._identity;
+    return identity != null &&
+        scope._active &&
+        _sameRecordingScope(scope, identity.origin) &&
+        _approvedForDiagnostics(scope._client, identity.deviceId) &&
+        _confirmedComputers[identity.origin] == identity;
+  }
+
+  static bool _approvedForDiagnostics(AgentKibClient client, String deviceId) {
+    try {
+      final access = client.accessState;
+      return access?.approved == true && access?.device?.id == deviceId;
+    } on FormatException {
+      return false;
+    }
+  }
+
+  /// The caller has checked the current login, or established that the pairing
+  /// is independent. Only the client that obtained approval may provide it.
+  DiagnosticComputerScope? verifyComputer(
+    AgentKibClient client, {
+    required String deviceId,
+    required ({String accountId, String sessionId})? login,
+    int? attemptId,
+  }) {
+    if (_disposed ||
+        !_approvedForDiagnostics(client, deviceId) ||
+        deviceId.trim().isEmpty ||
+        login != null && (login.accountId.isEmpty || login.sessionId.isEmpty)) {
+      return null;
+    }
+    final origin = client.connection.baseUri.origin;
+    final identity = (origin: origin, deviceId: deviceId, login: login);
+    final previous = _confirmedComputers[origin];
+    if (previous != null && previous != identity) invalidateComputer(origin);
+    _confirmedComputers[origin] = identity;
+    final scope =
+        computerScope(client) ??
+        (_computerScopes[client] = DiagnosticComputerScope._(
+          this,
+          client,
+          origin,
+          identity,
+          _generation,
+          _pairingFences[origin] ?? 0,
+        ));
+    final now = _now().toUtc();
+    if (_canGroupComputers && _pruneAliases(now)) {
+      if (_markVerified(identity)) _notifyAfterBuild();
+      if (attemptId != null) {
+        final attempt = _alias('attempt', ['$attemptId']);
+        if (_linkableStarts.containsKey(attempt)) {
+          _computerAlias(origin, scope, attempt, now);
+          _notifyAfterBuild();
+          _scheduleSave();
+        }
+      }
+    }
+    return scope;
+  }
+
+  void suspendComputer(AgentKibClient client) {
+    _computerScopes[client]?._active = false;
+  }
+
+  void invalidateComputer(String origin) {
+    if (_disposed) return;
+    _pairingFences[origin] = (_pairingFences[origin] ?? 0) + 1;
+    _pairingGeneration++;
+    _confirmedComputers.remove(origin);
+    _processComputers.remove(origin);
+    // A row awaiting renewed proof has no readable origin. In that case
+    // discard it, even if some of those rows could belong to another host.
+    _aliases.groups.removeWhere(
+      (group) => group.verified == null || group.verified!.origin == origin,
+    );
+    _pairingErasurePending = true;
+    _aliasesPruned(_now().toUtc());
+    // Also change the retained log so a leftover table cannot match the old
+    // checksum when a replacement pairing has the same identity fields.
+    recordConnection(
+      hostKey: origin,
+      state: DiagnosticConnectionState.accessChanged,
+    );
+  }
+
+  /// A pairing POST may succeed even when the following access read fails.
+  /// Fence the old binding first, including a bounded local write attempt.
+  Future<void> invalidateBeforePairing(String origin) async {
+    invalidateComputer(origin);
+    if (_loadStore == null || !_aliasStorage.mayContainAliases) return;
+    await _aliasStorage
+        .retireBeforePairing(_now().toUtc())
+        .timeout(const Duration(seconds: 2), onTimeout: () => false);
+  }
+
+  bool _markVerified(_DiagnosticPairingIdentity identity) {
+    final matches = _aliases.groups
+        .where((group) => group.matches(identity))
+        .toList();
+    if (matches.length > 1) {
+      _aliases.groups.removeWhere(matches.contains);
+      _aliasesPruned(_now().toUtc());
+      return false;
+    }
+    final group = matches.singleOrNull;
+    if (group == null || group.verified == identity) return false;
+    group.verified = identity;
+    return true;
+  }
+
+  Set<String> _retainedComputers() => {
+    for (final event in _events)
+      if (event['computer'] case final String alias) alias,
+    ..._sendFailures.computers,
+  };
+
+  Set<String> _occupiedComputers() => {
+    ..._retainedComputers(),
+    ..._processComputers.values,
+    ..._attemptComputers.values,
+    for (final group in _aliases.groups) ...group.members,
+    for (final group in _aliases.groups) ?group.processAlias,
+  };
+
+  static String _randomComputer(Set<String> occupied) {
+    final random = Random.secure();
+    while (true) {
+      final suffix = List.generate(
+        8,
+        (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+      ).join();
+      final alias = 'computer-$suffix';
+      if (occupied.add(alias)) return alias;
+    }
+  }
+
+  String _processComputer(String origin, String? attempt) {
+    if (attempt == null) {
+      return _processComputers.putIfAbsent(
+        origin,
+        () => _randomComputer(_occupiedComputers()),
+      );
+    }
+    final alias = _attemptComputers.putIfAbsent(
+      attempt,
+      () => _randomComputer(_occupiedComputers()),
+    );
+    if (_attemptComputers.length > capacity) {
+      _attemptComputers.remove(_attemptComputers.keys.first);
+    }
+    return alias;
+  }
+
+  String? _computerAlias(
+    String hostKey,
+    DiagnosticComputerScope? scope,
+    String? linkableAttempt,
+    DateTime now,
+  ) {
+    if (scope == null ||
+        scope._origin != hostKey ||
+        !_ownsComputer(scope) ||
+        !_canGroupComputers ||
+        !_pruneAliases(now)) {
+      return null;
+    }
+    final identity = scope._identity!;
+    final eligible = _linkableStarts.remove(linkableAttempt);
+    final start = eligible?.$1 == hostKey ? eligible?.$2 : null;
+    final startedAt = start == null
+        ? null
+        : DateTime.parse(start['at'] as String);
+    final usableStart =
+        startedAt != null &&
+        !startedAt.isAfter(now) &&
+        now.isBefore(startedAt.add(_DiagnosticAliasTable.retention));
+    final known = _aliases.groups
+        .where((group) => group.verified == identity)
+        .firstOrNull;
+    final group =
+        known ??
+        _DiagnosticAliasGroup.newWindow(
+          identity,
+          usableStart ? startedAt : now,
+        );
+    if (known == null) _aliases.groups.add(group);
+    final alias = group.processAlias ??= _randomComputer(_occupiedComputers());
+    group.members.add(alias);
+    if (usableStart && !startedAt.isBefore(group.startedAt)) {
+      start!['computer'] = alias;
+    }
+    return alias;
+  }
+
+  bool _pruneAliases(DateTime now) {
+    final last = _lastAliasTime;
+    if (last != null && now.isBefore(last)) {
+      _discardAliasGroups();
+      _linkableStarts.clear();
+      return false;
+    }
+    _lastAliasTime = now;
+    if (_aliases.groups.isNotEmpty &&
+        _aliases.prune(now, _retainedComputers())) {
+      _aliasesPruned(now);
+    }
+    _scheduleAliasExpiry(now);
+    return true;
+  }
+
+  void _discardAliasGroups() {
+    if (_aliases.groups.isEmpty) return;
+    _aliases.groups.clear();
+    _aliasesPruned(_now().toUtc());
+  }
+
+  void _aliasesPruned(DateTime now) {
+    _exportEpoch++;
+    _linkableStarts.clear();
+    _scheduleAliasExpiry(now);
+    _notifyAfterBuild();
+    _scheduleSave();
+  }
+
+  void _scheduleAliasExpiry(DateTime now) {
+    final expiry = _aliases.nextExpiry;
+    if (_aliasExpiryAt == expiry) return;
+    _aliasExpiry?.cancel();
+    _aliasExpiryAt = expiry;
+    _aliasExpiry = expiry == null
+        ? null
+        : Timer(expiry.difference(now), () {
+            _aliasExpiryAt = null;
+            _pruneAliases(_now().toUtc());
+          });
+  }
+
+  Map<String, Object> _identity(
+    String? hostKey,
+    String? sessionKey,
+    DiagnosticComputerScope? computer,
+    DateTime now, {
+    String? attempt,
+    bool verifyStart = false,
+  }) => {
+    if (hostKey != null)
+      'computer':
+          _computerAlias(
+            hostKey,
+            computer,
+            verifyStart ? attempt : null,
+            now,
+          ) ??
+          _processComputer(hostKey, attempt),
     if (hostKey != null && sessionKey != null)
       'session': _alias('session', [hostKey, sessionKey]),
   };
 
-  void _record(String kind, Map<String, Object> fields) {
-    if (_disposed) return;
+  void _record(
+    String kind,
+    Map<String, Object> fields, {
+    String? linkableStart,
+    String? hostKey,
+    String? sessionKey,
+    DiagnosticComputerScope? computer,
+    String? attempt,
+    bool verifyStart = false,
+  }) {
+    if (_disposed ||
+        computer != null && !_sameRecordingScope(computer, hostKey)) {
+      return;
+    }
     final now = _now().toUtc();
-    if (_events.length == capacity) _events.removeFirst();
-    final event = {'at': now.toIso8601String(), 'kind': kind, ...fields};
+    final identity = _identity(
+      hostKey,
+      sessionKey,
+      computer,
+      now,
+      attempt: attempt,
+      verifyStart: verifyStart,
+    );
+    if (_events.length == capacity) {
+      final removed = _events.removeFirst();
+      final attempt = removed['attempt'];
+      if (identical(_linkableStarts[attempt]?.$2, removed)) {
+        _linkableStarts.remove(attempt);
+      }
+    }
+    final event = {
+      'at': now.toIso8601String(),
+      'kind': kind,
+      ...identity,
+      ...fields,
+    };
     _events.add(event);
+    if (linkableStart != null && hostKey != null && _canGroupComputers) {
+      _linkableStarts[linkableStart] = (hostKey, event);
+    }
     if (_DiagnosticSendFailures.includes(event)) {
       _expireSendFailures(now);
       _sendFailures.add(event, now);
       _scheduleSendFailureExpiry(now);
-      _scheduleSave(_sendFailureStorageKey);
     }
+    _pruneAliases(now);
     _notifyAfterBuild();
-    _scheduleSave(_storageKey);
+    _scheduleSave();
   }
 
   /// Restores the previous process's anonymized events before early events
@@ -409,9 +780,16 @@ class AppDiagnostics extends ChangeNotifier {
     if (load == null) return;
     try {
       final store = await load();
+      await _aliasStorage.read(store);
       if (_disposed) return;
       _store = store;
-      if (_generation == 0) {
+      if (_generation == 0 &&
+          _aliasStorage.aliases == _DiagnosticAliasTable.tombstone) {
+        // A previous process stopped between retiring the table and deleting
+        // the logs. Resume that clear before accepting any stored records.
+        clear();
+      }
+      if (_generation == 0 && _aliasStorage.logsAccessible) {
         final stored = _readStoredEvents(store, _storageKey, _maxStoredLength);
         final restored = stored
             .skip(max(0, stored.length - capacity))
@@ -431,15 +809,36 @@ class AppDiagnostics extends ChangeNotifier {
           ).map(_safeStoredEvent).whereType<Map<String, Object>>(),
           now,
         );
+        if (_aliasStorage.aliases case final raw?
+            when _aliasStorage.intactLogs && !_pairingErasurePending) {
+          _aliases =
+              _DiagnosticAliasTable.decode(
+                raw,
+                now: now,
+                continuity: _DiagnosticAliasStorage.continuity(
+                  _aliasStorage.events,
+                  _aliasStorage.failures,
+                ),
+              ) ??
+              _DiagnosticAliasTable();
+          for (final identity in _confirmedComputers.values) {
+            _markVerified(identity);
+          }
+        }
+        _pruneAliases(now);
         _scheduleSendFailureExpiry(now);
         if (restored.isNotEmpty || !_sendFailures.isEmpty) _notifyAfterBuild();
       }
-      _scheduleSave(_storageKey);
-      if (store.containsKey(_sendFailureStorageKey) || !_sendFailures.isEmpty) {
-        _scheduleSave(_sendFailureStorageKey);
-      }
+      _aliasRestoreComplete = true;
+      _scheduleSave();
     } catch (_) {
       // A missing store or damaged diagnostic file cannot block startup.
+      _aliasRestoreComplete = true;
+      if (_clearInProgress) {
+        _clearInProgress = false;
+        _clearFailed = true;
+        _notifyAfterBuild();
+      }
     }
   }
 
@@ -464,8 +863,9 @@ class AppDiagnostics extends ChangeNotifier {
 
   void _expireSendFailures(DateTime now) {
     if (_sendFailures.expire(now)) {
+      _pruneAliases(now);
       _notifyAfterBuild();
-      _scheduleSave(_sendFailureStorageKey);
+      _scheduleSave();
     }
   }
 
@@ -482,37 +882,107 @@ class AppDiagnostics extends ChangeNotifier {
           });
   }
 
-  void _scheduleSave(String key) {
+  void _scheduleSave() {
+    _storageDirty = true;
     final store = _store;
-    if (_disposed || store == null) return;
-    _dirtyStorageKeys.add(key);
-    if (_saving != null) return;
-    _saving =
-        Future<void>.microtask(() async {
-          while (_dirtyStorageKeys.isNotEmpty && !_disposed) {
-            final key = _dirtyStorageKeys.first;
-            _dirtyStorageKeys.remove(key);
-            try {
-              final value = key == _sendFailureStorageKey
-                  ? _sendFailures.encoded
-                  : _events.isEmpty
-                  ? null
-                  : jsonEncode(_events.toList());
-              if (value == null) {
-                await store.remove(key);
-              } else {
-                await store.setString(key, value);
-              }
-            } catch (_) {
-              // Keep the in-memory log available if the local write fails.
-            }
-          }
-        }).whenComplete(() {
-          _saving = null;
-          if (_dirtyStorageKeys.isNotEmpty) {
-            _scheduleSave(_dirtyStorageKeys.first);
-          }
-        });
+    if (_disposed || store == null || _saving != null) return;
+    _saving = Future<void>.microtask(() => _save(store)).whenComplete(() {
+      _saving = null;
+      if (_clearRequested || _storageDirty && !_clearFailed) _scheduleSave();
+    });
+  }
+
+  Future<void> _save(SharedPreferences store) async {
+    while (!_disposed && (_storageDirty || _clearRequested)) {
+      _storageDirty = false;
+      final generation = _generation;
+      if (_clearRequested) {
+        _clearRequested = false;
+        final cleared = await _aliasStorage.clear(store);
+        if (_disposed || generation != _generation) continue;
+        _clearInProgress = false;
+        _clearFailed = !cleared;
+        _notifyAfterBuild();
+        // Write anything that arrived after the in-memory clear.
+        if (cleared) _storageDirty = true;
+        continue;
+      }
+      if (_clearFailed) return;
+      await _saveBatch(store, generation);
+    }
+  }
+
+  Future<void> _saveBatch(SharedPreferences store, int generation) async {
+    if (!_aliasStorage.logsAccessible) {
+      // Do not overwrite possibly pre-clear logs while their fence is
+      // unreadable. A pairing change still retires any unknown secure table.
+      if (_pairingErasurePending) {
+        final quarantined = await _aliasStorage.quarantine();
+        if (_disposed || generation != _generation) return;
+        _pairingErasurePending = false;
+        _clearFailed = !quarantined;
+        _notifyAfterBuild();
+      }
+      return;
+    }
+    final now = _now().toUtc();
+    _pruneAliases(now);
+    final events = _events.isEmpty ? null : jsonEncode(_events.toList());
+    final failures = _sendFailures.encoded;
+    final count = _aliases.groups.length;
+    final guarded = _aliasStorage.guardClearedLogs;
+    final continuity = count == 0 && !guarded
+        ? null
+        : _DiagnosticAliasStorage.continuity(events, failures);
+    final emptyTable = guarded && (events != null || failures != null)
+        ? _DiagnosticAliasTable().encode(
+            now: now,
+            continuity: continuity!,
+            afterClear: true,
+          )
+        : null;
+    final aliases = count == 0
+        ? emptyTable
+        : _aliases.encode(
+                now: now,
+                continuity: continuity!,
+                afterClear: guarded,
+              ) ??
+              emptyTable;
+    if (count != _aliases.groups.length) _aliasesPruned(now);
+    final exportEpoch = _exportEpoch;
+    final logsSaved = await _aliasStorage.writeLogs(store, events, failures);
+    if (_disposed || generation != _generation || exportEpoch != _exportEpoch) {
+      return;
+    }
+    _pruneAliases(_now().toUtc());
+    if (exportEpoch != _exportEpoch) return;
+    if (!_aliasStorage.ready && !_pairingErasurePending) return;
+    var aliasesSaved = await _aliasStorage.writeAliases(
+      logsSaved ? aliases : null,
+    );
+    if (_disposed || generation != _generation || exportEpoch != _exportEpoch) {
+      return;
+    }
+    if (_pairingErasurePending) {
+      if (!aliasesSaved) {
+        aliasesSaved = await _aliasStorage.writeAliases(
+          logsSaved ? emptyTable : null,
+        );
+        if (_disposed ||
+            generation != _generation ||
+            exportEpoch != _exportEpoch) {
+          return;
+        }
+        _discardAliasGroups();
+      }
+      _pairingErasurePending = false;
+      if (!aliasesSaved) {
+        _clearFailed = true;
+        _notifyAfterBuild();
+      }
+    }
+    if (!logsSaved || !aliasesSaved) _discardAliasGroups();
   }
 
   // Restoring is a separate trust boundary from typed event producers. Keep
@@ -646,16 +1116,22 @@ class AppDiagnostics extends ChangeNotifier {
     DiagnosticDisconnectReason? reason,
     int? protocolVersion,
     DiagnosticCapabilities? capabilities,
-  }) => _record('connection', {
-    ..._identity(hostKey, sessionKey),
-    'state': state.name,
-    if (reason != null) ...{'reason': reason.name, 'code': reason.code},
-    if (protocolVersion != null &&
-        protocolVersion > 0 &&
-        protocolVersion <= 65535)
-      'protocolVersion': protocolVersion,
-    if (capabilities != null) 'capabilities': capabilities.toJson(),
-  });
+    DiagnosticComputerScope? computer,
+  }) => _record(
+    'connection',
+    {
+      'state': state.name,
+      if (reason != null) ...{'reason': reason.name, 'code': reason.code},
+      if (protocolVersion != null &&
+          protocolVersion > 0 &&
+          protocolVersion <= 65535)
+        'protocolVersion': protocolVersion,
+      if (capabilities != null) 'capabilities': capabilities.toJson(),
+    },
+    hostKey: hostKey,
+    sessionKey: sessionKey,
+    computer: computer,
+  );
 
   int nextConnectionAttempt() => ++_attemptSerial;
 
@@ -674,35 +1150,55 @@ class AppDiagnostics extends ChangeNotifier {
     int? httpStatus,
     int? retryDelayMs,
     DiagnosticRequest? request,
+    DiagnosticComputerScope? computer,
+    bool verifyStart = false,
   }) {
     final code = reason ?? (error == null ? null : _errorCode(error));
     final status =
         httpStatus ?? (error is ApiException ? error.statusCode : null);
     final disconnect = DiagnosticDisconnectReason.fromWire(code);
-    _record('connection', {
-      ..._identity(hostKey, sessionKey),
-      'attempt': _alias('attempt', ['$attemptId']),
-      'channel': channel.name,
-      'state': state.name,
-      'phase': phase.name,
-      if (route != ConnectionRouteState.recovering) 'route': route.name,
-      if (elapsedMs >= 0 && elapsedMs <= _maxDurationMs) 'elapsedMs': elapsedMs,
-      if (disconnect != null) ...{
-        'reason': disconnect.name,
-        'code': disconnect.code,
-      } else if (code != null && _isKnownErrorCode(code))
-        'code': code
-      else if (state == DiagnosticConnectionState.disconnected ||
-          state == DiagnosticConnectionState.unavailable)
-        'code': 'connection_attempt_failed',
-      if (status != null && status >= 100 && status <= 599)
-        'httpStatus': status,
-      if (request != null) 'request': request.name,
-      if (retryDelayMs != null &&
-          retryDelayMs >= 0 &&
-          retryDelayMs <= _maxDurationMs)
-        'retryDelayMs': retryDelayMs,
-    });
+    final attempt = _alias('attempt', ['$attemptId']);
+    _record(
+      'connection',
+      {
+        'attempt': attempt,
+        'channel': channel.name,
+        'state': state.name,
+        'phase': phase.name,
+        if (route != ConnectionRouteState.recovering) 'route': route.name,
+        if (elapsedMs >= 0 && elapsedMs <= _maxDurationMs)
+          'elapsedMs': elapsedMs,
+        if (disconnect != null) ...{
+          'reason': disconnect.name,
+          'code': disconnect.code,
+        } else if (code != null && _isKnownErrorCode(code))
+          'code': code
+        else if (state == DiagnosticConnectionState.disconnected ||
+            state == DiagnosticConnectionState.unavailable)
+          'code': 'connection_attempt_failed',
+        if (status != null && status >= 100 && status <= 599)
+          'httpStatus': status,
+        if (request != null) 'request': request.name,
+        if (retryDelayMs != null &&
+            retryDelayMs >= 0 &&
+            retryDelayMs <= _maxDurationMs)
+          'retryDelayMs': retryDelayMs,
+      },
+      hostKey: hostKey,
+      sessionKey: sessionKey,
+      computer: computer,
+      attempt: attempt,
+      verifyStart:
+          verifyStart &&
+          channel == DiagnosticConnectionChannel.host &&
+          state == DiagnosticConnectionState.connected,
+      linkableStart:
+          computer?._identity == null &&
+              channel == DiagnosticConnectionChannel.host &&
+              state == DiagnosticConnectionState.connecting
+          ? attempt
+          : null,
+    );
   }
 
   /// Only client-created stream facts contribute detail. A server event can
@@ -711,6 +1207,7 @@ class AppDiagnostics extends ChangeNotifier {
     required String hostKey,
     String? sessionKey,
     required HostEvent event,
+    DiagnosticComputerScope? computer,
   }) {
     final state = switch (event.type) {
       'disconnected' => DiagnosticConnectionState.disconnected,
@@ -723,59 +1220,78 @@ class AppDiagnostics extends ChangeNotifier {
     final reason = DiagnosticDisconnectReason.fromWire(code);
     final httpStatus = details?.httpStatus;
     final retryDelayMs = details?.retryDelayMs;
-    _record('connection', {
-      ..._identity(hostKey, sessionKey),
-      'state': state.name,
-      'request':
-          (sessionKey == null
-                  ? DiagnosticRequest.catalogStream
-                  : DiagnosticRequest.conversationStream)
-              .name,
-      if (reason != null) ...{
-        'reason': reason.name,
-        'code': reason.code,
-      } else if (code is String && _isKnownErrorCode(code))
-        'code': code,
-      if (details != null) ...{
-        'phase': details.phase.name,
-        'wasReady': details.wasReady,
-        if (details.transportCategory case final category?)
-          'transportCategory': category.name,
+    _record(
+      'connection',
+      {
+        'state': state.name,
+        'request':
+            (sessionKey == null
+                    ? DiagnosticRequest.catalogStream
+                    : DiagnosticRequest.conversationStream)
+                .name,
+        if (reason != null) ...{
+          'reason': reason.name,
+          'code': reason.code,
+        } else if (code is String && _isKnownErrorCode(code))
+          'code': code,
+        if (details != null) ...{
+          'phase': details.phase.name,
+          'wasReady': details.wasReady,
+          if (details.transportCategory case final category?)
+            'transportCategory': category.name,
+        },
+        if (httpStatus != null && httpStatus >= 100 && httpStatus <= 599)
+          'httpStatus': httpStatus,
+        if (retryDelayMs != null &&
+            retryDelayMs >= 0 &&
+            retryDelayMs <= _maxLegacyRetryMs)
+          'retryDelayMs': retryDelayMs,
       },
-      if (httpStatus != null && httpStatus >= 100 && httpStatus <= 599)
-        'httpStatus': httpStatus,
-      if (retryDelayMs != null &&
-          retryDelayMs >= 0 &&
-          retryDelayMs <= _maxLegacyRetryMs)
-        'retryDelayMs': retryDelayMs,
-    });
+      hostKey: hostKey,
+      sessionKey: sessionKey,
+      computer: computer,
+    );
   }
 
   void recordRoute({
     required String hostKey,
     required ConnectionRouteState route,
-  }) => _record('route', {..._identity(hostKey, null), 'state': route.name});
+    DiagnosticComputerScope? computer,
+  }) => _record(
+    'route',
+    {'state': route.name},
+    hostKey: hostKey,
+    computer: computer,
+  );
 
   void recordRouteFailure({
     required String hostKey,
     required ConnectionRouteFailure failure,
-  }) => _record('routeFailure', {
-    ..._identity(hostKey, null),
-    'route': failure.route.name,
-    'stage': failure.stage.name,
-    'category': failure.category.name,
-  });
+    DiagnosticComputerScope? computer,
+  }) => _record(
+    'routeFailure',
+    {
+      'route': failure.route.name,
+      'stage': failure.stage.name,
+      'category': failure.category.name,
+    },
+    hostKey: hostKey,
+    computer: computer,
+  );
 
   void recordReceipt({
     required String hostKey,
     String? sessionKey,
     required DiagnosticOperation operation,
     required DiagnosticReceiptOutcome outcome,
-  }) => _record('receipt', {
-    ..._identity(hostKey, sessionKey),
-    'operation': operation.name,
-    'outcome': outcome.name,
-  });
+    DiagnosticComputerScope? computer,
+  }) => _record(
+    'receipt',
+    {'operation': operation.name, 'outcome': outcome.name},
+    hostKey: hostKey,
+    sessionKey: sessionKey,
+    computer: computer,
+  );
 
   void recordLifecycle(DiagnosticLifecycleState state) =>
       _record('lifecycle', {'state': state.name});
@@ -786,6 +1302,7 @@ class AppDiagnostics extends ChangeNotifier {
     DiagnosticRequest? request,
     String? hostKey,
     String? sessionKey,
+    DiagnosticComputerScope? computer,
   }) {
     final refusalReason = switch (error) {
       ApiException(
@@ -803,15 +1320,20 @@ class AppDiagnostics extends ChangeNotifier {
       AccountException(:final status) => status,
       _ => null,
     };
-    _record('error', {
-      ..._identity(hostKey, sessionKey),
-      'source': source.name,
-      'category': classifyError(error).name,
-      if (request != null) 'request': request.name,
-      if (code != null && _isKnownErrorCode(code)) 'code': code,
-      if (status != null && status >= 100 && status <= 599)
-        'httpStatus': status,
-    });
+    _record(
+      'error',
+      {
+        'source': source.name,
+        'category': classifyError(error).name,
+        if (request != null) 'request': request.name,
+        if (code != null && _isKnownErrorCode(code)) 'code': code,
+        if (status != null && status >= 100 && status <= 599)
+          'httpStatus': status,
+      },
+      hostKey: hostKey,
+      sessionKey: sessionKey,
+      computer: computer,
+    );
   }
 
   // Only these codes may be retained. A response's arbitrary error field,
@@ -903,15 +1425,34 @@ class AppDiagnostics extends ChangeNotifier {
   /// Clears the account scope and prevents correlating identifiers across it.
   void clear() {
     if (_disposed) return;
+    _generation++;
+    _pairingGeneration++;
+    _exportEpoch++;
     _events.clear();
     _sendFailures.clear();
     _sendFailureExpiry?.cancel();
     _sendFailureExpiry = null;
+    _aliases.groups.clear();
+    _scheduleAliasExpiry(_now().toUtc());
+    _linkableStarts.clear();
+    _confirmedComputers.clear();
+    _computerScopes = Expando<DiagnosticComputerScope>();
+    _pairingFences.clear();
+    _processComputers.clear();
+    _attemptComputers.clear();
+    _pairingErasurePending = false;
     _salt = _newSalt();
-    _generation++;
+    _clearFailed = false;
+    _clearRequested = _clearInProgress = _loadStore != null;
+    if (_clearRequested && _store == null) {
+      if (_aliasRestoreComplete) {
+        _aliasRestoreComplete = false;
+        _initialization = null;
+      }
+      unawaited(initialize());
+    }
     _notifyAfterBuild();
-    _scheduleSave(_sendFailureStorageKey);
-    _scheduleSave(_storageKey);
+    _scheduleSave();
   }
 
   @override
@@ -920,6 +1461,13 @@ class AppDiagnostics extends ChangeNotifier {
     _events.clear();
     _sendFailures.clear();
     _sendFailureExpiry?.cancel();
+    _aliasExpiry?.cancel();
+    _aliases.groups.clear();
+    _linkableStarts.clear();
+    _confirmedComputers.clear();
+    _computerScopes = Expando<DiagnosticComputerScope>();
+    _processComputers.clear();
+    _attemptComputers.clear();
     _salt = [];
     super.dispose();
   }
@@ -937,14 +1485,59 @@ class AppDiagnostics extends ChangeNotifier {
     List<HostRateDiagnostic> hostRateDiagnostics = const [],
     DiagnosticHostRatesStatus? hostRateStatus,
     PushDiagnosticsSnapshot? pushDiagnostics,
+  }) => captureExport(
+    hostRateDiagnostics: hostRateDiagnostics,
+    hostRateStatus: hostRateStatus,
+    pushDiagnostics: pushDiagnostics,
+  ).document;
+
+  DiagnosticExport captureExport({
+    List<HostRateDiagnostic> hostRateDiagnostics = const [],
+    DiagnosticHostRatesStatus? hostRateStatus,
+    PushDiagnosticsSnapshot? pushDiagnostics,
   }) {
     final now = _now().toUtc();
     _expireSendFailures(now);
     _scheduleSendFailureExpiry(now);
+    _pruneAliases(now);
+    final generation = _generation;
+    final epoch = _exportEpoch;
+    final groups = {
+      if (_canGroupComputers)
+        for (final group in _aliases.groups)
+          if (group.verified != null)
+            for (final alias in group.members) alias: group,
+    };
     final failures = _sendFailures.encoded;
-    return const JsonEncoder.withIndent('  ').convert({
-      ...snapshot(),
-      if (failures != null) 'sendFailureEvents': jsonDecode(failures),
+    final occupied = _occupiedComputers();
+    final replacements = <Object, String>{};
+    DateTime? validUntil;
+    Map<String, Object?> renumber(Map<String, Object?> event) {
+      final alias = event['computer'];
+      if (alias is! String) return event;
+      final group = groups[alias];
+      if (group != null &&
+          (validUntil == null || group.expiresAt.isBefore(validUntil!))) {
+        validUntil = group.expiresAt;
+      }
+      final replacement = replacements.putIfAbsent(
+        group ?? alias,
+        () => _randomComputer(occupied),
+      );
+      return {...event, 'computer': replacement};
+    }
+
+    final document = const JsonEncoder.withIndent('  ').convert({
+      'schemaVersion': 1,
+      'generatedAt': now.toIso8601String(),
+      'build': buildInfo.toJson(),
+      'eventLimit': capacity,
+      'events': _events.map(renumber).toList(),
+      if (failures != null)
+        'sendFailureEvents': [
+          for (final row in jsonDecode(failures) as List)
+            renumber(row as Map<String, Object?>),
+        ],
       if (pushDiagnostics != null) 'push': pushDiagnostics.toJson(),
       if (hostRateStatus != null)
         'hostRateDiagnosticsStatus': hostRateStatus.code,
@@ -959,10 +1552,26 @@ class AppDiagnostics extends ChangeNotifier {
             },
         ],
     });
+    return (
+      document: document,
+      isCurrent: () {
+        if (_disposed || generation != _generation || epoch != _exportEpoch) {
+          return false;
+        }
+        final current = _now().toUtc();
+        if (!_pruneAliases(current) || epoch != _exportEpoch) return false;
+        final expiry = validUntil;
+        return !current.isBefore(now) &&
+            (expiry == null || current.isBefore(expiry));
+      },
+    );
   }
 }
 
-final appDiagnostics = AppDiagnostics(loadStore: SharedPreferences.getInstance);
+final appDiagnostics = AppDiagnostics(
+  loadStore: SharedPreferences.getInstance,
+  secretStore: const PlatformSecretStore(),
+);
 
 // The process owns the global instance, including before the widget tree exists.
 // Tests can override this Provider with an isolated log.
