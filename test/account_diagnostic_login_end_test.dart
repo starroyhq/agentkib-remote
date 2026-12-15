@@ -28,6 +28,8 @@ final _relay = AppConfig(
 
 typedef _Disk = ({Map<String, String> secrets, Map<String, Object> prefs});
 
+enum _ClearRetry { queued, markerReadFailed }
+
 class _SerialStore extends fixture.MemorySecretStore {
   _SerialStore(this.preferences);
 
@@ -112,6 +114,56 @@ void _recordFailure(AppDiagnostics log, {required bool signedIn}) {
   );
 }
 
+Future<({AccountRepository account, List<String> mutations})> _signIn(
+  _SerialStore store,
+  AppDiagnostics log, {
+  required bool delete,
+}) async {
+  final mutations = <String>[];
+  final account = AccountRepository(
+    config: _relay,
+    store: store,
+    client: MockClient((request) async {
+      expect(request.url.origin, _relay.apiOrigin.origin);
+      switch ((request.method, request.url.path)) {
+        case ('POST', '/v1/auth/native/login'):
+          return fixture.response(fixture.tokens());
+        case ('GET', '/v1/account'):
+          return fixture.response(fixture.account());
+        case ('GET', '/v1/account/devices'):
+          return fixture.response({'devices': <JsonMap>[]});
+        case ('GET', '/v1/account/sessions'):
+          return fixture.response({
+            'sessions': [
+              {'id': _session, 'current': true},
+            ],
+          });
+        case ('POST', '/v1/auth/logout') when !delete:
+        case ('DELETE', '/v1/account') when delete:
+          mutations.add(request.url.path);
+          return fixture.response({'ok': true});
+        default:
+          throw StateError('Unexpected synthetic account request');
+      }
+    }),
+  );
+  final container = ProviderContainer(
+    overrides: [
+      configProvider.overrideWithValue(_relay),
+      secretStoreProvider.overrideWithValue(store),
+      diagnosticsProvider.overrideWithValue(log),
+      accountProvider.overrideWith((_) => account),
+    ],
+  );
+  addTearDown(container.dispose);
+  await container.read(hostProvider).savedComputersReady;
+  await account.initialize();
+  await account.login(username: 'account_a', password: 'synthetic password');
+  await pumpEventQueue();
+  expect(account.diagnosticCheckpointBound, isTrue);
+  return (account: account, mutations: mutations);
+}
+
 Future<void> _recoverRetirement(_Disk image) async {
   final authKey = image.secrets.keys.singleWhere(
     (key) => key.startsWith('account.v1.'),
@@ -184,51 +236,11 @@ void main() {
         final storage = _SerialStore(preferences);
         final diagnostics = _diagnostics(storage, preferences);
         await diagnostics.initialize();
-        final dispatched = Completer<void>();
-        final account = AccountRepository(
-          config: _relay,
-          store: storage,
-          client: MockClient((request) async {
-            expect(request.url.origin, _relay.apiOrigin.origin);
-            switch ((request.method, request.url.path)) {
-              case ('POST', '/v1/auth/native/login'):
-                return fixture.response(fixture.tokens());
-              case ('GET', '/v1/account'):
-                return fixture.response(fixture.account());
-              case ('GET', '/v1/account/devices'):
-                return fixture.response({'devices': <JsonMap>[]});
-              case ('GET', '/v1/account/sessions'):
-                return fixture.response({
-                  'sessions': [
-                    {'id': _session, 'current': true},
-                  ],
-                });
-              case ('POST', '/v1/auth/logout') when !delete:
-              case ('DELETE', '/v1/account') when delete:
-                dispatched.complete();
-                return fixture.response({'ok': true});
-              default:
-                throw StateError('Unexpected synthetic account request');
-            }
-          }),
+        final (:account, :mutations) = await _signIn(
+          storage,
+          diagnostics,
+          delete: delete,
         );
-        final container = ProviderContainer(
-          overrides: [
-            configProvider.overrideWithValue(_relay),
-            secretStoreProvider.overrideWithValue(storage),
-            diagnosticsProvider.overrideWithValue(diagnostics),
-            accountProvider.overrideWith((_) => account),
-          ],
-        );
-        addTearDown(container.dispose);
-        await container.read(hostProvider).savedComputersReady;
-        await account.initialize();
-        await account.login(
-          username: 'account_a',
-          password: 'synthetic password',
-        );
-        await pumpEventQueue();
-        expect(account.diagnosticCheckpointBound, isTrue);
         _recordFailure(diagnostics, signedIn: true);
         await pumpEventQueue();
         expect(diagnostics.exportJson(), contains('sendFailureEvents'));
@@ -256,7 +268,7 @@ void main() {
           await ending;
         }
         await pumpEventQueue();
-        expect(dispatched.isCompleted, isTrue);
+        expect(mutations, [delete ? '/v1/account' : '/v1/auth/logout']);
         expect(account.profile, isNull);
         expect(storage.authRetirementImages, isNotEmpty);
         for (final image in storage.authRetirementImages) {
@@ -308,6 +320,96 @@ void main() {
         }
       },
     );
+
+    for (final retry in _ClearRetry.values) {
+      test(
+        '$operation clear retry preserves later diagnostics (${retry.name})',
+        () async {
+          final preferences = await SharedPreferences.getInstance();
+          final storage = _SerialStore(preferences);
+          final diagnostics = _diagnostics(storage, preferences);
+          await diagnostics.initialize();
+          final (:account, :mutations) = await _signIn(
+            storage,
+            diagnostics,
+            delete: delete,
+          );
+          final authKey = storage.values.keys.singleWhere(
+            (key) => key.startsWith('account.v1.'),
+          );
+          _recordFailure(diagnostics, signedIn: true);
+          await pumpEventQueue();
+          expect(
+            jsonDecode(preferences.getString(_failuresKey)!),
+            hasLength(1),
+          );
+          final preview = diagnostics.captureExport();
+          var failedMarkerRead = false;
+
+          if (retry == _ClearRetry.queued) {
+            storage.holdNextSave = true;
+            diagnostics.recordLifecycle(DiagnosticLifecycleState.paused);
+            await storage.saveStarted.future;
+            final ending = delete ? account.deleteAccount() : account.logout();
+            try {
+              await pumpEventQueue();
+              expect(account.profile, isNull);
+              expect(diagnostics.clearInProgress, isTrue);
+              // Retry while an earlier clear is still queued behind a save.
+              diagnostics.clear();
+            } finally {
+              storage.releaseSave.complete();
+              await ending;
+            }
+          } else {
+            storage.onRead = (key) async {
+              final value = storage.values[key];
+              if (!failedMarkerRead &&
+                  key == authKey &&
+                  value != null &&
+                  (jsonDecode(value) as JsonMap)['refreshToken'] == null) {
+                failedMarkerRead = true;
+                throw StateError(
+                  'Synthetic interruption during marker readback',
+                );
+              }
+              return value;
+            };
+            await (delete ? account.deleteAccount() : account.logout());
+            expect(failedMarkerRead, isTrue);
+            storage.onRead = null;
+            diagnostics.clear();
+          }
+          await pumpEventQueue();
+          expect(account.profile, isNull);
+          expect(mutations, [delete ? '/v1/account' : '/v1/auth/logout']);
+          expect(preview.isCurrent(), isFalse);
+          expect(diagnostics.clearInProgress, isFalse);
+          expect(diagnostics.clearFailed, isFalse);
+          expect(diagnostics.hasEvents, isFalse);
+          expect(preferences.getString(_failuresKey), isNull);
+
+          _recordFailure(diagnostics, signedIn: false);
+          await pumpEventQueue();
+          await preferences.reload();
+          expect(
+            jsonDecode(preferences.getString(_failuresKey)!),
+            hasLength(1),
+          );
+          final cold = _diagnostics(storage, preferences);
+          await cold.initialize();
+          await pumpEventQueue();
+          final output = jsonDecode(cold.exportJson()) as JsonMap;
+          expect(output['events'], hasLength(1));
+          expect(output['sendFailureEvents'], hasLength(1));
+          expect(storage.values.containsKey(authKey), isFalse);
+          expect(
+            jsonDecode(preferences.getString(_failuresKey)!),
+            hasLength(1),
+          );
+        },
+      );
+    }
   }
 
   test(

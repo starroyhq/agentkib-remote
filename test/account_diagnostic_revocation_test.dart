@@ -36,6 +36,8 @@ const _revokedReceipt = {
 
 enum _DirectoryReadStart { beforeDispatch, whileInFlight, afterResponse }
 
+enum _StartupEvidence { directory, receipt, checkpoint }
+
 Json _device(String id, {bool revoked = false, bool online = true}) => {
   'deviceId': id,
   if (!revoked) 'controlHost': '$id.control.remote.agentkib.com',
@@ -49,11 +51,12 @@ Json _directory({bool revoked = false, bool online = true}) => {
 
 Json _coldDirectory({
   bool firstRevoked = true,
+  bool secondRevoked = false,
   required bool revokedWhileStopped,
 }) => {
   'devices': [
     _device(_deviceId, revoked: firstRevoked),
-    _device(_otherDeviceId),
+    _device(_otherDeviceId, revoked: secondRevoked),
     _device(_thirdDeviceId, revoked: revokedWhileStopped),
   ],
 };
@@ -1395,55 +1398,344 @@ void main() {
     },
   );
 
-  for (final listedInPartial in [false, true]) {
-    test('a new revoke still invalidates the export after a partial directory '
-        '(listed in partial=$listedInPartial)', () async {
+  const directory = _StartupEvidence.directory;
+  const receipt = _StartupEvidence.receipt;
+  const initialRead = _StartupEvidence.checkpoint;
+  for (final (order, hasHistory) in [
+    ([initialRead, directory, receipt], false),
+    ([initialRead, receipt, directory], false),
+    ([directory, initialRead, receipt], false),
+    ([directory, receipt, initialRead], false),
+    ([receipt, initialRead, directory], false),
+    ([receipt, directory, initialRead], false),
+    ([directory, receipt, initialRead], true),
+  ]) {
+    test('${order.map((event) => event.name).join(' → ')} retains events after '
+        'the same revoke (older revoke=$hasHistory)', () async {
       SharedPreferences.setMockInitialValues({});
       final storage = fixture.MemorySecretStore();
       final server = _Server()
-        ..directory = {
-          'devices': [_device(_deviceId), _device(_otherDeviceId)],
-        };
-      final (:account, :diagnostics, host: _, server: _) = await _mountAccount(
+        ..directory = _coldDirectory(
+          firstRevoked: hasHistory,
+          revokedWhileStopped: false,
+        );
+      final first = await _mountAccount(
         retainedStorage: storage,
         retainedServer: server,
       );
-      expect(account.diagnosticCheckpointBound, isTrue);
-      expect(account.cachedDevices.map((device) => device.id), [
-        _deviceId,
-        _otherDeviceId,
-      ]);
-      server.nextDirectory = Future.value(
-        fixture.response({
-          'devices': [
-            _device(_deviceId),
-            _device(_otherDeviceId),
-            if (listedInPartial) _device(_thirdDeviceId),
-          ],
-        }, 206),
+      _recordSendFailure(first.diagnostics);
+      await pumpEventQueue();
+      final checkpoint = storage.values[_tableKey];
+      expect(checkpoint, isNotNull);
+      expect(_settledCount(storage), hasHistory ? 1 : null);
+
+      final heldCheckpoint = Completer<String?>();
+      storage.onRead = (key) async =>
+          key == _tableKey ? heldCheckpoint.future : storage.values[key];
+      final firstDirectory = Completer<http.Response>();
+      server.nextDirectory = firstDirectory.future;
+      final (:account, :diagnostics, host: _, server: _) = await _mountAccount(
+        retainedStorage: storage,
+        retainedServer: server,
+        signIn: false,
+        restoreFirst: false,
+      );
+      await pumpEventQueue();
+      expect(server.nextDirectory, isNull);
+      expect(account.hasDeviceDirectory, isFalse);
+
+      late Future<Json> localRevoke;
+      late DiagnosticExport afterDispatch;
+      for (final event in order) {
+        switch (event) {
+          case _StartupEvidence.checkpoint:
+            storage.onRead = null;
+            heldCheckpoint.complete(checkpoint);
+            await diagnostics.initialize();
+          case _StartupEvidence.directory:
+            final includesReceipt =
+                order.indexOf(receipt) < order.indexOf(directory);
+            firstDirectory.complete(
+              fixture.response(
+                _coldDirectory(
+                  firstRevoked: hasHistory,
+                  secondRevoked: includesReceipt,
+                  revokedWhileStopped: false,
+                ),
+              ),
+            );
+            await pumpEventQueue();
+            expect(account.cachedDevices[1].revoked, includesReceipt);
+          case _StartupEvidence.receipt:
+            localRevoke = account.revokeDevice(_otherDeviceId);
+            expect(
+              await server.deleteDispatched.future,
+              '/v1/account/devices/$_otherDeviceId',
+            );
+            _recordSendFailure(diagnostics, deviceId: _thirdDeviceId);
+            afterDispatch = diagnostics.captureExport();
+            server.deleteReply.complete(fixture.response(_revokedReceipt));
+            await pumpEventQueue();
+            expect(account.isDeviceRevocationConfirmed(_otherDeviceId), isTrue);
+        }
+      }
+      expect(await localRevoke, _revokedReceipt);
+      _recordSendFailure(diagnostics, deviceId: _thirdDeviceId);
+      final beforeRefresh = diagnostics.captureExport();
+      expect(diagnostics.length, 2);
+      expect(afterDispatch.isCurrent(), isTrue);
+
+      server.directory = _coldDirectory(
+        firstRevoked: hasHistory,
+        secondRevoked: true,
+        revokedWhileStopped: false,
       );
       await account.devices();
-      expect(account.diagnosticCheckpointBound, isFalse);
+      await pumpEventQueue();
+      expect(beforeRefresh.isCurrent(), isTrue);
+      expect(diagnostics.length, 2);
+      expect(diagnostics.exportJson(), contains('sendFailureEvents'));
+      expect(_settledCount(storage), hasHistory ? 2 : 1);
 
-      _recordSendFailure(diagnostics);
-      final pendingExport = diagnostics.captureExport();
-      expect(pendingExport.document, contains('sendFailureEvents'));
       server.directory = _coldDirectory(
-        firstRevoked: false,
+        firstRevoked: hasHistory,
+        secondRevoked: true,
         revokedWhileStopped: true,
       );
       await account.devices();
       await pumpEventQueue();
+      expect(beforeRefresh.isCurrent(), isFalse);
+      expect(diagnostics.hasEvents, isFalse);
+      expect(_settledCount(storage), hasHistory ? 3 : 2);
+    });
+  }
 
+  test(
+    'a receipt with no prior active row does not hide a separate revoke',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final storage = fixture.MemorySecretStore();
+      final server = _Server()
+        ..directory = _coldDirectory(
+          firstRevoked: false,
+          secondRevoked: true,
+          revokedWhileStopped: false,
+        );
+      final first = await _mountAccount(
+        retainedStorage: storage,
+        retainedServer: server,
+      );
+      _recordSendFailure(first.diagnostics, deviceId: _deviceId);
+      await pumpEventQueue();
+      final checkpoint = storage.values[_tableKey];
+      expect(_settledCount(storage), 1);
+
+      final heldCheckpoint = Completer<String?>();
+      storage.onRead = (key) async =>
+          key == _tableKey ? heldCheckpoint.future : storage.values[key];
+      final firstDirectory = Completer<http.Response>();
+      server.nextDirectory = firstDirectory.future;
+      final (:account, :diagnostics, host: _, server: _) = await _mountAccount(
+        retainedStorage: storage,
+        retainedServer: server,
+        signIn: false,
+        restoreFirst: false,
+      );
+      await pumpEventQueue();
+      expect(server.nextDirectory, isNull);
+      expect(account.hasDeviceDirectory, isFalse);
+
+      final repeat = account.revokeDevice(_otherDeviceId);
+      expect(
+        await server.deleteDispatched.future,
+        '/v1/account/devices/$_otherDeviceId',
+      );
+      _recordSendFailure(diagnostics, deviceId: _deviceId);
+      final pendingExport = diagnostics.captureExport();
+      server.deleteReply.complete(fixture.response(_revokedReceipt));
+      await pumpEventQueue();
+      expect(account.isDeviceRevocationConfirmed(_otherDeviceId), isTrue);
+      expect(_settledCount(storage), 1);
+
+      firstDirectory.complete(
+        fixture.response(
+          _coldDirectory(
+            firstRevoked: false,
+            secondRevoked: true,
+            revokedWhileStopped: true,
+          ),
+        ),
+      );
+      await pumpEventQueue();
       expect(account.cachedDevices.last.revoked, isTrue);
+      storage.onRead = null;
+      heldCheckpoint.complete(checkpoint);
+      expect(await repeat, _revokedReceipt);
+      await diagnostics.initialize();
+      await pumpEventQueue();
+
       expect(pendingExport.isCurrent(), isFalse);
       expect(diagnostics.hasEvents, isFalse);
-      expect(_settledCount(storage), isNull);
-      diagnostics.recordLifecycle(_phase);
-      final fresh = diagnostics.captureExport();
-      await account.devices();
-      expect(fresh.isCurrent(), isTrue);
-    });
+      expect(_settledCount(storage), 2);
+    },
+  );
+
+  for (final history in [1, 2]) {
+    test(
+      'directory count rollback stays invalid after a new revoke (history=$history)',
+      () async {
+        const untouched = 'dddddddddddddddddddddddddddddddd';
+        SharedPreferences.setMockInitialValues({});
+        final storage = fixture.MemorySecretStore();
+        final server = _Server()
+          ..directory = {
+            'devices': [
+              _device(_deviceId, revoked: true),
+              if (history == 2) _device(_otherDeviceId, revoked: true),
+              _device(untouched),
+            ],
+          };
+        final first = await _mountAccount(
+          retainedStorage: storage,
+          retainedServer: server,
+        );
+        _recordSendFailure(first.diagnostics, deviceId: untouched);
+        await pumpEventQueue();
+        final checkpoint = storage.values[_tableKey];
+        expect(_settledCount(storage), history);
+
+        final heldCheckpoint = Completer<String?>();
+        storage.onRead = (key) async =>
+            key == _tableKey ? heldCheckpoint.future : storage.values[key];
+        server.directory = {
+          'devices': [_device(untouched)],
+        };
+        final (
+          :account,
+          :diagnostics,
+          host: _,
+          server: _,
+        ) = await _mountAccount(
+          retainedStorage: storage,
+          retainedServer: server,
+          signIn: false,
+          restoreFirst: false,
+        );
+        await pumpEventQueue();
+        expect(account.cachedDevices.single.id, untouched);
+        _recordSendFailure(diagnostics, deviceId: untouched);
+        final beforeRevoke = diagnostics.captureExport();
+        server.directory = {
+          'devices': [
+            _device(_thirdDeviceId, revoked: true),
+            _device(untouched),
+          ],
+        };
+        await account.devices();
+        expect(account.cachedDevices.first.revoked, isTrue);
+        diagnostics.recordLifecycle(DiagnosticLifecycleState.resumed);
+        final afterRevoke = diagnostics.captureExport();
+
+        storage.onRead = null;
+        heldCheckpoint.complete(checkpoint);
+        await diagnostics.initialize();
+        await pumpEventQueue();
+
+        expect(account.diagnosticCheckpointBound, isFalse);
+        expect(_settledCount(storage), isNull);
+        expect(beforeRevoke.isCurrent(), isFalse);
+        expect(afterRevoke.isCurrent(), isTrue);
+        expect(diagnostics.length, 1);
+        expect(diagnostics.exportJson(), isNot(contains('sendFailureEvents')));
+      },
+    );
+  }
+
+  for (final (listedInPartial, holdCheckpoint) in [
+    (false, false),
+    (true, false),
+    (false, true),
+    (true, true),
+  ]) {
+    test(
+      'a new revoke still invalidates the export after a partial directory '
+      '(listed in partial=$listedInPartial, checkpoint held=$holdCheckpoint)',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final storage = fixture.MemorySecretStore();
+        final server = _Server()
+          ..directory = {
+            'devices': [_device(_deviceId), _device(_otherDeviceId)],
+          };
+        final first = await _mountAccount(
+          retainedStorage: storage,
+          retainedServer: server,
+        );
+        _recordSendFailure(first.diagnostics);
+        await pumpEventQueue();
+        final checkpoint = storage.values[_tableKey];
+        expect(checkpoint, isNotNull);
+        final heldCheckpoint = Completer<String?>();
+        if (holdCheckpoint) {
+          storage.onRead = (key) async =>
+              key == _tableKey ? heldCheckpoint.future : storage.values[key];
+        }
+        final (
+          :account,
+          :diagnostics,
+          host: _,
+          server: _,
+        ) = await _mountAccount(
+          retainedStorage: storage,
+          retainedServer: server,
+          signIn: false,
+          restoreFirst: !holdCheckpoint,
+        );
+        await pumpEventQueue();
+        expect(account.diagnosticCheckpointBound, isTrue);
+        expect(account.cachedDevices.map((device) => device.id), [
+          _deviceId,
+          _otherDeviceId,
+        ]);
+        server.nextDirectory = Future.value(
+          fixture.response({
+            'devices': [
+              _device(_deviceId),
+              _device(_otherDeviceId),
+              if (listedInPartial) _device(_thirdDeviceId),
+            ],
+          }, 206),
+        );
+        await account.devices();
+        expect(account.diagnosticCheckpointBound, isFalse);
+        if (holdCheckpoint) {
+          storage.onRead = null;
+          heldCheckpoint.complete(checkpoint);
+          await diagnostics.initialize();
+        }
+        await pumpEventQueue();
+        expect(diagnostics.hasEvents, isFalse);
+
+        _recordSendFailure(diagnostics);
+        final pendingExport = diagnostics.captureExport();
+        expect(pendingExport.document, contains('sendFailureEvents'));
+        server.directory = _coldDirectory(
+          firstRevoked: false,
+          revokedWhileStopped: true,
+        );
+        await account.devices();
+        await pumpEventQueue();
+
+        expect(account.cachedDevices.last.revoked, isTrue);
+        expect(pendingExport.isCurrent(), isFalse);
+        expect(diagnostics.hasEvents, isFalse);
+        expect(_settledCount(storage), isNull);
+        diagnostics.recordLifecycle(_phase);
+        final fresh = diagnostics.captureExport();
+        await account.devices();
+        expect(fresh.isCurrent(), isTrue);
+      },
+    );
   }
 
   for (final reply in <Json>[

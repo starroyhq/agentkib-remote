@@ -345,6 +345,27 @@ typedef DiagnosticExport = ({
   Duration? Function() timeUntilExpiry,
 });
 
+typedef _StartupRevocationEvidence = ({
+  int count,
+  int generation,
+  bool Function() loginIsCurrent,
+});
+
+class _DiagnosticLoginRetirement {
+  _DiagnosticLoginRetirement(this._releaseLogin);
+
+  final Future<bool> Function() _releaseLogin;
+  Future<bool>? _attempt;
+  bool _released = false;
+
+  Future<bool> release() {
+    if (_released) return Future.value(true);
+    return _attempt ??= Future<bool>.sync(_releaseLogin)
+        .then((removed) => _released = removed, onError: (Object _) => false)
+        .whenComplete(() => _attempt = null);
+  }
+}
+
 /// Available only from access verified on the connection that owns the event.
 class DiagnosticComputerScope {
   DiagnosticComputerScope._(
@@ -407,6 +428,7 @@ class AppDiagnostics extends ChangeNotifier {
   Future<void>? _initialization, _saving;
   Future<bool>? _pendingStorageClear;
   Future<bool>? _latestClearFence;
+  _DiagnosticLoginRetirement? _loginRetirement;
   int _checkpointResetEpoch = 0;
   int? _revokedCount;
   ({int firstCount, int latestCount, int generation})? _startupRevocations;
@@ -416,8 +438,9 @@ class AppDiagnostics extends ChangeNotifier {
     Completer<DiagnosticDirectoryResult> result,
   })?
   _startupAccountDirectory;
-  ({int count, int generation, bool Function() loginIsCurrent})?
-  _startupAccountPositives;
+  _StartupRevocationEvidence? _startupIndependentRevocations;
+  _StartupRevocationEvidence? _startupUncoveredRevocations;
+  _StartupRevocationEvidence? _startupLowestCompleteCount;
   int? _retiredStartupPositiveRows;
   Timer? _sendFailureExpiry, _aliasExpiry, _clearWarning;
   DateTime? _aliasExpiryAt, _lastAliasTime;
@@ -1004,24 +1027,47 @@ class AppDiagnostics extends ChangeNotifier {
   ) {
     if (_disposed) return DiagnosticDirectoryResult.unavailable;
     final generation = _generation;
-    if (_loadStore != null &&
-        !_aliasRestoreComplete &&
-        !read.independentlyRevoked) {
+    if (_loadStore != null && !_aliasRestoreComplete) {
+      // A verified new target retires exports immediately. Even so, the
+      // complete count must wait for the same login's initial checkpoint.
+      if (read.independentlyRevoked) clear();
       // Apply admitted evidence before exposing any old records to callers of
       // initialize. Keep positive evidence even if a later read downgrades
       // the count. A repeated observation must not retire a newer clear.
-      final positives = _startupAccountPositives;
-      if (read.firstComparable &&
-          read.compareSavedCount &&
-          read.independentPositiveRows > 0 &&
-          (positives == null ||
-              !positives.loginIsCurrent() ||
-              read.independentPositiveRows > positives.count)) {
-        _startupAccountPositives = (
-          count: read.independentPositiveRows,
-          generation: generation,
-          loginIsCurrent: read.loginIsCurrent,
+      if (read.firstComparable && read.compareSavedCount) {
+        _StartupRevocationEvidence? keep(
+          _StartupRevocationEvidence? existing,
+          int count,
+        ) =>
+            count > 0 &&
+                (existing == null ||
+                    !existing.loginIsCurrent() ||
+                    count > existing.count)
+            ? (
+                count: count,
+                generation: generation,
+                loginIsCurrent: read.loginIsCurrent,
+              )
+            : existing;
+        _startupIndependentRevocations = keep(
+          _startupIndependentRevocations,
+          read.independentPositiveRows,
         );
+        _startupUncoveredRevocations = keep(
+          _startupUncoveredRevocations,
+          _uncoveredPositiveRows(read, hasHistory: true),
+        );
+        final lowest = _startupLowestCompleteCount;
+        if (read.revokedCount case final count?
+            when lowest == null ||
+                !lowest.loginIsCurrent() ||
+                count < lowest.count) {
+          _startupLowestCompleteCount = (
+            count: count,
+            generation: generation,
+            loginIsCurrent: read.loginIsCurrent,
+          );
+        }
       }
       _startupAccountDirectory?.result.complete(
         DiagnosticDirectoryResult.unavailable,
@@ -1041,9 +1087,15 @@ class AppDiagnostics extends ChangeNotifier {
   void _settleStartupAccountDirectory() {
     final pending = _startupAccountDirectory;
     if (pending == null) return;
-    final positives = _startupAccountPositives;
+    final settledCount = _aliasStorage.revokedCount;
+    final positives = settledCount == 0
+        ? _startupIndependentRevocations
+        : _startupUncoveredRevocations;
+    final lowest = _startupLowestCompleteCount;
     _startupAccountDirectory = null;
-    _startupAccountPositives = null;
+    _startupIndependentRevocations = null;
+    _startupUncoveredRevocations = null;
+    _startupLowestCompleteCount = null;
     // The partial lower bound is solely a proof to retire records. It is
     // never used to establish or advance a comparable checkpoint.
     final provesNew =
@@ -1051,7 +1103,19 @@ class AppDiagnostics extends ChangeNotifier {
         positives.loginIsCurrent() &&
         positives.generation == _generation &&
         _aliasStorage.canCompareRevocations &&
-        positives.count > _aliasStorage.revokedCount;
+        positives.count > settledCount;
+    if (!_disposed &&
+        lowest != null &&
+        lowest.loginIsCurrent() &&
+        _aliasStorage.canCompareRevocations &&
+        lowest.count < settledCount) {
+      // A later full view cannot erase contrary evidence already admitted
+      // during startup. The old scalar is no longer safe for this login.
+      _isolateAccountHistory();
+      if (provesNew) clear();
+      pending.result.complete(DiagnosticDirectoryResult.incompatible);
+      return;
+    }
     if (provesNew && !pending.read.incompatible && !pending.read.isCurrent()) {
       // The next complete view can settle these already retired rows. The
       // account still validates their IDs and monotonicity in this process.
@@ -1064,6 +1128,18 @@ class AppDiagnostics extends ChangeNotifier {
         startupShowsNewRevocation: provesNew,
       ),
     );
+  }
+
+  static int _uncoveredPositiveRows(
+    DiagnosticAccountDirectory read, {
+    required bool hasHistory,
+  }) {
+    // For a nonempty restore point, a local receipt can refer to a historical
+    // revoke. A complete read may discount only IDs proven active this login.
+    // A partial read only supplies a lower bound of independent positives.
+    return !hasHistory || read.incompatible
+        ? read.independentPositiveRows
+        : read.positiveRowsWithoutKnownLocalRevocations;
   }
 
   FutureOr<DiagnosticDirectoryResult> _reconcileAccountDirectory(
@@ -1092,12 +1168,13 @@ class AppDiagnostics extends ChangeNotifier {
     }
     final count = read.revokedCount;
     if (read.independentlyRevoked) {
-      if (count != null && _allowAccountAliases) _revokedCount = count;
-      clear();
-      if (count != null && _allowAccountAliases) {
+      if (count != null && _allowAccountAliases && !read.firstComparable) {
+        _revokedCount = count;
+        if (generation == _generation) clear();
         _retiredStartupPositiveRows = null;
         return DiagnosticDirectoryResult.accepted;
       }
+      if (generation == _generation) clear();
     }
     if (count == null || !read.isCurrent()) {
       // A newer receipt can fence an older directory's count without taking
@@ -1152,12 +1229,10 @@ class AppDiagnostics extends ChangeNotifier {
     _revokedCount = count;
     final alreadyRetired = _retiredStartupPositiveRows;
     _retiredStartupPositiveRows = null;
-    final newlyRevoked = !read.compareSavedCount
-        ? count > previousCount
-        : startupShowsNewRevocation ??
-              (alreadyRetired == null
-                  ? count > previousCount
-                  : read.independentPositiveRows > alreadyRetired);
+    final newlyRevoked =
+        (read.compareSavedCount ? startupShowsNewRevocation : null) ??
+        _uncoveredPositiveRows(read, hasHistory: previousCount > 0) >
+            (alreadyRetired ?? previousCount);
     if (compare && newlyRevoked && generation == _generation) {
       clear();
     } else {
@@ -1290,13 +1365,27 @@ class AppDiagnostics extends ChangeNotifier {
       final generation = _generation;
       if (_pendingStorageClear case final fence?) {
         _pendingStorageClear = null;
-        final cleared = await _aliasStorage.finishClear(
+        var cleared = await _aliasStorage.finishClear(
           store,
           fence,
           () => !_disposed && generation == _generation,
           readRevokedCount: () => _revokedCount,
         );
         if (_disposed || generation != _generation) continue;
+        if (cleared) {
+          _latestClearFence = Future.value(true);
+          final retirement = _loginRetirement;
+          if (retirement != null) {
+            // Finish any token-free journal before writing post-logout logs.
+            // Failed secure readback still has the same explicit Retry path.
+            cleared = await retirement.release();
+            if (_disposed || generation != _generation) continue;
+            if (!cleared && identical(_loginRetirement, retirement)) {
+              cleared = await retirement.release();
+              if (_disposed || generation != _generation) continue;
+            }
+          }
+        }
         _stopClearWarning();
         _clearInProgress = false;
         _clearFailed = !cleared;
@@ -1885,27 +1974,61 @@ class AppDiagnostics extends ChangeNotifier {
   void resetRevocationCheckpoint() {
     _checkpointResetEpoch++;
     _latestClearFence = null;
+    _loginRetirement = null;
     _revokedCount = 0;
     _startupRevocations = null;
     _retiredStartupPositiveRows = null;
     unawaited(_persistRevocationCheckpoint(0));
   }
 
-  Future<bool> retireAccountDiagnostics(DiagnosticRetirement retirement) {
+  Future<bool> retireAccountDiagnostics(
+    DiagnosticRetirement retirement, {
+    Future<bool> Function()? releaseLogin,
+  }) {
     if (_disposed) return Future.value(false);
     switch (retirement) {
       case DiagnosticRetirement.dispatch:
         clear();
+        return _latestClearFence ?? Future.value(_loadStore == null);
       case DiagnosticRetirement.endedLogin:
         final fence = _latestClearFence;
         resetRevocationCheckpoint();
-        return fence ?? Future.value(_loadStore == null);
+        return _followLoginRetirement(fence, releaseLogin);
       case DiagnosticRetirement.recoverEndedLogin:
         // The marker resumes an earlier retirement. Keep this boot's events
         // while invalidating the store from the previous login.
         _isolateAccountHistory();
+        return _followLoginRetirement(_latestClearFence, releaseLogin);
     }
-    return _latestClearFence ?? Future.value(_loadStore == null);
+  }
+
+  Future<bool> _followLoginRetirement(
+    Future<bool>? currentFence,
+    Future<bool> Function()? releaseLogin,
+  ) {
+    final fence = currentFence ?? Future.value(_loadStore == null);
+    if (releaseLogin != null) {
+      final retirement = _loginRetirement = _DiagnosticLoginRetirement(
+        releaseLogin,
+      );
+      _releaseLoginAfterFence(retirement, fence);
+    }
+    return fence;
+  }
+
+  void _releaseLoginAfterFence(
+    _DiagnosticLoginRetirement retirement,
+    Future<bool> fence,
+  ) {
+    unawaited(
+      fence.then((confirmed) async {
+        if (confirmed &&
+            !_disposed &&
+            identical(_loginRetirement, retirement)) {
+          await retirement.release();
+        }
+      }),
+    );
   }
 
   /// Bound only after the accepted login's secure fence is read back. The
@@ -1994,6 +2117,9 @@ class AppDiagnostics extends ChangeNotifier {
 
   void _queueStorageClear(Future<bool> fence) {
     _latestClearFence = fence;
+    if (_loginRetirement case final retirement?) {
+      _releaseLoginAfterFence(retirement, fence);
+    }
     _pendingStorageClear = fence;
     _clearInProgress = true;
     _stopClearWarning();
@@ -2005,6 +2131,7 @@ class AppDiagnostics extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _loginRetirement = null;
     _settleStartupAccountDirectory();
     _events.clear();
     _restoredEvents.clear();
