@@ -275,6 +275,59 @@ MediaQueryData paneMediaQuery(MediaQueryData media, Rect bounds) {
   );
 }
 
+double _paneBottomInset(MediaQueryData media, Rect pane) {
+  final bottom = media.viewInsets.bottom;
+  if (!bottom.isFinite) return 0.0;
+  return math.max(0.0, bottom - (media.size.height - pane.bottom));
+}
+
+/// Clamps transient negative or non-finite platform insets (such as spring
+/// keyboard dismissal overshoot on iOS) to zero before descendants pass them
+/// into [Padding] or layout constraints.
+class NonNegativeViewInsets extends StatelessWidget {
+  const NonNegativeViewInsets({super.key, required this.child});
+
+  final Widget child;
+
+  static EdgeInsets _clampNonNegative(EdgeInsets insets) =>
+      insets.isNonNegative &&
+          insets.left.isFinite &&
+          insets.top.isFinite &&
+          insets.right.isFinite &&
+          insets.bottom.isFinite
+      ? insets
+      : EdgeInsets.fromLTRB(
+          insets.left.isFinite ? math.max(0.0, insets.left) : 0.0,
+          insets.top.isFinite ? math.max(0.0, insets.top) : 0.0,
+          insets.right.isFinite ? math.max(0.0, insets.right) : 0.0,
+          insets.bottom.isFinite ? math.max(0.0, insets.bottom) : 0.0,
+        );
+
+  /// Returns [data] unchanged when all insets are finite and non-negative, or
+  /// a copy with negative or non-finite edges clamped to zero.
+  static MediaQueryData sanitize(MediaQueryData data) {
+    final viewInsets = _clampNonNegative(data.viewInsets);
+    final padding = _clampNonNegative(data.padding);
+    final viewPadding = _clampNonNegative(data.viewPadding);
+    if (identical(viewInsets, data.viewInsets) &&
+        identical(padding, data.padding) &&
+        identical(viewPadding, data.viewPadding)) {
+      return data;
+    }
+    return data.copyWith(
+      viewInsets: viewInsets,
+      padding: padding,
+      viewPadding: viewPadding,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    return MediaQuery(data: sanitize(media), child: child);
+  }
+}
+
 /// Tab navigation configuration merged into the Duo vertical rail on compact
 /// outer-screen tab roots (Artboard 17.1).
 @immutable
@@ -1032,12 +1085,13 @@ class _PaneAlert<T> extends StatelessWidget {
               : actions.reversed.toList())
         : actions;
 
+    final paneBottomInset = _paneBottomInset(media, pane);
     return Padding(
       padding: paneInsets(media.size, pane),
       child: MediaQuery(
         data: paneMedia,
         child: Padding(
-          padding: EdgeInsets.only(bottom: media.viewInsets.bottom),
+          padding: EdgeInsets.only(bottom: paneBottomInset),
           child: SafeArea(
             minimum: const EdgeInsets.all(16),
             child: Align(
@@ -1188,10 +1242,7 @@ class _PaneSheetState extends State<_PaneSheet>
     final duo = DuoWindowLayout.of(context);
     final pane = duo.modalPaneBounds ?? (Offset.zero & media.size);
     final paneMedia = paneMediaQuery(media, pane);
-    final paneBottomInset = math.max(
-      0.0,
-      media.viewInsets.bottom - (media.size.height - pane.bottom),
-    );
+    final paneBottomInset = _paneBottomInset(media, pane);
     return Padding(
       padding: paneInsets(media.size, pane),
       child: MediaQuery(

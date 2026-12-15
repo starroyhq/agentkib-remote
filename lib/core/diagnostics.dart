@@ -213,9 +213,7 @@ final class DiagnosticBuildInfo {
     this.mode = DiagnosticBuildMode.debug,
     this.environment = DiagnosticEnvironment.development,
   }) : appVersion = _numericVersion(appVersion),
-       buildNumber = RegExp(r'^\d{1,10}$').hasMatch(buildNumber)
-           ? buildNumber
-           : 'unknown',
+       buildNumber = _numericBuildNumber(buildNumber),
        appSha = _sha(appSha),
        componentSha = _sha(componentSha),
        systemVersion = _numericVersion(systemVersion);
@@ -254,10 +252,50 @@ final class DiagnosticBuildInfo {
   final DiagnosticBuildMode mode;
   final DiagnosticEnvironment environment;
 
+  static const _buildInfoChannel = MethodChannel(
+    'ai.agentkib.remote/build-info',
+  );
+
+  Future<DiagnosticBuildInfo> _withInstalledVersion() async {
+    final Object? installed;
+    try {
+      installed = await _buildInfoChannel
+          .invokeMethod<Object?>('read')
+          .timeout(const Duration(seconds: 1));
+    } on MissingPluginException {
+      return this;
+    } on PlatformException {
+      return this;
+    } on TimeoutException {
+      return this;
+    }
+    if (installed is! Map) return this;
+    final installedVersion = installed['appVersion'];
+    final installedNumber = installed['buildNumber'];
+    final version = _numericVersion(
+      installedVersion is String ? installedVersion : '',
+    );
+    final number = _numericBuildNumber(
+      installedNumber is String ? installedNumber : '',
+    );
+    return DiagnosticBuildInfo(
+      appVersion: version == 'unknown' ? appVersion : version,
+      buildNumber: number == 'unknown' ? buildNumber : number,
+      appSha: appSha,
+      componentSha: componentSha,
+      system: system,
+      systemVersion: systemVersion,
+      mode: mode,
+      environment: environment,
+    );
+  }
+
   static String _numericVersion(String value) =>
       RegExp(r'^\d{1,4}(?:\.\d{1,4}){0,3}$').hasMatch(value)
       ? value
       : 'unknown';
+  static String _numericBuildNumber(String value) =>
+      RegExp(r'^\d{1,10}$').hasMatch(value) ? value : 'unknown';
   static String _sha(String value) =>
       RegExp(r'^(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})$').hasMatch(value)
       ? value.toLowerCase()
@@ -395,7 +433,7 @@ class AppDiagnostics extends ChangeNotifier {
     SecretStore? secretStore,
     // Direct unit instances may exercise storage without an account service.
     Future<DiagnosticStoredLogin> Function()? loadDiagnosticLogin,
-  }) : buildInfo = buildInfo ?? DiagnosticBuildInfo.environment(),
+  }) : _buildInfo = buildInfo ?? DiagnosticBuildInfo.environment(),
        _now = now ?? DateTime.now,
        _loadStore = loadStore,
        _loadDiagnosticLogin = loadDiagnosticLogin,
@@ -408,7 +446,8 @@ class AppDiagnostics extends ChangeNotifier {
   static const _sendFailureStorageKey = 'diagnostics.sendFailures.v1';
   static const _maxStoredLength = 256 * 1024;
   static const _clearWarningDelay = Duration(seconds: 5);
-  final DiagnosticBuildInfo buildInfo;
+  DiagnosticBuildInfo _buildInfo;
+  DiagnosticBuildInfo get buildInfo => _buildInfo;
   final DateTime Function() _now;
   final Future<SharedPreferences> Function()? _loadStore;
   final Future<DiagnosticStoredLogin> Function()? _loadDiagnosticLogin;
@@ -474,6 +513,12 @@ class AppDiagnostics extends ChangeNotifier {
   bool get _clearWaitExpired =>
       _clearInProgress &&
       (_clearWait?.elapsed ?? Duration.zero) >= _clearWarningDelay;
+
+  /// Read the version of the installed package before the first screen.
+  Future<void> readInstalledBuildInfo() async {
+    final info = await _buildInfo._withInstalledVersion();
+    if (!_disposed) _buildInfo = info;
+  }
 
   static List<int> _newSalt() {
     final random = Random.secure();
