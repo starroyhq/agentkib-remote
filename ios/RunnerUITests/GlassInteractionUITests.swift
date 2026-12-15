@@ -26,10 +26,10 @@ final class GlassInteractionUITests: XCTestCase {
     tapPresented("More A")
     // UIKit exposes the expanded submenu's own title as its collapse action.
     let nested = button("Nested A")
-    XCTAssertTrue(nested.wait(for: \.isHittable, toEqual: true, timeout: AppPageWait.transition))
+    guard app.waitForStablePageTarget(nested, hittable: true) else { return }
     tapPresented("More A")
     XCTAssertTrue(nested.waitForNonExistence(timeout: AppPageWait.transition))
-    XCTAssertTrue(button("Select A").wait(for: \.isHittable, toEqual: true, timeout: AppPageWait.transition))
+    guard app.waitForStablePageTarget(button("Select A"), hittable: true) else { return }
     tapPresented("More A")
     tapPresented("Nested A")
     expectText("Menus: A=1 B=0 C=0; canceled=0")
@@ -140,10 +140,11 @@ final class GlassInteractionUITests: XCTestCase {
     let action = app.descendants(matching: .any).matching(identifier: "input-confirm").firstMatch
     let confirm = app.buttons["Confirm"].firstMatch
     let confirmFrame = app.waitForStablePageFrame("Confirm must be stable in its action wrapper above the open keyboard",
-                                                  timeout: AppPageWait.touchTarget) { [self] in
+                                                  timeout: AppPageWait.touchTarget,
+                                                  whenStable: { confirm.isHittable }) { [self] in
       guard (try? field.snapshot().value as? String) == sessionName,
             let target = try? confirm.snapshot(), target.isEnabled, !target.frame.isEmpty,
-            let wrapper = try? action.snapshot().frame, app.inputKeyboardFrame != nil, confirm.isHittable else { return nil }
+            let wrapper = try? action.snapshot().frame, app.inputKeyboardFrame != nil else { return nil }
       let bounds = target.frame.insetBy(dx: 1, dy: 1)
       let visible = app.frameAboveKeyboard
       guard wrapper.contains(bounds), visible.contains(bounds), target.frame.maxY <= visible.maxY else { return nil }
@@ -1096,12 +1097,12 @@ private extension XCUIApplication {
   func waitForStablePageTarget(_ item: XCUIElement, hittable: Bool = false, showing title: String? = nil,
                                file: StaticString = #filePath, line: UInt = #line) -> Bool {
     let frame = waitForStablePageFrame("Stable, enabled touch target required\(title.map { " on \($0)" } ?? ""): \(item)",
-                                       timeout: AppPageWait.touchTarget, file: file, line: line) { [self] in
+                                       timeout: AppPageWait.touchTarget, file: file, line: line,
+                                       whenStable: { !hittable || item.isHittable }) { [self] in
       guard let target = try? item.snapshot(), target.isEnabled,
             let root = try? snapshot() else { return nil }
       let page = PageAccessibilitySnapshot(root)
-      guard page.isVisible(target, above: inputKeyboardFrame), title.map(page.hasVisibleText) ?? true,
-            !hittable || item.isHittable else { return nil }
+      guard page.isVisible(target, above: inputKeyboardFrame), title.map(page.hasVisibleText) ?? true else { return nil }
       return target.frame
     }
     return frame != nil
@@ -1118,6 +1119,7 @@ private extension XCUIApplication {
 
   func waitForStablePageFrame(_ message: @autoclosure () -> String, timeout: TimeInterval,
                               file: StaticString = #filePath, line: UInt = #line,
+                              whenStable isReady: @escaping () -> Bool = { true },
                               reading frame: @escaping () -> CGRect?) -> CGRect? {
     var previous: CGRect?
     var unchangedSamples = 0
@@ -1129,7 +1131,7 @@ private extension XCUIApplication {
       }
       unchangedSamples = current == previous ? unchangedSamples + 1 : 0
       previous = current
-      return unchangedSamples >= 2
+      return unchangedSamples >= 2 && isReady()
     }
     return ready ? previous : nil
   }
@@ -1146,13 +1148,19 @@ private extension XCUIApplication {
     let tutorial = otherElements.matching(identifier: "UIContinuousPathIntroductionView").firstMatch
     if appearanceTimeout > 0 ? tutorial.waitForExistence(timeout: appearanceTimeout) : tutorial.exists {
       let proceed = tutorial.buttons["Continue"].firstMatch
+      // The tutorial's activation point can be invalid as its keyboard window
+      // mounts. Its own stable button frame provides the system touch location.
       let proceedFrame = waitForStablePageFrame("The keyboard tutorial must offer a stable Continue action",
-                                                timeout: AppPageWait.transition) {
-        guard let target = try? proceed.snapshot(), target.isEnabled, proceed.isHittable, !target.frame.isEmpty else { return nil }
-        return target.frame
+                                                timeout: AppPageWait.touchTarget) { [self] in
+        guard let intro = try? tutorial.snapshot(), !intro.frame.isEmpty,
+              let target = try? proceed.snapshot(),
+              target.isEnabled, !target.frame.isEmpty, intro.frame.contains(target.frame) else { return nil }
+        let window = frame
+        guard window.contains(target.frame) else { return nil }
+        return target.frame.offsetBy(dx: -window.minX, dy: -window.minY)
       }
-      guard proceedFrame != nil else { return }
-      proceed.tap()
+      guard let proceedFrame else { return }
+      coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: proceedFrame.midX, dy: proceedFrame.midY)).tap()
       XCTAssertTrue(tutorial.waitForNonExistence(timeout: AppPageWait.transition), "The keyboard tutorial must dismiss after Continue")
       waitForPageState("The system input keyboard must remain after the tutorial") { [self] in inputKeyboardFrame != nil }
     }
@@ -1178,12 +1186,12 @@ private extension XCUIApplication {
                                     timeout: AppPageWait.touchTarget) { page in
       guard page.nativeTab(source)?.isSelected == true,
             let tab = page.nativeTab(title), tab.isEnabled, !tab.isSelected, page.isVisible(tab),
-            marker.exists, target.isHittable else {
+            marker.exists else {
         lastFrame = nil
         return false
       }
       defer { lastFrame = tab.frame }
-      return tab.frame == lastFrame
+      return tab.frame == lastFrame && target.isHittable
     }
     guard ready != nil else { return }
     target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1)
