@@ -648,6 +648,7 @@
   "totpOff": "2 段階認証オフ",
   "opaqueHint": "ガラスのコントロールを不透明な背景にします",
   "aboutLicenses": "情報とオープンソースライセンス",
+  "privacyPolicy": "プライバシーポリシー",
   "computerDetails": "コンピュータの詳細",
   "currentComputer": "現在のコンピュータ",
   "connectionInfo": "接続情報",
