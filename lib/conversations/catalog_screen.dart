@@ -122,7 +122,8 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
     final disabled = host.access?.disabledProviderIds ?? const <String>{};
     final attributed = <(String, String)>{};
     final reasonsByAgent = <String, Set<String>>{};
-    for (final issue in catalog.sourceIssues) {
+    final issues = catalog.sourceIssues;
+    for (final issue in issues) {
       if (issue.agent.isEmpty || disabled.contains(issue.agent)) continue;
       attributed.add((issue.workspaceId, issue.agent));
       (reasonsByAgent[issue.agent] ??= {}).addAll(issue.reasons);
@@ -130,9 +131,12 @@ class _CatalogScreenState extends ConsumerState<CatalogScreen>
 
     // The host scopes both fields to the pairing. Match the workspace as well
     // as the provider so a known failure cannot hide a separate coverage gap.
+    // An empty scope without source issues still reports an unscoped gap.
+    final scope = catalog.json['incompleteSources'];
     final hasCoverageGap =
         catalog.complete == false &&
-        (catalog.json['incompleteSources'] is! List ||
+        (scope is! List ||
+            (scope.isEmpty && issues.isEmpty) ||
             catalog.incompleteSources.any(
               (source) =>
                   !disabled.contains(source.agent) &&

@@ -179,6 +179,40 @@ void main() {
     expect(sourceNotice, findsNothing);
   });
 
+  for (final hasRows in [false, true]) {
+    testWidgets(
+      'an unscoped partial directory can retry ${hasRows ? 'with' : 'without'} rows',
+      (tester) async {
+        const title = 'Existing conversation';
+        final host = await _mount(
+          tester,
+          [if (hasRows) _session(title)],
+          coverage: const {'complete': false, 'incompleteSources': []},
+        );
+        expect(sourceNotice, findsOneWidget);
+        expect(
+          find.text('Some conversations could not be read'),
+          findsOneWidget,
+        );
+        expect(find.text(title), hasRows ? findsOneWidget : findsNothing);
+        final retry = find
+            .descendant(of: sourceNotice, matching: find.text('Retry'))
+            .hitTestable();
+        expect(retry, findsOneWidget);
+
+        (host.client! as _CatalogClient).coverage = const {
+          'complete': true,
+          'incompleteSources': [],
+        };
+        await tester.tap(retry);
+        await tester.pumpAndSettle();
+        expect(host.catalog?.complete, isTrue);
+        expect(sourceNotice, findsNothing);
+        expect(find.text(title), hasRows ? findsOneWidget : findsNothing);
+      },
+    );
+  }
+
   testWidgets('an AGY issue stays in its filter even when AGY has no rows', (
     tester,
   ) async {
@@ -208,6 +242,12 @@ void main() {
     expect(sourceNotice, findsNothing);
     expect(status, findsNothing);
     expect(find.text('Current Codex conversation'), findsOneWidget);
+    final client = host.client! as _CatalogClient;
+    client.coverage = {...client.coverage, 'incompleteSources': []};
+    await host.refresh();
+    await tester.pumpAndSettle();
+    expect(sourceNotice, findsNothing);
+
     await _openAgents(tester);
     expect(status, findsOneWidget);
     expect(find.text('Antigravity'), findsOneWidget);
@@ -223,10 +263,7 @@ void main() {
     expect(agyNotice, findsOneWidget);
     expect(status, findsOneWidget);
 
-    (host.client! as _CatalogClient).coverage = const {
-      'complete': true,
-      'incompleteSources': [],
-    };
+    client.coverage = const {'complete': true, 'incompleteSources': []};
     await tester.tap(
       find.descendant(of: agyNotice, matching: find.text('Retry')),
     );
