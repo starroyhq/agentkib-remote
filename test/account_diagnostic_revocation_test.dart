@@ -1300,6 +1300,101 @@ void main() {
     });
   }
 
+  test(
+    'an admitted revoke survives a different receipt during startup',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final storage = fixture.MemorySecretStore();
+      final server = _Server()
+        ..directory = _coldDirectory(
+          firstRevoked: false,
+          revokedWhileStopped: false,
+        );
+      final first = await _mountAccount(
+        retainedStorage: storage,
+        retainedServer: server,
+      );
+      _recordSendFailure(first.diagnostics);
+      await pumpEventQueue();
+      final savedCheckpoint = storage.values[_tableKey];
+      expect(savedCheckpoint, isNotNull);
+      expect(_settledCount(storage), isNull);
+
+      final heldCheckpoint = Completer<String?>();
+      storage.onRead = (key) async =>
+          key == _tableKey ? heldCheckpoint.future : storage.values[key];
+      final firstReply = Completer<http.Response>();
+      server.nextDirectory = firstReply.future;
+      final (:account, :diagnostics, host: _, server: _) = await _mountAccount(
+        retainedStorage: storage,
+        retainedServer: server,
+        signIn: false,
+        restoreFirst: false,
+      );
+      await pumpEventQueue();
+      expect(server.nextDirectory, isNull);
+      expect(account.hasDeviceDirectory, isFalse);
+
+      final localRevoke = account.revokeDevice(_otherDeviceId);
+      expect(
+        await server.deleteDispatched.future,
+        '/v1/account/devices/$_otherDeviceId',
+      );
+      _recordSendFailure(diagnostics, deviceId: _thirdDeviceId);
+      final postDispatch = diagnostics.captureExport();
+      expect(postDispatch.document, contains('sendFailureEvents'));
+      expect(postDispatch.isCurrent(), isTrue);
+
+      firstReply.complete(
+        fixture.response(_coldDirectory(revokedWhileStopped: false)),
+      );
+      await pumpEventQueue();
+      expect(account.cachedDevices.first.revoked, isTrue);
+      expect(account.cachedDevices[1].revoked, isFalse);
+      server.deleteReply.complete(fixture.response(_revokedReceipt));
+      await pumpEventQueue();
+      expect(account.isDeviceRevocationConfirmed(_otherDeviceId), isTrue);
+
+      storage.onRead = null;
+      heldCheckpoint.complete(savedCheckpoint);
+      expect(await localRevoke, _revokedReceipt);
+      await diagnostics.initialize();
+      await pumpEventQueue();
+
+      expect(postDispatch.isCurrent(), isFalse);
+      expect(diagnostics.hasEvents, isFalse);
+      expect(diagnostics.exportJson(), isNot(contains('sendFailureEvents')));
+      expect(_settledCount(storage), isNull);
+
+      _recordSendFailure(diagnostics, deviceId: _thirdDeviceId);
+      final afterClear = diagnostics.captureExport();
+      server.directory = {
+        'devices': [
+          _device(_deviceId, revoked: true),
+          _device(_otherDeviceId, revoked: true),
+          _device(_thirdDeviceId),
+        ],
+      };
+      await account.devices();
+      await pumpEventQueue();
+      expect(_settledCount(storage), 2);
+      expect(afterClear.isCurrent(), isTrue);
+      expect(diagnostics.exportJson(), contains('sendFailureEvents'));
+
+      server.directory = {
+        'devices': [
+          _device(_deviceId, revoked: true),
+          _device(_otherDeviceId, revoked: true),
+          _device(_thirdDeviceId, revoked: true),
+        ],
+      };
+      await account.devices();
+      await pumpEventQueue();
+      expect(afterClear.isCurrent(), isFalse);
+      expect(diagnostics.hasEvents, isFalse);
+    },
+  );
+
   for (final listedInPartial in [false, true]) {
     test('a new revoke still invalidates the export after a partial directory '
         '(listed in partial=$listedInPartial)', () async {

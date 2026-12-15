@@ -418,6 +418,7 @@ class AppDiagnostics extends ChangeNotifier {
   _startupAccountDirectory;
   ({int count, int generation, bool Function() loginIsCurrent})?
   _startupAccountPositives;
+  int? _retiredStartupPositiveRows;
   Timer? _sendFailureExpiry, _aliasExpiry, _clearWarning;
   DateTime? _aliasExpiryAt, _lastAliasTime;
   Stopwatch? _clearWait;
@@ -1051,6 +1052,11 @@ class AppDiagnostics extends ChangeNotifier {
         positives.generation == _generation &&
         _aliasStorage.canCompareRevocations &&
         positives.count > _aliasStorage.revokedCount;
+    if (provesNew && !pending.read.incompatible && !pending.read.isCurrent()) {
+      // The next complete view can settle these already retired rows. The
+      // account still validates their IDs and monotonicity in this process.
+      _retiredStartupPositiveRows = positives.count;
+    }
     pending.result.complete(
       _reconcileAccountDirectory(
         pending.read,
@@ -1089,10 +1095,14 @@ class AppDiagnostics extends ChangeNotifier {
       if (count != null && _allowAccountAliases) _revokedCount = count;
       clear();
       if (count != null && _allowAccountAliases) {
+        _retiredStartupPositiveRows = null;
         return DiagnosticDirectoryResult.accepted;
       }
     }
     if (count == null || !read.isCurrent()) {
+      // A newer receipt can fence an older directory's count without taking
+      // away its proof of a different device's revoke.
+      if (startupShowsNewRevocation == true) clear();
       return DiagnosticDirectoryResult.unavailable;
     }
     return _acceptAccountDirectory(
@@ -1140,10 +1150,14 @@ class AppDiagnostics extends ChangeNotifier {
       return DiagnosticDirectoryResult.incompatible;
     }
     _revokedCount = count;
-    final newlyRevoked =
-        read.compareSavedCount && startupShowsNewRevocation != null
-        ? startupShowsNewRevocation
-        : count > previousCount;
+    final alreadyRetired = _retiredStartupPositiveRows;
+    _retiredStartupPositiveRows = null;
+    final newlyRevoked = !read.compareSavedCount
+        ? count > previousCount
+        : startupShowsNewRevocation ??
+              (alreadyRetired == null
+                  ? count > previousCount
+                  : read.independentPositiveRows > alreadyRetired);
     if (compare && newlyRevoked && generation == _generation) {
       clear();
     } else {
@@ -1187,6 +1201,7 @@ class AppDiagnostics extends ChangeNotifier {
     _allowAccountAliases = false;
     _freshDiagnosticLogin = false;
     _revokedCount = 0;
+    _retiredStartupPositiveRows = null;
     _startupRevocations = null;
     final hadRestoredEvents = _restoredEvents.isNotEmpty;
     _events.removeWhere(_restoredEvents.contains);
@@ -1872,6 +1887,7 @@ class AppDiagnostics extends ChangeNotifier {
     _latestClearFence = null;
     _revokedCount = 0;
     _startupRevocations = null;
+    _retiredStartupPositiveRows = null;
     unawaited(_persistRevocationCheckpoint(0));
   }
 
