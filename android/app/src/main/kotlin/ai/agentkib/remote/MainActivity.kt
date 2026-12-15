@@ -3,20 +3,31 @@ package ai.agentkib.remote
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
+import io.flutter.plugin.common.MethodChannel
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 
 class MainActivity : FlutterActivity() {
+    private var buildInfoChannel: MethodChannel? = null
     private var networkChannel: EventChannel? = null
     private var monitor: RemoteNetworkMonitor? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        buildInfoChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger, "ai.agentkib.remote/build-info"
+        ).also { channel ->
+            channel.setMethodCallHandler { call, result ->
+                if (call.method == "read") result.success(installedBuildInfo())
+                else result.notImplemented()
+            }
+        }
         val handler = RemoteNetworkMonitor(applicationContext)
         monitor = handler
         networkChannel = EventChannel(
@@ -25,11 +36,24 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        buildInfoChannel?.setMethodCallHandler(null)
+        buildInfoChannel = null
         monitor?.stop()
         networkChannel?.setStreamHandler(null)
         networkChannel = null
         monitor = null
         super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun installedBuildInfo(): Map<String, String?> {
+        val info = packageManager.getPackageInfo(packageName, 0)
+        val number = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.longVersionCode
+        } else {
+            info.versionCode.toLong()
+        }
+        return mapOf("appVersion" to info.versionName, "buildNumber" to number.toString())
     }
 }
 

@@ -38,7 +38,7 @@ import 'ui/common.dart';
 import 'ui/duo_layout.dart';
 import 'ui/motion_visibility.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   LicenseRegistry.addLicense(() async* {
     yield LicenseEntryWithLineBreaks(const [
@@ -57,6 +57,7 @@ void main() {
   };
   unawaited(appDiagnostics.initialize());
   unawaited(PhotoCopies.sweep());
+  await appDiagnostics.readInstalledBuildInfo();
   runApp(const ProviderScope(child: AgentKibApp()));
 }
 
