@@ -838,7 +838,9 @@ class AppDiagnostics extends ChangeNotifier {
   Future<void> _restore() async {
     final load = _loadStore;
     if (load == null) return;
-    final storedLogin = _loadDiagnosticLogin == null
+    // Once this process has cleared, only disk cleanup remains. Login proof
+    // gates importing earlier records and must not delay their removal.
+    final storedLogin = _loadDiagnosticLogin == null || _generation != 0
         ? null
         : await _storedDiagnosticLogin();
     if (_disposed) return;

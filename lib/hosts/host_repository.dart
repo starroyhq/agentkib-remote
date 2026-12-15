@@ -236,7 +236,10 @@ class HostRepository extends ChangeNotifier {
   }) : _snapshots = CatalogSnapshotStore(store),
        _requestBackoffs = requestBackoffs ?? {},
        _catalogElapsed = catalogElapsed,
-       diagnostics = diagnostics ?? appDiagnostics;
+       _ownsDiagnostics = diagnostics == null && store is! PlatformSecretStore,
+       diagnostics =
+           diagnostics ??
+           (store is PlatformSecretStore ? appDiagnostics : AppDiagnostics());
   final SecretStore store;
 
   /// The account login this phone is in, or null when signed out. Pairings
@@ -266,6 +269,8 @@ class HostRepository extends ChangeNotifier {
   Object? _diagnosticPairing;
   ({AgentKibClient client, Access access, int before, int after})?
   _diagnosticDeviceChange;
+  // A repository with isolated credentials keeps its diagnostics in memory.
+  final bool _ownsDiagnostics;
   final AppDiagnostics diagnostics;
   final CatalogSnapshotStore _snapshots;
   final Map<String, HostRequestBackoff> _requestBackoffs;
@@ -3238,6 +3243,7 @@ class HostRepository extends ChangeNotifier {
     for (final approval in _pushApprovalClients.values) {
       approval.client.close();
     }
+    if (_ownsDiagnostics) diagnostics.dispose();
     super.dispose();
   }
 }
