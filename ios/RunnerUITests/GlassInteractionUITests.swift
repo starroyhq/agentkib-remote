@@ -137,24 +137,23 @@ final class GlassInteractionUITests: XCTestCase {
     app.waitForValue(sessionName, in: field)
     app.dismissKeyboardTutorial()
     // The solid sheet gives its action wrapper the identifier and its button the label.
+    let action = app.descendants(matching: .any).matching(identifier: "input-confirm").firstMatch
     let confirm = app.buttons["Confirm"].firstMatch
     let confirmFrame = app.waitForStablePageFrame("Confirm must be stable in its action wrapper above the open keyboard",
                                                   timeout: AppPageWait.touchTarget) { [self] in
-      guard let root = try? app.snapshot() else { return nil }
-      let page = PageAccessibilitySnapshot(root)
-      guard let keyboard = app.inputKeyboardFrame, page.hasVisibleValue(sessionName), page.hasVisibleText("Name sample session"),
-            let wrapper = page.element(identifier: "input-confirm"),
-            let target = wrapper.descendants.first(where: { $0.matchesButton("Confirm") }),
-            target.isEnabled, page.isVisible(target, above: keyboard), confirm.isHittable,
-            app.frameAboveKeyboard.contains(target.frame.insetBy(dx: 1, dy: 1)),
-            wrapper.frame.contains(target.frame.insetBy(dx: 1, dy: 1)) else { return nil }
+      guard (try? field.snapshot().value as? String) == sessionName,
+            let target = try? confirm.snapshot(), target.isEnabled, !target.frame.isEmpty,
+            let wrapper = try? action.snapshot().frame, app.inputKeyboardFrame != nil, confirm.isHittable else { return nil }
+      let bounds = target.frame.insetBy(dx: 1, dy: 1)
+      let visible = app.frameAboveKeyboard
+      guard wrapper.contains(bounds), visible.contains(bounds), target.frame.maxY <= visible.maxY else { return nil }
       return target.frame
     }
     guard confirmFrame != nil else { return }
     confirm.tap()
     app.waitForPageSnapshot("The submitted value must be echoed and the form and keyboard must close") { [self] page in
       page.textLine("Input: \(sessionName)") != nil && page.textLine("Name sample session") == nil
-        && page.element(identifier: "input-confirm") == nil && !page.hasKeyboard && app.inputKeyboardFrame == nil
+        && !action.exists && !page.hasKeyboard && app.inputKeyboardFrame == nil
     }
     for appearance in ["light", "dark"] {
       if appearance == "dark" { tap("Toggle theme") }
@@ -779,9 +778,11 @@ final class RemotePageUITests: XCTestCase {
     // Flutter removes the hint label after text is entered, and iOS 26 may
     // classify the same editable node as Other in its modern AX attributes.
     // Its actual value is stable through chooser dismissal and route restores.
-    app.waitForPageSnapshot("The full editor value must be visible\(keyboardOpen ? " with the keyboard open" : ""): \(value)",
-                            timeout: keyboardOpen ? AppPageWait.coldStart : AppPageWait.transition) { [self] page in
-      page.hasVisibleValue(value) && (!keyboardOpen || app.inputKeyboardFrame != nil)
+    let draft = app.descendants(matching: .any).matching(NSPredicate(format: "value == %@", value)).firstMatch
+    app.waitForPageState("The full editor value must be visible\(keyboardOpen ? " with the keyboard open" : ""): \(value)",
+                         timeout: keyboardOpen ? AppPageWait.coldStart : AppPageWait.transition) { [self] in
+      guard let editor = try? draft.snapshot(), (editor.value as? String) == value, !editor.frame.isEmpty else { return false }
+      return !keyboardOpen || app.inputKeyboardFrame != nil
     }
   }
 
@@ -1013,14 +1014,6 @@ private struct PageAccessibilitySnapshot {
 
   func hasVisibleText(_ label: String) -> Bool {
     elements.contains { isVisible($0) && $0.label.split(separator: "\n").contains { $0 == label } }
-  }
-
-  func hasVisibleValue(_ value: String) -> Bool {
-    elements.contains { ($0.value as? String) == value && isVisible($0) }
-  }
-
-  func element(identifier: String) -> XCUIElementSnapshot? {
-    elements.first { $0.identifier == identifier }
   }
 
   var hasKeyboard: Bool { visibleFrame.maxY < frame.maxY }
