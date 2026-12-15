@@ -1,17 +1,21 @@
+import 'dart:async';
+
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
 import '../core/strings.dart';
 import '../ui/app_theme.dart';
+import '../ui/common.dart';
 import '../ui/status_tag.dart' show reduceMotionOf;
+import '../ui/toast.dart';
 import '../ui/tokens.dart';
 import 'advanced_strings.dart';
 import 'conversation_controls.dart';
 import 'queue_item_preview.dart';
 import 'session_status_slot.dart' show SessionStatusAction;
 
-const double _queueStateActionWidth = 40;
+const double _queueStateActionWidth = 44;
 
 /// Queued items directly above the composer, with per-item steer/move-up,
 /// edit and remove actions. Unavailable controls stay silently dimmed (U16).
@@ -74,6 +78,47 @@ class _QueueDockState extends State<QueueDock> {
       });
     } else {
       setState(() {});
+    }
+  }
+
+  Future<void> _deleteItem(SessionQueue queue, QueueItem item) async {
+    final s = context.strings;
+    final confirmed = await confirmAction(
+      context,
+      s.remove,
+      s.deleteQueueHint,
+      destructive: true,
+      confirmLabel: s.remove,
+    );
+    if (!confirmed || !mounted) return;
+    final result = await controls.runQueue(
+      context,
+      queue,
+      'queue-delete',
+      parameters: {'queuedSubmissionId': item.id},
+    );
+    if (result?.accepted == true &&
+        mounted &&
+        !item.containsAttachments &&
+        item.text.trim().isNotEmpty &&
+        controls.allowed('queue-add')) {
+      showAppToast(
+        context,
+        s.queueItemRemoved,
+        actionLabel: s.undo,
+        onAction: () {
+          if (!mounted || !controls.c.valid || !controls.allowed('queue-add')) {
+            return;
+          }
+          unawaited(
+            controls.run(
+              context,
+              'queue-add',
+              parameters: {'text': item.text},
+            ),
+          );
+        },
+      );
     }
   }
 
@@ -182,6 +227,7 @@ class _QueueDockState extends State<QueueDock> {
                               controls: controls,
                               queue: q,
                               can: can,
+                              onDelete: () => unawaited(_deleteItem(q, item)),
                             ),
                           ),
                           SizedBox(
@@ -223,15 +269,18 @@ Widget _queueDockAction(
   required String tooltip,
   required VoidCallback? onPressed,
   bool destructive = false,
+  double minWidth = 38,
 }) {
   final colors = AppColors.of(context);
   return IconButton(
     key: key,
     tooltip: tooltip,
     onPressed: onPressed,
-    visualDensity: VisualDensity.compact,
     padding: EdgeInsets.zero,
-    constraints: const BoxConstraints(minWidth: 34, minHeight: 36),
+    style: IconButton.styleFrom(
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    ),
+    constraints: BoxConstraints(minWidth: minWidth, minHeight: 44),
     color: destructive ? colors.failed.main : colors.textSecondary,
     disabledColor: colors.textTertiary.withValues(alpha: .55),
     icon: Icon(icon, size: 17),
@@ -246,6 +295,7 @@ class _QueueDockItem extends StatelessWidget {
     required this.controls,
     required this.queue,
     required this.can,
+    required this.onDelete,
   });
 
   final QueueItem item;
@@ -253,6 +303,7 @@ class _QueueDockItem extends StatelessWidget {
   final ConversationControls controls;
   final SessionQueue queue;
   final bool Function(String) can;
+  final VoidCallback onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -386,14 +437,8 @@ class _QueueDockItem extends StatelessWidget {
             icon: Icons.close,
             tooltip: s.remove,
             destructive: true,
-            onPressed: canDelete
-                ? () => controls.runQueue(
-                    context,
-                    queue,
-                    'queue-delete',
-                    parameters: itemParameters,
-                  )
-                : null,
+            minWidth: 44,
+            onPressed: canDelete ? onDelete : null,
           ),
         ],
       ),

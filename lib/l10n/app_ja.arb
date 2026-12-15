@@ -1160,5 +1160,16 @@
   "composerSpeed": "速度",
   "showMoreSessions": "さらに表示",
   "showFewerSessions": "折りたたむ",
-  "requestBusy": "一時的に混雑しています"
+  "requestBusy": "一時的に混雑しています",
+  "undo": "元に戻す",
+  "discardChangesTitle": "変更を破棄しますか？",
+  "discardChangesHint": "保存していない編集内容は失われます",
+  "discardChanges": "破棄",
+  "clearDiagnosticsConfirm": "この端末に記録された診断イベントをすべて消去しますか？",
+  "diagnosticsCleared": "診断イベントを消去しました",
+  "projectAgentRoleClearConfirm": "{name} の役割をクリアしますか？",
+  "projectAgentRoleClearedToast": "{name} の役割をクリアしました",
+  "queueItemRemoved": "キューから削除しました",
+  "sessionArchived": "会話をアーカイブしました",
+  "revokeComputerConfirm": "「{name}」のアクセスを取り消しますか？再接続には再ペアリングが必要です"
 }

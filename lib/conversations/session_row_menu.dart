@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
@@ -7,6 +9,7 @@ import '../core/strings.dart';
 import '../hosts/host_repository.dart';
 import '../ui/app_theme.dart';
 import '../ui/common.dart';
+import '../ui/toast.dart';
 import '../ui/tokens.dart';
 import 'read_state_repository.dart';
 
@@ -339,12 +342,42 @@ class SessionRowMenuState extends ConsumerState<SessionRowMenu> {
 
   Future<void> _toggleArchive(String action) async {
     final s = context.strings;
-    if (action == 'archive' &&
-        !await confirmAction(context, s.archive, s.archiveHint)) {
-      return;
+    final hostGeneration = host.generation;
+    final sessionId = session.id;
+    final agent = session.agent;
+    final ok = await _run(action);
+    if (ok && action == 'archive' && mounted) {
+      showAppToast(
+        context,
+        s.sessionArchived,
+        actionLabel: s.undo,
+        onAction: () => unawaited(
+          _undoArchive(host, hostGeneration, sessionId, agent),
+        ),
+      );
     }
-    if (!mounted) return;
-    await _run(action);
+  }
+
+  static Future<void> _undoArchive(
+    HostRepository host,
+    int hostGeneration,
+    String sessionId,
+    String agent,
+  ) async {
+    final client = host.client;
+    if (host.generation != hostGeneration || client == null) return;
+    try {
+      await client.runSessionManagement(
+        sessionId,
+        agent: agent,
+        action: 'unarchive',
+      );
+    } catch (_) {
+      // Never automatically replay; refresh reflects actual host state.
+    }
+    if (host.generation == hostGeneration) {
+      await host.refresh().catchError((Object _) {});
+    }
   }
 
   Future<void> _delete(bool Function() current) async {
@@ -356,11 +389,11 @@ class SessionRowMenuState extends ConsumerState<SessionRowMenu> {
 
   /// 跑一个管理动作。接收成功后：删除先把行移出围栏再刷新，其余直接刷新。
   /// 结果不确定时绝不自动重发，删除此情形不移除行。
-  Future<void> _run(String action, {String? name}) async {
+  Future<bool> _run(String action, {String? name}) async {
     final client = host.client;
-    if (!mounted || _busy || client == null) return;
+    if (!mounted || _busy || client == null) return false;
     widget.onStatusError?.call(null);
-    if (action == 'delete' && !_hasDeletePermissions) return;
+    if (action == 'delete' && !_hasDeletePermissions) return false;
     setState(() => _busy = true);
     final s = context.strings;
     try {
@@ -373,8 +406,9 @@ class SessionRowMenuState extends ConsumerState<SessionRowMenu> {
       if (action == 'delete') host.dropDeletedSession(session.id);
       await host.refresh();
       if (mounted) widget.onStatusError?.call(null);
+      return true;
     } on ApiException catch (e) {
-      if (!mounted) return;
+      if (!mounted) return false;
       final message = e.controlOutcome == 'not-dispatched'
           ? _notDispatchedReason(s, action, e)
           : e.outcomeUnknown
@@ -384,12 +418,14 @@ class SessionRowMenuState extends ConsumerState<SessionRowMenu> {
         message,
         onRetry: e.outcomeUnknown ? null : () => _run(action, name: name),
       );
+      return false;
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted) return false;
       widget.onStatusError?.call(
         s.errorText(e),
         onRetry: () => _run(action, name: name),
       );
+      return false;
     } finally {
       if (mounted) setState(() => _busy = false);
     }

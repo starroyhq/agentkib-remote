@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:agentkib_client/agentkib_client.dart';
@@ -15,8 +16,10 @@ import '../push/push_provider.dart';
 import '../ui/account_rows.dart';
 import '../ui/app_theme.dart';
 import '../ui/chrome.dart';
+import '../ui/common.dart';
 import '../ui/group.dart';
 import '../ui/settings_row.dart';
+import '../ui/toast.dart';
 import '../ui/tokens.dart';
 
 enum DiagnosticShareOutcome { completed, cancelled, unconfirmed }
@@ -74,6 +77,37 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
   static const _visibleEventLimit = 5;
   bool _exporting = false;
   bool _exportFailed = false;
+  bool _clearing = false;
+
+  Future<void> _clearEvents(AppDiagnostics log) async {
+    if (_clearing || _exporting || !log.hasEvents) return;
+    _clearing = true;
+    final s = context.strings;
+    try {
+      final confirmed = await confirmAction(
+        context,
+        s.clearDiagnostics,
+        s.clearDiagnosticsConfirm,
+        destructive: true,
+        confirmLabel: s.clearDiagnostics,
+      );
+      if (!confirmed || !mounted || _exporting || !log.hasEvents) return;
+      if (_exportFailed) {
+        setState(() => _exportFailed = false);
+      }
+      final snapshot = log.clearWithUndo();
+      if (snapshot != null && mounted) {
+        showAppToast(
+          context,
+          s.diagnosticsCleared,
+          actionLabel: s.undo,
+          onAction: () => log.restoreUndo(snapshot),
+        );
+      }
+    } finally {
+      _clearing = false;
+    }
+  }
 
   Future<PushDiagnosticsSnapshot?> _readPushDiagnostics() async {
     try {
@@ -211,14 +245,12 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
                   label: s.clearDiagnostics,
                   icon: Icons.delete_sweep_outlined,
                   sfSymbol: 'eraser',
+                  iconColor: _exporting || !log.hasEvents
+                      ? null
+                      : colors.failed.main,
                   onPressed: _exporting || !log.hasEvents
                       ? null
-                      : () {
-                          if (_exportFailed) {
-                            setState(() => _exportFailed = false);
-                          }
-                          log.clear();
-                        },
+                      : () => unawaited(_clearEvents(log)),
                 ),
               ),
             ],

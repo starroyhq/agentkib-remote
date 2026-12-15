@@ -114,7 +114,13 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
   /// account. Disconnects when it is the current computer.
   Future<void> _revoke(AccountDevice device, AccountIdentity identity) async {
     final s = context.strings, account = ref.read(accountProvider);
-    if (!await confirmAction(context, s.revoke, device.id, destructive: true) ||
+    if (!await confirmAction(
+          context,
+          s.revoke,
+          s.revokeComputerConfirm(s.accountDeviceName(device)),
+          destructive: true,
+          confirmLabel: s.revoke,
+        ) ||
         !mounted ||
         !identity.valid ||
         !await verifyAccount(context, account, identity: identity) ||

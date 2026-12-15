@@ -444,8 +444,11 @@ void main() {
       expect(find.text('Updated release notes'), findsOneWidget);
       expect(tester.getBottomLeft(composer).dy, composerBottomBefore);
 
-      // Delete remaining item -> dock disappears automatically.
+      // Delete remaining item (after confirmation) -> dock disappears automatically.
       await tester.tap(find.byKey(const ValueKey('queue-dock-delete-q2')));
+      await tester.pumpAndSettle();
+      expect(find.text('移除此条待发送内容？'), findsOneWidget);
+      await tester.tap(find.text('移除').last);
       await tester.pumpAndSettle();
       expect(env.client.dispatched.last.$1, 'queue-delete');
       expect(env.client.dispatched.last.$2['queuedSubmissionId'], 'q2');

@@ -1160,5 +1160,16 @@
   "composerSpeed": "速度",
   "showMoreSessions": "顯示更多",
   "showFewerSessions": "收合",
-  "requestBusy": "暫時忙碌"
+  "requestBusy": "暫時忙碌",
+  "undo": "復原",
+  "discardChangesTitle": "放棄變更？",
+  "discardChangesHint": "未儲存的編輯內容將會遺失",
+  "discardChanges": "放棄",
+  "clearDiagnosticsConfirm": "清空本機已記錄的全部診斷事件？",
+  "diagnosticsCleared": "診斷記錄已清空",
+  "projectAgentRoleClearConfirm": "清除 {name} 的職責？",
+  "projectAgentRoleClearedToast": "已清除 {name} 的職責",
+  "queueItemRemoved": "已從佇列移除",
+  "sessionArchived": "對話已封存",
+  "revokeComputerConfirm": "撤銷「{name}」的存取？重新連線時需再次配對"
 }

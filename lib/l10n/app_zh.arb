@@ -1160,5 +1160,16 @@
   "composerSpeed": "速度",
   "showMoreSessions": "显示更多",
   "showFewerSessions": "收起",
-  "requestBusy": "暂时繁忙"
+  "requestBusy": "暂时繁忙",
+  "undo": "撤销",
+  "discardChangesTitle": "放弃更改？",
+  "discardChangesHint": "未保存的编辑内容将会丢失",
+  "discardChanges": "放弃",
+  "clearDiagnosticsConfirm": "清空本机已记录的全部诊断事件？",
+  "diagnosticsCleared": "诊断记录已清空",
+  "projectAgentRoleClearConfirm": "清除 {name} 的职责？",
+  "projectAgentRoleClearedToast": "已清除 {name} 的职责",
+  "queueItemRemoved": "已从队列移除",
+  "sessionArchived": "会话已归档",
+  "revokeComputerConfirm": "撤销「{name}」的访问？重新连接时需再次配对"
 }

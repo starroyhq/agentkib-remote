@@ -14,6 +14,7 @@ import '../ui/common.dart';
 import '../ui/group.dart';
 import '../ui/settings_row.dart';
 import '../ui/status_tag.dart';
+import '../ui/toast.dart';
 import '../ui/tokens.dart';
 import 'conversation_controller.dart';
 import 'project_agent_reasons.dart';
@@ -47,6 +48,8 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
   bool _showLoading = false;
   _Form? _form;
   String? _editingRoleWorkerId;
+  bool _roleEditorDirty = false;
+  bool _confirmingDiscard = false;
   Timer? _timer;
   Timer? _loadingTimer;
   Timer? _retryTimer;
@@ -268,6 +271,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
                 ) ??
                 false)) {
           _editingRoleWorkerId = null;
+          _roleEditorDirty = false;
         }
       });
       return status;
@@ -344,6 +348,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
               ) ??
               false)) {
         _editingRoleWorkerId = null;
+        _roleEditorDirty = false;
       }
     });
   }
@@ -417,6 +422,28 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
 
   bool _mayAssign(ProjectAgent? lead) =>
       !_lan && mayAssignProjectAgentWorkers(c.host.access, lead: lead);
+
+  Future<void> _restoreClearedRole(
+    String workerSessionId,
+    WorkerRole previousRole,
+  ) async {
+    final lead = _status?.lead;
+    if (!mounted ||
+        _busy ||
+        lead == null ||
+        !_mayEditLead(lead) ||
+        !lead.workers.any((w) => w.sessionId == workerSessionId)) {
+      return;
+    }
+    await _run(
+      'worker-role',
+      worker: workerSessionId,
+      role: WorkerRoleInput(
+        label: previousRole.label,
+        description: previousRole.description,
+      ),
+    );
+  }
 
   Future<void> _openAssignWorkers(ProjectAgentStatus status) async {
     final updated = await showWorkerAssignmentSheet(
@@ -521,6 +548,32 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
         ? s.projectAgentRoleEditTitle(editingWorkerName)
         : s.projectAgent;
     final activeForm = editingRoleWorker == null ? _form : null;
+    final hasSubView = editingRoleWorker != null || activeForm != null;
+    final subViewDirty = editingRoleWorker != null
+        ? _roleEditorDirty
+        : (activeForm?.isDirty ?? false);
+    Future<void> leaveSubView({required bool dirty}) async {
+      if (_busy || _confirmingDiscard) return;
+      if (dirty) {
+        _confirmingDiscard = true;
+        final confirmed = await confirmAction(
+          context,
+          s.discardChangesTitle,
+          s.discardChangesHint,
+          destructive: true,
+          confirmLabel: s.discardChanges,
+        );
+        _confirmingDiscard = false;
+        if (!confirmed || !mounted) return;
+      }
+      setState(() {
+        _editingRoleWorkerId = null;
+        _roleEditorDirty = false;
+        _form = null;
+        _failure = null;
+      });
+    }
+
     Future<void> submitForm(_Form form) async {
       final operation = form.update ? 'update' : 'designate';
       if (await _run(operation, scope: form.scope()) && mounted) {
@@ -528,101 +581,127 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
       }
     }
 
-    return Scaffold(
-      appBar: appNavigationBar(
-        context,
-        title: title,
-        actions: [
-          if (activeForm != null) ...[
-            LiquidGlassAction(
-              id: 'project-agent-cancel',
-              label: s.cancel,
-              onPressed: _busy
-                  ? null
-                  : () => setState(() {
-                      _form = null;
-                      _failure = null;
-                    }),
-            ),
-            LiquidGlassAction(
-              id: 'project-agent-save',
-              label: activeForm.update ? s.save : s.projectAgentDesignate,
-              onPressed: _busy ? null : () => unawaited(submitForm(activeForm)),
-            ),
+    return PopScope(
+      canPop: !_busy && !hasSubView,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop || _busy || !hasSubView) return;
+        unawaited(leaveSubView(dirty: subViewDirty));
+      },
+      child: Scaffold(
+        appBar: appNavigationBar(
+          context,
+          title: title,
+          actions: [
+            if (activeForm != null) ...[
+              LiquidGlassAction(
+                id: 'project-agent-cancel',
+                label: s.cancel,
+                onPressed: _busy
+                    ? null
+                    : () => unawaited(leaveSubView(dirty: activeForm.isDirty)),
+              ),
+              LiquidGlassAction(
+                id: 'project-agent-save',
+                label: activeForm.update ? s.save : s.projectAgentDesignate,
+                onPressed: _busy ? null : () => unawaited(submitForm(activeForm)),
+              ),
+            ],
           ],
-        ],
-      ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(
-          AppSpace.gutter,
-          8,
-          AppSpace.gutter,
-          32,
         ),
-        children: [
-          if (_lan || status == null && _olderComputer(_error))
-            _disabledDesignate(s)
-          else if (status == null && _error == null)
-            if (_showLoading)
-              const Padding(
-                padding: EdgeInsets.only(top: 24),
-                child: Center(child: AppActivityIndicator()),
-              )
+        body: ListView(
+          padding: const EdgeInsets.fromLTRB(
+            AppSpace.gutter,
+            8,
+            AppSpace.gutter,
+            32,
+          ),
+          children: [
+            if (_lan || status == null && _olderComputer(_error))
+              _disabledDesignate(s)
+            else if (status == null && _error == null)
+              if (_showLoading)
+                const Padding(
+                  padding: EdgeInsets.only(top: 24),
+                  child: Center(child: AppActivityIndicator()),
+                )
+              else
+                const SizedBox.shrink()
+            else if (status == null)
+              _readFailureView(context, _error!)
+            else if (lead != null)
+              ...(editingRoleWorker != null
+                  ? [
+                      WorkerRoleEditor(
+                        workerSessionId: editingRoleWorker.sessionId,
+                        workerName: editingWorkerName!,
+                        initialRole: editingRoleWorker.role,
+                        busy: _busy,
+                        editable: _mayEditLead(lead),
+                        failure: _failure,
+                        recoveryAction: _failure == null
+                            ? null
+                            : _recoveryButton(context, _failure!, lead: lead),
+                        onDirtyChanged: (dirty) {
+                          if (_roleEditorDirty != dirty && mounted) {
+                            setState(() => _roleEditorDirty = dirty);
+                          }
+                        },
+                        onSave: (role) async {
+                          final saved = await _run(
+                            'worker-role',
+                            worker: editingRoleWorker!.sessionId,
+                            role: role,
+                          );
+                          if (saved && mounted) {
+                            setState(() {
+                              _editingRoleWorkerId = null;
+                              _roleEditorDirty = false;
+                            });
+                          }
+                        },
+                        onClear: () async {
+                          final workerId = editingRoleWorker!.sessionId;
+                          final workerName = editingWorkerName;
+                          final previousRole = editingRoleWorker.role;
+                          final cleared = await _run(
+                            'worker-role',
+                            worker: workerId,
+                            clearRole: true,
+                          );
+                          if (cleared && mounted) {
+                            setState(() {
+                              _editingRoleWorkerId = null;
+                              _roleEditorDirty = false;
+                            });
+                            if (previousRole != null && context.mounted) {
+                              showAppToast(
+                                context,
+                                s.projectAgentRoleClearedToast(workerName),
+                                actionLabel: s.undo,
+                                onAction: () => unawaited(
+                                  _restoreClearedRole(workerId, previousRole),
+                                ),
+                              );
+                            }
+                          }
+                        },
+                        onCancel: () =>
+                            unawaited(leaveSubView(dirty: _roleEditorDirty)),
+                      ),
+                    ]
+                  : _form != null
+                  ? _formView(_form!, lead: lead)
+                  : _lead(
+                      context,
+                      status,
+                      lead,
+                      catalog: catalog,
+                      workerDisplay: workerDisplay,
+                    ))
             else
-              const SizedBox.shrink()
-          else if (status == null)
-            _readFailureView(context, _error!)
-          else if (lead != null)
-            ...(editingRoleWorker != null
-                ? [
-                    WorkerRoleEditor(
-                      workerSessionId: editingRoleWorker.sessionId,
-                      workerName: editingWorkerName!,
-                      initialRole: editingRoleWorker.role,
-                      busy: _busy,
-                      editable: _mayEditLead(lead),
-                      failure: _failure,
-                      recoveryAction: _failure == null
-                          ? null
-                          : _recoveryButton(context, _failure!, lead: lead),
-                      onSave: (role) async {
-                        final saved = await _run(
-                          'worker-role',
-                          worker: editingRoleWorker!.sessionId,
-                          role: role,
-                        );
-                        if (saved && mounted) {
-                          setState(() => _editingRoleWorkerId = null);
-                        }
-                      },
-                      onClear: () async {
-                        final cleared = await _run(
-                          'worker-role',
-                          worker: editingRoleWorker!.sessionId,
-                          clearRole: true,
-                        );
-                        if (cleared && mounted) {
-                          setState(() => _editingRoleWorkerId = null);
-                        }
-                      },
-                      onCancel: () => setState(() {
-                        _editingRoleWorkerId = null;
-                        _failure = null;
-                      }),
-                    ),
-                  ]
-                : _form != null
-                ? _formView(_form!, lead: lead)
-                : _lead(
-                    context,
-                    status,
-                    lead,
-                    catalog: catalog,
-                    workerDisplay: workerDisplay,
-                  ))
-          else
-            ..._setUp(context, status),
-        ],
+              ..._setUp(context, status),
+          ],
+        ),
       ),
     );
   }
@@ -1074,8 +1153,10 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         InkWell(
-          onTap: () => context.pushReplacement(
-            '/conversation/${Uri.encodeComponent(worker.sessionId)}',
+          onTap: () => unawaited(
+            context.push(
+              '/conversation/${Uri.encodeComponent(worker.sessionId)}',
+            ),
           ),
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 48),
@@ -1249,6 +1330,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
                     ? null
                     : () => setState(() {
                         _failure = null;
+                        _roleEditorDirty = false;
                         _editingRoleWorkerId = worker.sessionId;
                       }),
                 child: Text(s.projectAgentRoleEdit),
@@ -1475,24 +1557,45 @@ class _Form {
   static const int minStallMinutes = 3;
   static const int maxStallMinutes = 120;
 
-  _Form() : update = false;
+  _Form()
+    : update = false,
+      _initialFiles = false,
+      _initialCommands = false,
+      _initialAnswers = false,
+      _initialMaxAutoTurns = 25,
+      _initialStallMinutes = defaultStallMinutes;
 
   /// A Project Agent's settings as they are, to change.
-  _Form.of(ProjectAgentScope scope) : update = true {
-    files = scope.approvals.contains('file-change');
-    commands = scope.approvals.contains('command');
-    answers = scope.answers;
-    maxAutoTurns = scope.maxAutoTurns.clamp(1, 100);
-    stallMinutes = (scope.stallMinutes ?? defaultStallMinutes).clamp(
-      minStallMinutes,
-      maxStallMinutes,
-    );
+  _Form.of(ProjectAgentScope scope)
+    : update = true,
+      _initialFiles = scope.approvals.contains('file-change'),
+      _initialCommands = scope.approvals.contains('command'),
+      _initialAnswers = scope.answers,
+      _initialMaxAutoTurns = scope.maxAutoTurns.clamp(1, 100),
+      _initialStallMinutes = (scope.stallMinutes ?? defaultStallMinutes).clamp(
+        minStallMinutes,
+        maxStallMinutes,
+      ) {
+    files = _initialFiles;
+    commands = _initialCommands;
+    answers = _initialAnswers;
+    maxAutoTurns = _initialMaxAutoTurns;
+    stallMinutes = _initialStallMinutes;
   }
 
   final bool update;
+  final bool _initialFiles, _initialCommands, _initialAnswers;
+  final int _initialMaxAutoTurns, _initialStallMinutes;
   bool files = false, commands = false, answers = false;
   int maxAutoTurns = 25;
   int stallMinutes = defaultStallMinutes;
+
+  bool get isDirty =>
+      files != _initialFiles ||
+      commands != _initialCommands ||
+      answers != _initialAnswers ||
+      maxAutoTurns != _initialMaxAutoTurns ||
+      stallMinutes != _initialStallMinutes;
 
   Map<String, Object?> scope() => {
     'maxAutoTurns': maxAutoTurns,
