@@ -488,7 +488,7 @@ final class GlassInteractionUITests: XCTestCase {
   private func reveal(_ element: XCUIElement) {
     for _ in 0..<5 {
       let viewport = scrollViewport()
-      let target = try? element.snapshot().frame
+      let target = element.exists ? try? element.snapshot().frame : nil
       if let target, !target.isEmpty, viewport.contains(target.insetBy(dx: 1, dy: 1)) {
         return
       }
@@ -1151,7 +1151,7 @@ private extension XCUIApplication {
     // A fresh simulator can expose the keyboard and accept typeText while
     // the system QuickPath tutorial still intercepts the next interaction.
     let tutorial = otherElements.matching(identifier: "UIContinuousPathIntroductionView").firstMatch
-    if appearanceTimeout > 0 ? tutorial.waitForExistence(timeout: appearanceTimeout) : (try? tutorial.snapshot()) != nil {
+    if appearanceTimeout > 0 ? tutorial.waitForExistence(timeout: appearanceTimeout) : tutorial.exists {
       let proceed = tutorial.buttons["Continue"].firstMatch
       let proceedFrame = waitForStablePageFrame("The keyboard tutorial must offer a stable Continue action",
                                                 timeout: AppPageWait.transition) {
@@ -1169,7 +1169,8 @@ private extension XCUIApplication {
   var inputKeyboardFrame: CGRect? {
     // XCTest exposes the system keyboard as a separate window. Some app
     // snapshots omit it even when the dedicated keyboard query can see it.
-    guard let frame = try? keyboards.firstMatch.snapshot().frame,
+    let keyboard = keyboards.firstMatch
+    guard keyboard.exists, let frame = try? keyboard.snapshot().frame,
           !frame.isEmpty, !frame.isInfinite, !frame.isNull else { return nil }
     return frame
   }
