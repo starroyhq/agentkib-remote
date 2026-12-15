@@ -76,7 +76,7 @@ final class GlassInteractionUITests: XCTestCase {
       expectText(draftLabel)
       tap("Dismiss keyboard 1")
       app.waitForPageSnapshot("Layer 1 must retain the draft after the system keyboard closes") { [self] page in
-        !page.hasKeyboard && app.inputKeyboardFrame == nil && page.textLine(draftLabel) != nil
+        !page.hasKeyboard && app.inputKeyboardFrame == nil && page.hasExactLabel(draftLabel)
       }
       acceptLayerAlert(1)
       chooseLayerPopover(1)
@@ -86,7 +86,7 @@ final class GlassInteractionUITests: XCTestCase {
       chooseLayerPopover(2)
       tap("Close layer 2")
       app.waitForPageSnapshot("Closing Layer 2 must restore Layer 1 with its draft and alert count") { page in
-        page.textLine("Layer 2") == nil && page.textLine(draftLabel) != nil && page.textLine("Layer 1 alerts: 1") != nil
+        page.textLine("Layer 2") == nil && page.hasExactLabel(draftLabel) && page.hasExactLabel("Layer 1 alerts: 1")
       }
       tap("Close layer 1")
       app.waitForPageSnapshot("Closing Layer 1 must restore the Popups page") { page in
@@ -104,7 +104,7 @@ final class GlassInteractionUITests: XCTestCase {
     tap("Alert \(depth)")
     tapPresented("Accept layer", showing: title)
     app.waitForPageSnapshot("The Layer \(depth) alert must close and record its acceptance") { page in
-      page.textLine(title) == nil && page.textLine("Layer \(depth) alerts: 1") != nil
+      page.textLine(title) == nil && page.hasExactLabel("Layer \(depth) alerts: 1")
     }
   }
 
@@ -114,7 +114,7 @@ final class GlassInteractionUITests: XCTestCase {
     // The native child can cover this visible action in the XCTest hit test.
     tapVisible(button(action), useMeasuredCenter: true)
     app.waitForPageSnapshot("The Layer \(depth) popover must close and record its choice") { page in
-      page.button(action) == nil && page.textLine("Layer \(depth) popovers: 1") != nil
+      page.button(action) == nil && page.hasExactLabel("Layer \(depth) popovers: 1")
     }
   }
 
@@ -153,7 +153,7 @@ final class GlassInteractionUITests: XCTestCase {
     guard confirmFrame != nil else { return }
     confirm.tap()
     app.waitForPageSnapshot("The submitted value must be echoed and the form and keyboard must close") { [self] page in
-      page.textLine("Input: \(sessionName)") != nil && page.textLine("Name sample session") == nil
+      page.hasExactLabel("Input: \(sessionName)") && page.textLine("Name sample session") == nil
         && !action.exists && !page.hasKeyboard && app.inputKeyboardFrame == nil
     }
     for appearance in ["light", "dark"] {
@@ -175,7 +175,7 @@ final class GlassInteractionUITests: XCTestCase {
 
   private func expectConfirmation(_ result: String, afterClosing title: String) {
     app.waitForPageSnapshot("The confirmation must close and report \(result)") { page in
-      page.textLine(title) == nil && page.textLine("Confirmation: \(result)") != nil
+      page.textLine(title) == nil && page.hasExactLabel("Confirmation: \(result)")
     }
   }
 
@@ -187,10 +187,16 @@ final class GlassInteractionUITests: XCTestCase {
     let opener = button("Open action sheet")
     reveal(opener)
     pressSheetControl(opener)
+    let sheetTitle = "Sample action sheet"
+    let actions = ["Cancel action", "Delete sample"]
     app.waitForPageSnapshot("The action sheet must show both available actions") { page in
-      guard let cancel = page.button("Cancel action"), let delete = page.button("Delete sample") else { return false }
-      return page.hasVisibleText("Sample action sheet") && cancel.isEnabled && delete.isEnabled
-        && page.isVisible(cancel) && page.isVisible(delete)
+      page.hasVisibleText(sheetTitle) && actions.allSatisfy { title in
+        guard let action = page.button(title) else { return false }
+        return action.isEnabled && page.isVisible(action)
+      }
+    }
+    for title in actions {
+      guard app.waitForStablePageTarget(button(title), hittable: true, showing: sheetTitle) else { return }
     }
   }
 
@@ -203,7 +209,7 @@ final class GlassInteractionUITests: XCTestCase {
   private func expectSheetDismissed(_ result: String) {
     app.waitForPageSnapshot("The action sheet must close and report \(result)") { page in
       page.textLine("Sample action sheet") == nil && page.button("Cancel action") == nil
-        && page.button("Delete sample") == nil && page.textLine("Confirmation: \(result)") != nil
+        && page.button("Delete sample") == nil && page.hasExactLabel("Confirmation: \(result)")
     }
   }
 
@@ -740,9 +746,10 @@ final class RemotePageUITests: XCTestCase {
       (try? appearance.snapshot().isSelected) == true
     }
     touch(app.buttons.matching(identifier: "back").firstMatch)
-    app.waitForPageSnapshot("Returning from Settings must restore the account page") { page in
-      guard let account = page.button("登录 / 注册") else { return false }
-      return page.nativeTab("我的")?.isSelected == true && page.isVisible(account) && page.textLine("外观") == nil
+    app.waitForPageSnapshot("Returning from Settings must restore the account page and its available tab") { page in
+      guard let account = page.button("登录 / 注册"), let accountTab = page.nativeTab("我的") else { return false }
+      return accountTab.isSelected && accountTab.isEnabled && page.isVisible(accountTab)
+        && page.isVisible(account) && page.textLine("外观") == nil
     }
   }
 
@@ -1002,6 +1009,10 @@ private struct PageAccessibilitySnapshot {
 
   func textLine(_ label: String) -> XCUIElementSnapshot? {
     elements.first { $0.label.split(separator: "\n").contains { $0 == label } }
+  }
+
+  func hasExactLabel(_ label: String) -> Bool {
+    elements.contains { $0.label == label }
   }
 
   func containsLabel(startingWith prefix: String) -> Bool {
