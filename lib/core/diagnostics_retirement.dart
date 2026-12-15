@@ -29,6 +29,7 @@ class _DiagnosticLoginRetirement {
 class _DiagnosticStartupLogin {
   DiagnosticStoredLogin? evidence;
   Future<DiagnosticStoredLogin> Function()? retry;
+  VoidCallback? resumeRestore;
   bool reading = false;
   bool closed = false;
 }
@@ -153,7 +154,16 @@ extension _DiagnosticRetirementFlow on AppDiagnostics {
         _reconcileRetirement(retirement);
       }
     }
+    if (startup.evidence != DiagnosticStoredLogin.unreadable) {
+      _resumeDeferredStartupRestore();
+    }
     return startup.evidence;
+  }
+
+  void _resumeDeferredStartupRestore() {
+    final resume = _startupLogin.resumeRestore;
+    _startupLogin.resumeRestore = null;
+    resume?.call();
   }
 
   void _observeStoredRetiredLogin() {
@@ -165,6 +175,7 @@ extension _DiagnosticRetirementFlow on AppDiagnostics {
     if (!retirement.recovering) return;
     retirement.outcome = _DiagnosticLoginOutcome.ended;
     _reconcileRetirement(retirement);
+    _resumeDeferredStartupRestore();
   }
 
   void _acceptRetiringLoginReplacement() {
@@ -213,7 +224,14 @@ extension _DiagnosticRetirementFlow on AppDiagnostics {
     retirement.releaseFailed = false;
     retirement.retryRelease = retirement.releaseInFlight;
     _startRetirementWait();
-    if (!retirement.physicallyCleared) _retryStorageClear();
+    // Retrying a credential read does not authorize a new cut. Until the
+    // journal proves an exit, hold old disk data out of the live buffers.
+    final startupUnreadable =
+        retirement.recovering &&
+        retirement.outcome == _DiagnosticLoginOutcome.pending;
+    if (!retirement.physicallyCleared && !startupUnreadable) {
+      _retryStorageClear();
+    }
     if (retirement.recovering &&
         !retirement.complete &&
         retirement.releaseMarker == null &&

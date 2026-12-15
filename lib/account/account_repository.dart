@@ -1467,6 +1467,18 @@ class AccountRepository extends ChangeNotifier {
     try {
       await _storage(() async {
         _checkIdentity(generation);
+        // The earlier exit owns its marker until a replacement is accepted.
+        // A failed startup read cannot establish that the journal is empty.
+        // Find and acquire the owner in this same lane before overwriting it.
+        final session = _sessionGeneration;
+        if (newSession &&
+            _retireDiagnostics != null &&
+            _storedLoginRetirement == null &&
+            _startupReadFailedAt != null &&
+            _canObserveStartupLogin(session)) {
+          await _readStartupJournal(session, generation);
+          _checkIdentity(generation);
+        }
         final retirement = newSession ? _storedLoginRetirement : null;
         retirement?.needsMarker = true;
         // The new credential and its unbound state take effect together.
@@ -1955,7 +1967,11 @@ class AccountRepository extends ChangeNotifier {
     // A rejected candidate preserves the previous exit journal. Only its
     // owner can remove it after diagnostics confirms the isolation fence.
     try {
-      if (await store.read(_storageKey) == _retiredLoginJournal) return;
+      final journal = await _readStartupJournal(
+        _sessionGeneration,
+        _generation,
+      );
+      if (journal.status == DiagnosticStoredLogin.retired) return;
       final retirement = _storedLoginRetirement;
       if (retirement != null) {
         if (!await _writeRetiredLoginMarker(retirement)) {

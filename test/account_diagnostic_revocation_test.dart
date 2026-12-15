@@ -14,6 +14,7 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'account_repository_test.dart' as fixture;
+import 'support/diagnostic_terminal.dart';
 import 'support/fakes.dart';
 
 const _deviceId = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
@@ -266,6 +267,171 @@ List<Object?> _exportedSendFailures(AppDiagnostics diagnostics) =>
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  for (final checkpointFirst in [false, true]) {
+    for (final status in [200, 403, 503]) {
+      test('a matched directory cannot release or settle pending coverage '
+          '(initial read first=$checkpointFirst, DELETE=$status)', () async {
+        final (
+          :account,
+          :diagnostics,
+          :server,
+          :storage,
+          :directory,
+          :finishCheckpoint,
+        ) = await _holdStartupObservations();
+        directory.complete(fixture.response(server.directory));
+        await pumpEventQueue();
+        expect(account.cachedDevices[1].revoked, isFalse);
+        if (checkpointFirst) await finishCheckpoint();
+
+        final revoke = account.revokeDevice(_otherDeviceId);
+        final result = status == 200
+            ? expectLater(revoke, completion(_revokedReceipt))
+            : expectLater(
+                revoke,
+                throwsA(
+                  isA<AccountException>().having(
+                    (error) => error.status,
+                    'status',
+                    status,
+                  ),
+                ),
+              );
+        void completeReceipt() {
+          if (server.deleteReply.isCompleted) return;
+          server.deleteReply.complete(
+            status == 200
+                ? fixture.response(_revokedReceipt)
+                : fixture.response({'error': 'synthetic'}, status),
+          );
+        }
+
+        var checkpointFinished = checkpointFirst;
+        Future<void> completeCheckpoint() async {
+          if (checkpointFinished) return;
+          checkpointFinished = true;
+          await finishCheckpoint();
+        }
+
+        PendingDiagnosticShare? held;
+        try {
+          await server.deleteDispatched.future;
+          _recordSendFailure(diagnostics, deviceId: _thirdDeviceId);
+          final share = DiagnosticShareProbe();
+          addTearDown(share.close);
+          final output = diagnostics.captureExport();
+          held = await share.holdWritten(output);
+          expect(_exportedSendFailures(diagnostics), hasLength(1));
+
+          server.directory = _directoryWithRevocation(local: true);
+          await account.devices();
+          diagnostics.recordLifecycle(DiagnosticLifecycleState.resumed);
+          await pumpEventQueue();
+          expect(account.cachedDevices[1].revoked, isTrue);
+          expect(
+            _settledCount(storage),
+            1,
+            reason: 'coverage awaits the receipt',
+          );
+          expect(await held.finish(), isNull);
+          final pending = await share.deliver(
+            diagnostics.captureExport(),
+            reason:
+                'prepare a new file while the local request is still outstanding',
+          );
+          expect(pending['sendFailureEvents'], isNull);
+          expect((pending['events'] as List).single['state'], 'resumed');
+
+          completeReceipt();
+          await completeCheckpoint();
+          await result;
+          await pumpEventQueue();
+          final settled = await share.deliver(
+            diagnostics.captureExport(),
+            reason: 'regenerate after the originating request has an outcome',
+          );
+          expect(
+            (settled['sendFailureEvents'] as List? ?? []),
+            hasLength(status == 403 ? 0 : 1),
+          );
+          expect((settled['events'] as List).last['state'], 'resumed');
+          expect(_settledCount(storage), 2);
+        } finally {
+          completeReceipt();
+          await completeCheckpoint();
+          await result;
+          await held?.finish();
+        }
+      });
+    }
+  }
+
+  for (final completeWithExtraRevoke in [false, true]) {
+    test('a partial page cannot count an already covered target again '
+        '(later complete view adds C=$completeWithExtraRevoke)', () async {
+      SharedPreferences.setMockInitialValues({});
+      final storage = fixture.MemorySecretStore();
+      final server = _Server()..directory = _directoryWithRevocation();
+      await _mountAccount(retainedStorage: storage, retainedServer: server);
+      expect(_settledCount(storage), 1);
+      server.nextDirectory = Future.value(
+        fixture.response({
+          'devices': [_device(_otherDeviceId), _device(_thirdDeviceId)],
+        }, 206),
+      );
+      final (:account, :diagnostics, host: _, server: _) = await _mountAccount(
+        retainedStorage: storage,
+        retainedServer: server,
+        signIn: false,
+      );
+      expect(account.diagnosticCheckpointBound, isFalse);
+      Future<void> partial(String id) async {
+        server.nextDirectory = Future.value(
+          fixture.response({
+            'devices': [_device(id, revoked: true)],
+          }, 206),
+        );
+        await account.devices();
+      }
+
+      _recordSendFailure(diagnostics);
+      await partial(_thirdDeviceId);
+      expect(_exportedSendFailures(diagnostics), isEmpty);
+      _recordSendFailure(diagnostics);
+      final share = DiagnosticShareProbe();
+      addTearDown(share.close);
+      final pending = await share.holdWritten(diagnostics.captureExport());
+      await partial(_deviceId);
+      expect(
+        diagnostics.length,
+        1,
+        reason: 'A can be the one old revoked device',
+      );
+      server.nextDirectory = Future.value(fixture.response({}, 503));
+      await expectLater(account.devices(), throwsA(isA<AccountException>()));
+
+      server.directory = _directoryWithRevocation(
+        later: true,
+        independent: completeWithExtraRevoke,
+      );
+      await account.devices();
+      final oldFile = await pending.finish();
+      final regenerated = await share.deliver(
+        diagnostics.captureExport(),
+        reason: 'full view resolves the partial evidence',
+      );
+      if (completeWithExtraRevoke) {
+        expect(oldFile, isNull);
+        expect(regenerated['sendFailureEvents'], isNull);
+      } else {
+        expect(oldFile?['sendFailureEvents'], hasLength(1));
+        expect(regenerated['sendFailureEvents'], hasLength(1));
+      }
+      expect(account.diagnosticCheckpointBound, isFalse);
+      expect(_settledCount(storage), isNull);
+    });
+  }
 
   for (final status in [200, 206]) {
     test(

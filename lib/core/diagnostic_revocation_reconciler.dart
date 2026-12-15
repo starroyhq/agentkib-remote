@@ -27,21 +27,31 @@ class _DeviceEvidence {
   bool knownNew = false;
   _RevokeOperation? operation, unknownOperation, directoryCoverage;
 
-  int? get revokedAt {
+  int? get revokedAt => revocationPosition(allowPendingCoverage: true);
+
+  // An in-flight dispatch can provisionally cover its matching directory
+  // evidence. If it is refused, the original directory position still owns
+  // that evidence. A previously confirmed or unknown dispatch can cover it
+  // independently of the in-flight one.
+  int? revocationPosition({required bool allowPendingCoverage}) {
     final directory = firstDirectoryRevocation;
     final receipt = confirmedPosition;
     if (directory == null) return receipt;
     final coverage = directoryCoverage;
-    final observed =
-        coverage == null || coverage.outcome == DiagnosticRevokeOutcome.refused
-        ? directory
-        : coverage.position;
+    final coveredByDispatch =
+        coverage != null &&
+        (coverage.outcome != null || allowPendingCoverage) &&
+        coverage.outcome != DiagnosticRevokeOutcome.refused;
+    final observed = coveredByDispatch ? coverage.position : directory;
     return receipt == null ? observed : min(receipt, observed);
   }
-
-  bool get independentlyObserved =>
-      firstDirectoryRevocation != null && firstDirectoryRevocation == revokedAt;
 }
+
+typedef _HistoricalDirectory = ({
+  Set<String> revoked,
+  Set<String> provenNew,
+  int count,
+});
 
 /// Owns one accepted login's evidence. Storage and networking supply facts;
 /// neither their callbacks nor their completion times decide what to clear.
@@ -228,68 +238,92 @@ class DiagnosticRevocationReconciler {
             possibleOld == history && covered.containsAll(provenNew));
   }
 
-  DiagnosticRevocationState get state {
-    var cut = _cut;
-    for (final device in _devices.values) {
-      if (device.knownNew) cut = max(cut, device.revokedAt!);
-    }
+  _HistoricalDirectory? _compareFirstDirectory() {
     final first = _firstComplete;
-    final historicalCount = _historicalCount;
-    final firstRevoked = _firstCompleteRevoked;
-    if (first != null &&
-        firstRevoked != null &&
-        _firstCompleteHasHistory &&
-        _historyRead) {
-      if (historicalCount == null) {
-        _loseComparison(first);
-      } else {
-        final provenNew = firstRevoked
-            .where((id) => _device(id).wasActive)
-            .toSet();
-        final possibleOld = firstRevoked.difference(provenNew);
-        if (possibleOld.length < historicalCount) {
-          _loseComparison(first);
-        } else {
-          final covered = firstRevoked
-              .where((id) => _device(id).revokedAt! <= cut)
-              .toSet();
-          if (!allNewCovered(
-            historicalCount,
-            firstRevoked,
-            provenNew,
-            covered,
-          )) {
-            final possiblyNew = possibleOld.length == historicalCount
-                ? provenNew
-                : firstRevoked;
-            for (final id in possiblyNew) {
-              cut = max(cut, _device(id).revokedAt!);
-            }
-          }
+    final revoked = _firstCompleteRevoked;
+    if (first == null ||
+        revoked == null ||
+        !_firstCompleteHasHistory ||
+        !_historyRead) {
+      return null;
+    }
+    final count = _historicalCount;
+    final provenNew = revoked.where((id) => _device(id).wasActive).toSet();
+    // Compare the original raw set with the original history.
+    if (count == null || revoked.length - provenNew.length < count) {
+      _loseComparison(first);
+      return null;
+    }
+    return (revoked: revoked, provenNew: provenNew, count: count);
+  }
+
+  int _requiredCut(
+    _HistoricalDirectory? comparison, {
+    required bool allowPendingCoverage,
+  }) {
+    var cut = _cut;
+    int position(_DeviceEvidence device) =>
+        device.revocationPosition(allowPendingCoverage: allowPendingCoverage)!;
+    for (final device in _devices.values) {
+      if (device.knownNew) cut = max(cut, position(device));
+    }
+    if (comparison != null) {
+      final (:revoked, :provenNew, :count) = comparison;
+      final covered = revoked
+          .where((id) => position(_device(id)) <= cut)
+          .toSet();
+      if (!allNewCovered(count, revoked, provenNew, covered)) {
+        final possiblyNew = revoked.length - provenNew.length == count
+            ? provenNew
+            : revoked;
+        for (final id in possiblyNew) {
+          cut = max(cut, position(_device(id)));
         }
       }
+      return cut;
     }
 
-    // With only partial views, count independent positive rows as a lower
-    // bound, never as a complete historical set. A matching local dispatch
-    // can cover its own target without making an unrelated row new.
-    final independent = _devices.values.where(
-      (device) => device.independentlyObserved,
-    );
-    if (first == null &&
-        _hadBoundRead &&
-        historicalCount != null &&
-        independent.length > historicalCount) {
-      for (final device in independent) {
-        cut = max(cut, device.revokedAt!);
+    final history = _historicalCount;
+    if (_firstComplete != null || !_hadBoundRead || history == null) return cut;
+
+    // A partial page gives no bound on unseen historical rows. It can prove
+    // another cut only when the still-uncovered ambiguous positives alone
+    // exceed the old count. A known-new or already covered target cannot
+    // consume a historical slot and make an unrelated row newly actionable.
+    final uncovered = _devices.values
+        .where((device) {
+          final directory = device.firstDirectoryRevocation;
+          return directory != null &&
+              directory > cut &&
+              directory == position(device);
+        })
+        .map((device) => device.firstDirectoryRevocation!)
+        .toList();
+    if (uncovered.length > history) {
+      for (final position in uncovered) {
+        cut = max(cut, position);
       }
     }
+    return cut;
+  }
 
-    int? frozen;
+  DiagnosticRevocationState get state {
+    final comparison = _compareFirstDirectory();
+    final cut = _requiredCut(comparison, allowPendingCoverage: true);
+    final refusedCut = _requiredCut(comparison, allowPendingCoverage: false);
+
+    // Under the refusal branch, records through this position would still
+    // need scrubbing. Freeze that interval at the last share boundary and
+    // hold the checkpoint until the initiating operation actually settles.
+    var frozen = refusedCut;
     if (!_historyRead && _hadBoundRead) {
-      for (final device in independent) {
-        final revoked = device.revokedAt!;
-        if (revoked > cut) frozen = max(frozen ?? 0, revoked);
+      for (final device in _devices.values) {
+        final directory = device.firstDirectoryRevocation;
+        if (directory != null &&
+            device.revocationPosition(allowPendingCoverage: false) ==
+                directory) {
+          frozen = max(frozen, directory);
+        }
       }
     }
 
@@ -297,6 +331,7 @@ class DiagnosticRevocationReconciler {
     final directory = _checkpointDirectory;
     final canSettle =
         !_comparisonLost &&
+        refusedCut <= cut &&
         _historyRead &&
         checkpoint != null &&
         directory != null &&
@@ -312,7 +347,7 @@ class DiagnosticRevocationReconciler {
         : null;
     return (
       cut: cut,
-      frozenThrough: frozen,
+      frozenThrough: frozen > cut ? frozen : null,
       settledCount: count,
       isolatePreviousBoot: _isolate,
       mayBind: canSettle && directory.mayBind && !directory.bound,

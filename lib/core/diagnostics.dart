@@ -396,7 +396,7 @@ class _DiagnosticPairingProof {
   _DiagnosticPairingProof(this.identity, this.position);
 
   final _DiagnosticPairingIdentity identity;
-  final int position;
+  int position;
   bool active = true;
 }
 
@@ -409,16 +409,18 @@ class DiagnosticComputerScope {
     this._client,
     this._origin,
     this._proof,
-    this._position,
-    this._pairingFence,
+    this._operationPosition,
+    this.pairingFence,
   );
 
   final AppDiagnostics _owner;
-  final AgentKibClient _client;
+  final AgentKibClient? _client;
   final String _origin;
   final _DiagnosticPairingProof? _proof;
   _DiagnosticPairingIdentity? get _identity => _proof?.identity;
-  final int _position, _pairingFence;
+  final int? _operationPosition;
+  final int pairingFence;
+  int get _position => _operationPosition ?? _proof!.position;
 }
 
 /// Diagnostic writes accept typed fields only. Exception messages, stack traces,
@@ -455,6 +457,7 @@ class AppDiagnostics extends ChangeNotifier {
   final _confirmedComputers = <String, _DiagnosticPairingProof>{};
   final _pairingFences = <String, int>{};
   final _processComputers = <String, String>{};
+  final _attemptAliases = <int, String>{};
   final _attemptComputers = <String, String>{};
   final _linkableStarts = <String, (String, Map<String, Object>)>{};
   final Queue<Map<String, Object>> _events = Queue();
@@ -544,31 +547,78 @@ class AppDiagnostics extends ChangeNotifier {
   /// Holds the boundary of an operation even when access is unverified.
   DiagnosticComputerScope captureComputer(AgentKibClient client) {
     final origin = client.connection.baseUri.origin;
-    final proof = computerScope(client)?._proof;
     return DiagnosticComputerScope._(
       this,
       client,
       origin,
-      proof,
+      computerScope(client)?._proof,
       ++_position,
-      _pairingFences[origin] ?? 0,
+      pairingFenceFor(origin),
+    );
+  }
+
+  // Connection ownership starts before a client is attached. A late account
+  // read may apply an older cut, so connection callbacks must use the actual
+  // starting position instead of the generation at callback time.
+  DiagnosticComputerScope captureHostConnection(String origin) =>
+      DiagnosticComputerScope._(
+        this,
+        null,
+        origin,
+        null,
+        ++_position,
+        pairingFenceFor(origin),
+      );
+
+  int pairingFenceFor(String origin) => _pairingFences[origin] ?? 0;
+
+  bool isRecordingScopeCurrent(
+    DiagnosticComputerScope scope, {
+    int? observedPairingFence,
+  }) =>
+      !_disposed &&
+      identical(scope._owner, this) &&
+      scope._position > _clearedThrough &&
+      (observedPairingFence ?? scope.pairingFence) ==
+          pairingFenceFor(scope._origin);
+
+  // A response can prove the computer without moving the operation into a
+  // newer interval. The caller has verified that the response belongs to this
+  // read, including any replacement pairing reported by that same response.
+  DiagnosticComputerScope withComputerProof(
+    DiagnosticComputerScope operation,
+    DiagnosticComputerScope? verified,
+  ) {
+    if (verified == null ||
+        verified._origin != operation._origin ||
+        !_ownsComputer(verified)) {
+      return operation;
+    }
+    return DiagnosticComputerScope._(
+      this,
+      verified._client,
+      operation._origin,
+      verified._proof,
+      operation._position,
+      verified.pairingFence,
     );
   }
 
   bool _sameRecordingScope(DiagnosticComputerScope scope, String? origin) =>
-      identical(scope._owner, this) &&
-      scope._origin == origin &&
-      scope._position > _clearedThrough &&
-      scope._pairingFence == (_pairingFences[origin] ?? 0);
+      scope._origin == origin && isRecordingScopeCurrent(scope);
 
   bool _ownsComputer(DiagnosticComputerScope scope) {
     final proof = scope._proof;
-    if (proof == null || !proof.active || proof.position <= _clearedThrough) {
+    final client = scope._client;
+    if (client == null ||
+        proof == null ||
+        !proof.active ||
+        proof.position <= _clearedThrough) {
       return false;
     }
     final identity = proof.identity;
     return _sameRecordingScope(scope, identity.origin) &&
-        _approvedForDiagnostics(scope._client, identity.deviceId) &&
+        _approvedForDiagnostics(client, identity.deviceId) &&
         _confirmedComputers[identity.origin]?.identity == identity;
   }
 
@@ -588,38 +638,46 @@ class AppDiagnostics extends ChangeNotifier {
     required String deviceId,
     required ({String accountId, String sessionId})? login,
     int? attemptId,
+    DiagnosticComputerScope? verification,
   }) {
+    final origin = client.connection.baseUri.origin;
     if (_disposed ||
+        verification != null &&
+            (!_sameRecordingScope(verification, origin) ||
+                verification._client != null &&
+                    !identical(verification._client, client)) ||
         !_approvedForDiagnostics(client, deviceId) ||
         deviceId.trim().isEmpty ||
         login != null && (login.accountId.isEmpty || login.sessionId.isEmpty)) {
       return null;
     }
-    final origin = client.connection.baseUri.origin;
     final identity = (origin: origin, deviceId: deviceId, login: login);
     final previous = _confirmedComputers[origin]?.identity;
     if (previous != null && previous != identity) invalidateComputer(origin);
-    var scope = computerScope(client);
-    if (scope == null) {
-      final position = ++_position;
-      scope = _computerScopes[client] = DiagnosticComputerScope._(
-        this,
-        client,
-        origin,
-        _DiagnosticPairingProof(identity, position),
-        position,
-        _pairingFences[origin] ?? 0,
-      );
-    }
-    _confirmedComputers[origin] = scope._proof!;
+    // Renew a still-valid matching proof at the latest qualifying access
+    // read. Reusing the result during login synchronization gives it the
+    // same position, so that recheck cannot rescue an older proof.
+    final position = verification?._position ?? ++_position;
+    final scope =
+        computerScope(client) ??
+        (_computerScopes[client] = DiagnosticComputerScope._(
+          this,
+          client,
+          origin,
+          _DiagnosticPairingProof(identity, position),
+          null,
+          pairingFenceFor(origin),
+        ));
+    final proof = scope._proof!;
+    proof.position = max(proof.position, position);
+    _confirmedComputers[origin] = proof;
     final now = _now().toUtc();
     if (_canGroupComputers &&
         (login == null || _allowAccountAliases) &&
         _pruneAliases(now)) {
       final matched = _markVerified(identity, now);
       if (!matched && previous != identity) _retireUnverifiedPairings(now);
-      if (attemptId != null) {
-        final attempt = _alias('attempt', ['$attemptId']);
+      if (_attemptAliases[attemptId] case final attempt?) {
         if (_linkableStarts.containsKey(attempt)) {
           _computerAlias(origin, scope, attempt, now);
           _notifyAfterBuild();
@@ -885,7 +943,9 @@ class AppDiagnostics extends ChangeNotifier {
       ...identity,
       ...fields,
     };
-    final position = ++_position;
+    // A late operation result and its failure copy belong to its start
+    // interval. Export, pending storage and a later cut use this same position.
+    final position = computer?._operationPosition ?? ++_position;
     _eventPositions[event] = position;
     _events.add(event);
     if (linkableStart != null && hostKey != null && _canGroupComputers) {
@@ -924,21 +984,39 @@ class AppDiagnostics extends ChangeNotifier {
         ? null
         : await _storedDiagnosticLogin();
     if (_disposed) return;
-    final storedLogin = _observeStartupLogin(rawStoredLogin);
-    if (!_acceptedDiagnosticLogin &&
-        (storedLogin == DiagnosticStoredLogin.unverified ||
-            storedLogin == DiagnosticStoredLogin.unreadable)) {
-      _allowAccountAliases = false;
-    }
+    _observeStartupLogin(rawStoredLogin);
     try {
       final store = await load();
       await _aliasStorage.read(store);
-      if (_disposed) return;
+      if (!_disposed &&
+          _generation == 0 &&
+          _observeStartupLogin(null) == DiagnosticStoredLogin.unreadable &&
+          !_startupLogin.reading) {
+        // One local read can discover an already-durable retirement before
+        // the account provider starts. A second failure still cannot cut.
+        _observeStartupLogin(await _storedDiagnosticLogin());
+      }
+      _restoreCheckedHistory(store);
+    } catch (_) {
+      _failHistoryRestore();
+    }
+  }
+
+  void _restoreCheckedHistory(SharedPreferences store) {
+    if (_disposed) return;
+    // A read failure can block import and saving while startup is uncertain.
+    // It does not authorize an irreversible clear. Sample the shared login
+    // evidence only after the async reads, just before applying either path.
+    final storedLogin = _observeStartupLogin(null);
+    if (_generation == 0 && storedLogin == DiagnosticStoredLogin.unreadable) {
+      _startupLogin.resumeRestore = () => _restoreCheckedHistory(store);
+      return;
+    }
+    try {
       _store = store;
       final isolateOldLogin =
           !_acceptedDiagnosticLogin &&
           (storedLogin == DiagnosticStoredLogin.unverified ||
-              storedLogin == DiagnosticStoredLogin.unreadable ||
               storedLogin == DiagnosticStoredLogin.retired ||
               storedLogin == DiagnosticStoredLogin.signedOut &&
                   _aliasStorage.revokedCount > 0);
@@ -1008,17 +1086,21 @@ class AppDiagnostics extends ChangeNotifier {
       _aliasRestoreComplete = true;
       _scheduleSave();
     } catch (_) {
-      // A missing store or damaged diagnostic file cannot block startup.
-      if (_allowAccountAliases) _resolveStartupRevocations();
-      _aliasRestoreComplete = true;
-      _revocations.restoreHistory(null);
-      _applyRevocationDecision();
-      if (_clearInProgress) {
-        _stopClearWarning();
-        _clearInProgress = false;
-        _clearFailed = true;
-        _notifyAfterBuild();
-      }
+      _failHistoryRestore();
+    }
+  }
+
+  void _failHistoryRestore() {
+    // A missing store or damaged diagnostic file cannot block startup.
+    if (_allowAccountAliases) _resolveStartupRevocations();
+    _aliasRestoreComplete = true;
+    _revocations.restoreHistory(null);
+    _applyRevocationDecision();
+    if (_clearInProgress) {
+      _stopClearWarning();
+      _clearInProgress = false;
+      _clearFailed = true;
+      _notifyAfterBuild();
     }
   }
 
@@ -1695,6 +1777,17 @@ class AppDiagnostics extends ChangeNotifier {
 
   int nextConnectionAttempt() => ++_attemptSerial;
 
+  String _connectionAttemptAlias(int id) {
+    final alias = _attemptAliases.putIfAbsent(
+      id,
+      () => _alias('attempt', ['$id']),
+    );
+    if (_attemptAliases.length > capacity) {
+      _attemptAliases.remove(_attemptAliases.keys.first);
+    }
+    return alias;
+  }
+
   /// The attempt number is local to this process and is exported as an alias.
   void recordConnectionAttempt({
     required int attemptId,
@@ -1717,7 +1810,8 @@ class AppDiagnostics extends ChangeNotifier {
     final status =
         httpStatus ?? (error is ApiException ? error.statusCode : null);
     final disconnect = DiagnosticDisconnectReason.fromWire(code);
-    final attempt = _alias('attempt', ['$attemptId']);
+    if (computer != null && !_sameRecordingScope(computer, hostKey)) return;
+    final attempt = _connectionAttemptAlias(attemptId);
     _record(
       'connection',
       {
@@ -2063,6 +2157,12 @@ class AppDiagnostics extends ChangeNotifier {
     }
   }
 
+  /// A new authorization boundary always retires earlier records. Only an
+  /// explicit diagnostic retry can complete an existing cut without moving it.
+  void clearForAuthorizationChange() {
+    if (!_disposed) _clearDiagnostics();
+  }
+
   void _clearDiagnostics() {
     final position = ++_position;
     _revocations.clearThrough(position);
@@ -2080,14 +2180,28 @@ class AppDiagnostics extends ChangeNotifier {
     _scheduleSendFailureExpiry(_now().toUtc());
     _aliases.groups.clear();
     _scheduleAliasExpiry(_now().toUtc());
-    _linkableStarts.clear();
+    // A delayed cut may leave an already-started, newer attempt live. Keep
+    // exactly its retained alias and start so the terminal event can still
+    // refer to that start after the salt changes. A real end retires both.
+    final survivingAttempts = {
+      for (final event in _events)
+        if (event['attempt'] case final String alias) alias,
+    };
+    _linkableStarts.removeWhere(
+      (_, entry) => (_eventPositions[entry.$2] ?? 0) <= position,
+    );
+    _attemptAliases.removeWhere(
+      (_, alias) => !survivingAttempts.contains(alias),
+    );
+    _attemptComputers.removeWhere(
+      (alias, _) => !survivingAttempts.contains(alias),
+    );
     _confirmedComputers.removeWhere((_, proof) => proof.position <= position);
     if (position == _position) {
       _computerScopes = Expando<DiagnosticComputerScope>();
       _pairingFences.clear();
     }
     _processComputers.clear();
-    _attemptComputers.clear();
     _pairingErasurePending = false;
     _salt = _newSalt();
     _retryStorageClear();
@@ -2105,6 +2219,7 @@ class AppDiagnostics extends ChangeNotifier {
           isCurrent: () => generation == _generation,
         ),
       );
+      _resumeDeferredStartupRestore();
       if (_store == null) {
         if (_aliasRestoreComplete) {
           _aliasRestoreComplete = false;
@@ -2142,6 +2257,7 @@ class AppDiagnostics extends ChangeNotifier {
     _confirmedComputers.clear();
     _computerScopes = Expando<DiagnosticComputerScope>();
     _processComputers.clear();
+    _attemptAliases.clear();
     _attemptComputers.clear();
     _salt = [];
     super.dispose();

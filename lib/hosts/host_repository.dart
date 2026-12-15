@@ -148,8 +148,7 @@ class SavedHost {
 }
 
 typedef _DiagnosticPairingBoundary = ({
-  int diagnostics,
-  int pairings,
+  DiagnosticComputerScope scope,
   bool duringPairing,
   DiagnosticLoginState login,
 });
@@ -165,17 +164,14 @@ typedef _DiagnosticAccessEvidence = ({
 
 class _HostAccessAttempt {
   _HostAccessAttempt(this.log, this.connection, this.boundary, {this.client})
-    : generation = log.generation,
-      id = log.nextConnectionAttempt(),
-      _initialComputer = client == null ? null : log.captureComputer(client) {
+    : id = log.nextConnectionAttempt() {
     _record(DiagnosticConnectionState.connecting);
   }
 
   final AppDiagnostics log;
   final HostConnection connection;
   final _DiagnosticPairingBoundary boundary;
-  final DiagnosticComputerScope? _initialComputer;
-  final int generation, id;
+  final int id;
   final _clock = Stopwatch()..start();
   AgentKibClient? client;
   DiagnosticRequest request = DiagnosticRequest.access;
@@ -200,11 +196,10 @@ class _HostAccessAttempt {
     DiagnosticComputerScope? computer,
     bool verifyStart = false,
   }) {
-    if (log.generation != generation) return;
     log.recordConnectionAttempt(
       attemptId: id,
       hostKey: connection.baseUri.origin,
-      computer: computer ?? _initialComputer,
+      computer: computer ?? boundary.scope,
       verifyStart: verifyStart,
       channel: DiagnosticConnectionChannel.host,
       state: state,
@@ -268,6 +263,7 @@ class HostRepository extends ChangeNotifier {
   final _pairingEpochs = <String, int>{};
   final _diagnosticDevices = <String, String>{};
   _DiagnosticAccessEvidence? _diagnosticAccess;
+  AgentKibClient? _accessEndingLocally;
   Object? _diagnosticPairing;
   ({AgentKibClient client, Access access, int before, int after})?
   _diagnosticDeviceChange;
@@ -295,8 +291,13 @@ class HostRepository extends ChangeNotifier {
     if (value?.status == 'ended' && previous?.status != 'ended') {
       _diagnosticDevices.remove(current?.address);
       final origin = client?.connection.baseUri;
-      if (clearDiagnostics && !_isDiagnosticOriginRetired(origin)) {
-        diagnostics.clear();
+      // A local end already cut diagnostics before dispatch. Only a new
+      // authorization ending gets a fresh cut; its late echo must not erase
+      // records created for another pairing in the meantime.
+      if (clearDiagnostics &&
+          (client == null || !identical(client, _accessEndingLocally)) &&
+          !_isDiagnosticOriginRetired(origin)) {
+        diagnostics.clearForAuthorizationChange();
       }
     }
     final connected = client;
@@ -307,14 +308,15 @@ class HostRepository extends ChangeNotifier {
         _diagnosticDeviceChange = null;
         diagnostics.suspendComputer(connected);
       } else {
-        final before = diagnostics.pairingGeneration;
+        final origin = connected.connection.baseUri.origin;
+        final before = diagnostics.pairingFenceFor(origin);
         if (_observeDiagnosticDevice(connected, device)) {
           _diagnosticAccess = null;
           _diagnosticDeviceChange = (
             client: connected,
             access: value!,
             before: before,
-            after: diagnostics.pairingGeneration,
+            after: diagnostics.pairingFenceFor(origin),
           );
         }
       }
@@ -337,9 +339,14 @@ class HostRepository extends ChangeNotifier {
   bool _isDiagnosticOriginRetired(Uri? origin) =>
       origin != null && diagnosticOriginRetired?.call(origin) == true;
 
-  _DiagnosticPairingBoundary _diagnosticBoundary({bool forPairing = false}) => (
-    diagnostics: diagnostics.generation,
-    pairings: diagnostics.pairingGeneration,
+  _DiagnosticPairingBoundary _diagnosticBoundary(
+    String origin, {
+    AgentKibClient? connected,
+    bool forPairing = false,
+  }) => (
+    scope: connected == null
+        ? diagnostics.captureHostConnection(origin)
+        : diagnostics.captureComputer(connected),
     duringPairing: _diagnosticPairing != null && !forPairing,
     login: _diagnosticLogin,
   );
@@ -355,8 +362,12 @@ class HostRepository extends ChangeNotifier {
       identical(client, connection) &&
       !before.duringPairing &&
       _diagnosticPairing == null &&
-      before.diagnostics == diagnostics.generation &&
-      (observedPairing ?? before.pairings) == diagnostics.pairingGeneration &&
+      // A late startup read can apply an older cutoff. The read still owns
+      // its result when its origin position and authorization both survive.
+      diagnostics.isRecordingScopeCurrent(
+        before.scope,
+        observedPairingFence: observedPairing,
+      ) &&
       before.login.generation == _diagnosticLogin.generation;
 
   bool _canLinkDiagnosticStart(
@@ -411,7 +422,7 @@ class HostRepository extends ChangeNotifier {
         change != null &&
         identical(change.client, connection) &&
         identical(change.access, identity) &&
-        change.before == before.pairings;
+        change.before == before.scope.pairingFence;
     if (!_sameDiagnosticBoundary(
       connection,
       epoch,
@@ -431,7 +442,12 @@ class HostRepository extends ChangeNotifier {
     _diagnosticAccess = (
       connection: connection,
       epoch: epoch,
-      boundary: changed ? _diagnosticBoundary() : before,
+      boundary: changed
+          ? _diagnosticBoundary(
+              connection.connection.baseUri.origin,
+              connected: connection,
+            )
+          : before,
       device: device,
       challenge: identity?.accountLogin,
       attempt: changed ? null : attempt,
@@ -480,6 +496,7 @@ class HostRepository extends ChangeNotifier {
       login: login == null
           ? null
           : (accountId: login.accountId, sessionId: login.sessionId),
+      verification: boundary.scope,
       attemptId:
           verifiedLogin != null &&
               _canLinkDiagnosticStart(attempt, connection, epoch, device)
@@ -1453,6 +1470,7 @@ class HostRepository extends ChangeNotifier {
     _streamAttemptSubscription = null;
     final previous = client;
     client = null;
+    _accessEndingLocally = null;
     if (previous == null) return;
     _diagnosticAccess = null;
     _diagnosticDeviceChange = null;
@@ -2005,7 +2023,7 @@ class HostRepository extends ChangeNotifier {
       if (eligible() &&
           target.accessState?.status == 'ended' &&
           !_isDiagnosticOriginRetired(route.baseUri)) {
-        diagnostics.clear();
+        diagnostics.clearForAuthorizationChange();
       }
       try {
         await target.closeAndWait();
@@ -2050,7 +2068,7 @@ class HostRepository extends ChangeNotifier {
     final attempt = _HostAccessAttempt(
       diagnostics,
       connection,
-      _diagnosticBoundary(),
+      _diagnosticBoundary(connection.baseUri.origin),
     );
     final epoch = generation + 1;
     try {
@@ -2194,7 +2212,7 @@ class HostRepository extends ChangeNotifier {
     busy = true;
     _changed();
     var request = DiagnosticRequest.access;
-    var computer = diagnostics.captureComputer(next);
+    var computer = attempt.boundary.scope;
     try {
       final initial = await next.connect();
       if (epoch != generation || !identical(client, next)) return;
@@ -2209,7 +2227,7 @@ class HostRepository extends ChangeNotifier {
         attempt.boundary,
         attempt: attempt,
       );
-      computer = verified ?? computer;
+      computer = diagnostics.withComputerProof(computer, verified);
       access = result;
       attempt.finish(
         result.approved
@@ -2282,7 +2300,7 @@ class HostRepository extends ChangeNotifier {
   }
 
   void _watchStreamAttempts(AgentKibClient next, int epoch) {
-    final identifiers = <int, (int, int, DiagnosticComputerScope)>{};
+    final identifiers = <int, (int, DiagnosticComputerScope)>{};
     _streamAttemptSubscription = next.streamAttempts.listen((event) {
       if (_disposed ||
           epoch != generation ||
@@ -2290,10 +2308,8 @@ class HostRepository extends ChangeNotifier {
           access?.status == 'ended') {
         return;
       }
-      final scope = diagnostics.generation;
       if (event.state == StreamAttemptState.started) {
         identifiers[event.attemptId] = (
-          scope,
           diagnostics.nextConnectionAttempt(),
           diagnostics.captureComputer(next),
         );
@@ -2303,11 +2319,11 @@ class HostRepository extends ChangeNotifier {
           event.state == StreamAttemptState.cancelled) {
         identifiers.remove(event.attemptId);
       }
-      if (id == null || id.$1 != scope) return;
+      if (id == null) return;
       diagnostics.recordConnectionAttempt(
-        attemptId: id.$2,
+        attemptId: id.$1,
         hostKey: next.connection.baseUri.origin,
-        computer: id.$3,
+        computer: id.$2,
         sessionKey: event.sessionId.isEmpty ? null : event.sessionId,
         channel: event.sessionId.isEmpty
             ? DiagnosticConnectionChannel.catalog
@@ -2345,12 +2361,17 @@ class HostRepository extends ChangeNotifier {
     try {
       // The pairing can commit before the SDK's follow-up access read. Retire
       // the previous scope before dispatch, and fence concurrent access reads.
+      _accessEndingLocally = null;
       _diagnosticPairing = pairing;
       _diagnosticAccess = null;
       _diagnosticDeviceChange = null;
       _diagnosticDevices.remove(origin);
       final invalidation = diagnostics.invalidateBeforePairing(origin);
-      final boundary = _diagnosticBoundary(forPairing: true);
+      final boundary = _diagnosticBoundary(
+        origin,
+        connected: connection,
+        forPairing: true,
+      );
       await invalidation;
       if (epoch != generation || !identical(client, connection)) return;
       final initial = await connection.pair(code: code, deviceName: deviceName);
@@ -2465,8 +2486,11 @@ class HostRepository extends ChangeNotifier {
     _changed();
     var accessConfirmed = false;
     var request = DiagnosticRequest.access;
-    final boundary = _diagnosticBoundary();
-    var computer = diagnostics.captureComputer(connection);
+    final boundary = _diagnosticBoundary(
+      connection.connection.baseUri.origin,
+      connected: connection,
+    );
+    var computer = boundary.scope;
     final attempt = traceConnection
         ? _HostAccessAttempt(
             diagnostics,
@@ -2500,7 +2524,7 @@ class HostRepository extends ChangeNotifier {
         boundary,
         attempt: attempt,
       );
-      computer = verified ?? computer;
+      computer = diagnostics.withComputerProof(computer, verified);
       access = identity;
       attempt?.finish(
         identity.approved
@@ -3035,7 +3059,7 @@ class HostRepository extends ChangeNotifier {
     _pushApprovalClients[entry.address]?.client.close();
     // Retire metadata before any await. An old logout must never look up and
     // invalidate the replacement pairing that now occupies the same address.
-    if (clearDiagnostics) diagnostics.clear();
+    if (clearDiagnostics) diagnostics.clearForAuthorizationChange();
     _diagnosticDevices.remove(entry.address);
     _replaceSaved(latest.copyWith(clearLogin: true, authorized: false));
     _forgetCachedOptions(entry.address);
@@ -3101,7 +3125,7 @@ class HostRepository extends ChangeNotifier {
     ++_loginEpoch;
     _bindingFlights.clear();
     _boundLogins.clear();
-    if (clearDiagnostics) diagnostics.clear();
+    if (clearDiagnostics) diagnostics.clearForAuthorizationChange();
     if (!definite) return;
     final initializing = _initializing;
     final pairings = Map<String, int>.of(_pairingEpochs);
@@ -3218,7 +3242,8 @@ class HostRepository extends ChangeNotifier {
     if (host == null || connection == null) return;
     // Local authorization ends even if the remote logout fails. Clear before
     // awaiting that request so a late response cannot erase a new pairing log.
-    diagnostics.clear();
+    _accessEndingLocally = connection;
+    diagnostics.clearForAuthorizationChange();
     await connection.logout();
     if (_disposed) return;
     if (epoch != generation && current?.address == host.address) return;
