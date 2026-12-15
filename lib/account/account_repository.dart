@@ -171,6 +171,24 @@ final class _StoredLoginRetirement {
   bool following = false;
 }
 
+final class _CandidateLoginWrite {
+  _CandidateLoginWrite(
+    this.generation,
+    this.session,
+    this.previous,
+    String value,
+  ) : _fingerprint = sha256.convert(utf8.encode(value));
+
+  final int generation, session;
+  final String? previous;
+  final Digest _fingerprint;
+
+  bool displaced(String? value) =>
+      value != null &&
+      value != previous &&
+      sha256.convert(utf8.encode(value)) == _fingerprint;
+}
+
 class AccountRepository extends ChangeNotifier {
   AccountRepository({
     required this.config,
@@ -235,6 +253,7 @@ class AccountRepository extends ChangeNotifier {
   bool diagnosticRevocationUnconfirmed = false;
   int _operationTicket = 0;
   int? _authenticationGeneration;
+  _CandidateLoginWrite? _candidateLoginWrite;
   _LoginVerification? _loginVerification;
   bool get needsLoginVerification => _loginVerification != null;
   DateTime? get loginVerificationExpiresAt => _loginVerification?.expiresAt;
@@ -433,6 +452,10 @@ class AccountRepository extends ChangeNotifier {
       }
       rethrow;
     }
+    // A write whose cleanup could not be confirmed is still not a login.
+    if (_candidateLoginWrite?.displaced(saved) == true) {
+      return (value: saved, status: DiagnosticStoredLogin.unreadable);
+    }
     final status = _diagnosticLoginFromJournal(saved, config);
     if (_canObserveStartupLogin(session)) {
       if (_startupReadFailedAt == generation) {
@@ -443,12 +466,9 @@ class AccountRepository extends ChangeNotifier {
           _changed();
         }
       }
-      if (status == DiagnosticStoredLogin.signedOut ||
-          status == DiagnosticStoredLogin.retired) {
-        _restoredLogin = true;
-      }
+      if (status == DiagnosticStoredLogin.signedOut) _restoredLogin = true;
       if (status == DiagnosticStoredLogin.retired) {
-        _storedLoginRetirement ??= _StoredLoginRetirement(needsMarker: false);
+        _claimStoredLoginRetirement();
       }
       _observeStoredLogin?.call(status);
       if (status == DiagnosticStoredLogin.retired) {
@@ -463,15 +483,21 @@ class AccountRepository extends ChangeNotifier {
   Future<DiagnosticStoredLogin> retryDiagnosticLoginRead() async {
     final session = _sessionGeneration;
     final generation = _generation;
+    bool ownsRead() =>
+        _authenticationGeneration == null &&
+        generation == _generation &&
+        _canObserveStartupLogin(session);
+
+    // A lookup queued during a candidate write could run before the failed
+    // authentication enqueues cleanup. Check ownership before entering the
+    // lane as well as before reading. The writer can still preflight its key
+    // in the lane before it changes any credential.
+    if (!ownsRead()) return DiagnosticStoredLogin.unreadable;
     try {
       return await _storage(() async {
-        if (!_canObserveStartupLogin(session)) {
-          return DiagnosticStoredLogin.unreadable;
-        }
+        if (!ownsRead()) return DiagnosticStoredLogin.unreadable;
         final read = await _readStartupJournal(session, generation);
-        return _canObserveStartupLogin(session)
-            ? read.status
-            : DiagnosticStoredLogin.unreadable;
+        return ownsRead() ? read.status : DiagnosticStoredLogin.unreadable;
       });
     } catch (_) {
       return DiagnosticStoredLogin.unreadable;
@@ -562,6 +588,8 @@ class AccountRepository extends ChangeNotifier {
   }
 
   Future<void> initialize() async {
+    // An authentication already owns this key, including its failure cleanup.
+    if (_authenticationGeneration != null) return;
     var generation = _generation;
     _restoring = true;
     _changed();
@@ -572,6 +600,9 @@ class AccountRepository extends ChangeNotifier {
       );
       final saved = read.value;
       _checkIdentity(generation);
+      if (read.status == DiagnosticStoredLogin.unreadable) {
+        throw const AccountException('secure_storage_unavailable');
+      }
       if (saved == null) {
         _restoredLogin = true;
         return;
@@ -852,8 +883,9 @@ class AccountRepository extends ChangeNotifier {
   /// Discard an unfinished authentication only. An accepted login (including a
   /// signup whose recovery codes are being shown) is retained on route disposal.
   Future<void> cancelAuthentication() async {
-    if ((_authenticationGeneration == null && _loginVerification == null) ||
-        (profile != null && !_needsReauthentication)) {
+    final canceled =
+        _authenticationGeneration ?? _loginVerification?.generation;
+    if (canceled == null || (profile != null && !_needsReauthentication)) {
       return;
     }
     ++_generation;
@@ -865,18 +897,22 @@ class AccountRepository extends ChangeNotifier {
     // Route disposal invalidates identity immediately, but listeners may still
     // be unmounting in the same frame. Notify after that teardown completes.
     scheduleMicrotask(_changed);
-    // Canceling a replacement sign-in must not erase the sealed old journal.
-    if (_needsReauthentication) return;
-    // This deletion is queued before any new login's write, including when a
-    // canceled write is already in flight. Its late result cannot sign in.
+    // A sealed login remains authoritative. If the candidate began writing,
+    // its scoped cleanup can still finish restoring that displaced value.
+    if (_needsReauthentication &&
+        _candidateLoginWrite?.generation != canceled) {
+      return;
+    }
+    // Queue cleanup before any new login's write so only this attempt can
+    // replace its own unaccepted value.
     try {
-      await _deleteStoredLogin();
+      await _deleteStoredLogin(candidateGeneration: canceled);
     } on AccountException catch (failure) {
       // Route disposal cannot await a user-visible error. Expose the cleanup
       // failure through the repository, without disturbing an accepted identity.
       // A newer pending login still shares this storage; its successful write
       // will replace any remaining credential and clear this error.
-      if (!_disposed && profile == null) {
+      if (!_disposed && (profile == null || _needsReauthentication)) {
         error = failure.code;
         _changed();
       }
@@ -914,7 +950,7 @@ class AccountRepository extends ChangeNotifier {
       // signup whose recovery codes were never shown). A replacement attempt,
       // however, must not erase the previous login's recovery journal.
       if (_refreshToken == null && profile == null) {
-        await _clear(discardFailedLogin: true);
+        await _clear(discardedAuthentication: generation);
       }
       if (failure is AccountException) rethrow;
       throw const AccountException('invalid_response');
@@ -1467,22 +1503,34 @@ class AccountRepository extends ChangeNotifier {
     try {
       await _storage(() async {
         _checkIdentity(generation);
-        // The earlier exit owns its marker until a replacement is accepted.
-        // A failed startup read cannot establish that the journal is empty.
-        // Find and acquire the owner in this same lane before overwriting it.
         final session = _sessionGeneration;
+        String? previous;
         if (newSession &&
-            _retireDiagnostics != null &&
             _storedLoginRetirement == null &&
-            _startupReadFailedAt != null &&
-            _canObserveStartupLogin(session)) {
-          await _readStartupJournal(session, generation);
+            (_retireDiagnostics != null ||
+                _observeStoredLogin != null ||
+                _needsReauthentication)) {
+          // Establish the prior value in the same lane as the candidate.
+          // A previously failed startup read can also hide a real exit owner.
+          previous =
+              _startupReadFailedAt != null && _canObserveStartupLogin(session)
+              ? (await _readStartupJournal(session, generation)).value
+              : await store.read(_storageKey);
           _checkIdentity(generation);
+          if (_candidateLoginWrite?.displaced(previous) == true) {
+            previous = _candidateLoginWrite!.previous;
+          }
+          if (previous == _retiredLoginJournal &&
+              _canObserveStartupLogin(session)) {
+            _claimStoredLoginRetirement();
+            _resumeStoredLoginRetirement();
+          }
         }
         final retirement = newSession ? _storedLoginRetirement : null;
         retirement?.needsMarker = true;
         // The new credential and its unbound state take effect together.
         // Only its own durable diagnostic fence can bind it later.
+        _CandidateLoginWrite? candidate;
         try {
           final encoded = jsonEncode({
             ...data,
@@ -1491,6 +1539,15 @@ class AccountRepository extends ChangeNotifier {
                     _diagnosticCheckpointBindingBlocked))
               _diagnosticCheckpointBoundField: _diagnosticCheckpointBound,
           });
+          if (newSession) {
+            candidate = _CandidateLoginWrite(
+              generation,
+              session,
+              previous,
+              encoded,
+            );
+            _candidateLoginWrite = candidate;
+          }
           final secrets = store;
           if (retirement != null && secrets is PlatformSecretStore) {
             await secrets.writeDurably(_storageKey, encoded);
@@ -1507,11 +1564,22 @@ class AccountRepository extends ChangeNotifier {
             } else {
               await _writeRetiredLoginMarker(retirement);
             }
+          } else if (candidate != null && candidate.previous != null) {
+            final saved = await store.read(_storageKey);
+            // A genuine sign-out may have advanced while the write was in
+            // flight. Its newer owner controls the key's next durable state.
+            if (!_disposed && candidate.session == _sessionGeneration) {
+              if (candidate.displaced(saved)) {
+                await _restoreDisplacedLogin(candidate.previous!);
+              }
+              _candidateLoginWrite = null;
+            }
           }
           rethrow;
         }
         // Accepting a replacement invalidates its predecessor's owner in the
         // same lane that writes the credential. No cleanup can run between.
+        if (newSession) _candidateLoginWrite = null;
         onWritten?.call();
       });
     } catch (_) {
@@ -1812,13 +1880,15 @@ class AccountRepository extends ChangeNotifier {
   /// [loginEndings]; a login that never completed reports nothing.
   Future<void> _clear({
     bool definite = false,
-    bool discardFailedLogin = false,
+    int? discardedAuthentication,
   }) async {
+    final discardFailedLogin = discardedAuthentication != null;
     final ended =
         _accessToken != null || _refreshToken != null || profile != null;
     if (!discardFailedLogin) {
       _retireDiagnosticLogin();
       _restoredLogin = true;
+      _candidateLoginWrite = null;
     }
     final retire = discardFailedLogin ? null : _retireDiagnostics;
     ++_generation;
@@ -1856,7 +1926,7 @@ class AccountRepository extends ChangeNotifier {
     if (ended && !_disposed) _endings.add(definite);
     _changed();
     if (retire == null) {
-      await _deleteStoredLogin();
+      await _deleteStoredLogin(candidateGeneration: discardedAuthentication);
     } else {
       await _retireStoredLogin(retirement!, retire);
     }
@@ -1868,6 +1938,11 @@ class AccountRepository extends ChangeNotifier {
       profile == null &&
       _accessToken == null &&
       _refreshToken == null;
+
+  void _claimStoredLoginRetirement() {
+    _restoredLogin = true;
+    _storedLoginRetirement ??= _StoredLoginRetirement(needsMarker: false);
+  }
 
   void _resumeStoredLoginRetirement() {
     final retire = _retireDiagnostics;
@@ -1963,15 +2038,36 @@ class AccountRepository extends ChangeNotifier {
         }
       });
 
-  Future<void> _deleteStoredLogin() => _storage(() async {
-    // A rejected candidate preserves the previous exit journal. Only its
-    // owner can remove it after diagnostics confirms the isolation fence.
+  // Runs in the credential lane while the rejected candidate still owns
+  // exactly the value that displaced the prior login.
+  Future<void> _restoreDisplacedLogin(String previous) async {
+    final secrets = store;
+    if (secrets is PlatformSecretStore) {
+      await secrets.writeDurably(_storageKey, previous);
+    } else {
+      await secrets.write(_storageKey, previous);
+    }
+    if (await secrets.read(_storageKey) != previous) {
+      throw const AccountException('secure_storage_unavailable');
+    }
+  }
+
+  Future<void> _deleteStoredLogin({
+    int? candidateGeneration,
+  }) => _storage(() async {
+    // Cleanup may read back this operation's unaccepted credential. Only
+    // the exact exit marker carries a previous owner's retirement authority.
+    // Keep the established diagnostic login proof when discarding a candidate.
+    final session = _sessionGeneration;
     try {
-      final journal = await _readStartupJournal(
-        _sessionGeneration,
-        _generation,
-      );
-      if (journal.status == DiagnosticStoredLogin.retired) return;
+      final saved = await store.read(_storageKey);
+      if (saved == _retiredLoginJournal) {
+        if (_canObserveStartupLogin(session)) {
+          _claimStoredLoginRetirement();
+          _resumeStoredLoginRetirement();
+        }
+        return;
+      }
       final retirement = _storedLoginRetirement;
       if (retirement != null) {
         if (!await _writeRetiredLoginMarker(retirement)) {
@@ -1979,11 +2075,32 @@ class AccountRepository extends ChangeNotifier {
         }
         return;
       }
+      if (candidateGeneration != null) {
+        final candidate = _candidateLoginWrite;
+        // A cancellation before the candidate's write cannot remove an
+        // earlier login. Equal prior bytes already satisfy the rollback.
+        if (_disposed ||
+            candidate == null ||
+            candidate.generation != candidateGeneration ||
+            candidate.session != _sessionGeneration) {
+          return;
+        }
+        if (!candidate.displaced(saved)) {
+          _candidateLoginWrite = null;
+          return;
+        }
+        if (candidate.previous case final previous?) {
+          await _restoreDisplacedLogin(previous);
+          _candidateLoginWrite = null;
+          return;
+        }
+      }
     } catch (_) {
       throw const AccountException('secure_storage_unavailable');
     }
     try {
       await store.delete(_storageKey);
+      _candidateLoginWrite = null;
     } catch (_) {
       // A failed delete can leave a completed credential write behind. Reuse
       // the existing rotation marker so startup never treats it as a login.
@@ -2002,6 +2119,7 @@ class AccountRepository extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _loginVerification = null;
+    _candidateLoginWrite = null;
     ++_generation;
     _client.close();
     unawaited(_diagnosticBoundaries.close());

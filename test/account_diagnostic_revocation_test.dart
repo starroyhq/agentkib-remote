@@ -21,6 +21,7 @@ const _deviceId = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const _otherDeviceId = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
 const _thirdDeviceId = 'cccccccccccccccccccccccccccccccc';
 const _fourthDeviceId = 'dddddddddddddddddddddddddddddddd';
+const _fifthDeviceId = 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
 const _session = '11111111-1111-4111-8111-111111111111';
 const _tableKey = 'diagnostics.computerAliases.v1';
 final _origin = Uri.https('$_deviceId.control.remote.agentkib.com');
@@ -39,6 +40,8 @@ const _revokedReceipt = {
 enum _DirectoryReadStart { beforeDispatch, whileInFlight, afterResponse }
 
 enum _StartupEvidence { directory, receipt, checkpoint }
+
+enum _InitialRead { beforeBatch, betweenBatches, afterBatches }
 
 Json _device(String id, {bool revoked = false, bool online = true}) => {
   'deviceId': id,
@@ -265,8 +268,276 @@ List<Object?> _exportedSendFailures(AppDiagnostics diagnostics) =>
         as List? ??
     const [];
 
+http.Response _partialDirectory(
+  List<String> revoked, {
+  List<String> active = const [],
+}) => fixture.response({
+  'devices': [
+    for (final id in revoked) _device(id, revoked: true),
+    for (final id in active) _device(id),
+  ],
+}, 206);
+
+void _expectPartialContents(
+  Map file, {
+  required List<String> phases,
+  required int sends,
+}) {
+  final events = (file['events'] as List).cast<Map>();
+  expect(
+    events
+        .where((event) => event['kind'] == 'lifecycle')
+        .map((event) => event['state']),
+    phases,
+  );
+  final receipts = events
+      .where((event) => event['operation'] == 'send')
+      .toList();
+  expect(receipts, hasLength(sends));
+  expect(file['sendFailureEvents'] ?? [], receipts);
+}
+
+Future<void> _expectPartialPersistence(
+  AccountRepository account,
+  AppDiagnostics diagnostics,
+  fixture.MemorySecretStore storage,
+  DiagnosticShareProbe share, {
+  required bool keepsBetweenBatches,
+}) async {
+  await pumpEventQueue();
+  final phases = [if (keepsBetweenBatches) 'paused', 'resumed'];
+  final sends = keepsBetweenBatches ? 1 : 0;
+  final document = await share.deliver(
+    diagnostics.captureExport(),
+    reason: 'the last directory and settled receipt leave the same contents',
+  );
+  _expectPartialContents(document, phases: phases, sends: sends);
+  final prefs = await SharedPreferences.getInstance();
+  await prefs.reload();
+  _expectPartialContents(
+    {
+      'events': jsonDecode(prefs.getString('diagnostics.events.v1') ?? '[]'),
+      'sendFailureEvents': jsonDecode(
+        prefs.getString('diagnostics.sendFailures.v1') ?? '[]',
+      ),
+    },
+    phases: phases,
+    sends: sends,
+  );
+  expect(account.diagnosticCheckpointBound, isFalse);
+
+  final coldPrefs = DiagnosticPreferences({
+    for (final key in prefs.getKeys()) key: ?prefs.get(key),
+  });
+  final coldSecrets = fixture.MemorySecretStore()
+    ..values.addAll(storage.values);
+  final cold = AppDiagnostics(
+    loadStore: () async => coldPrefs,
+    secretStore: coldSecrets,
+    loadDiagnosticLogin: () => AccountRepository.readDiagnosticLoginContinuity(
+      coldSecrets,
+      _officialRelay,
+    ),
+  );
+  addTearDown(cold.dispose);
+  await cold.initialize();
+  _expectPartialContents(
+    await share.deliver(
+      cold.captureExport(),
+      reason: 'cold after incomplete directory',
+    ),
+    phases: [],
+    sends: 0,
+  );
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  for (final initialRead in _InitialRead.values) {
+    for (final split in [false, true]) {
+      for (final nextBatchExceedsHistory in [false, true]) {
+        test(
+          'partial directory advances at the same batch '
+          '($initialRead, split=$split, excess=$nextBatchExceedsHistory)',
+          () async {
+            final (
+              :account,
+              :diagnostics,
+              :server,
+              :storage,
+              :directory,
+              :finishCheckpoint,
+            ) = await _holdStartupObservations();
+            if (initialRead == _InitialRead.beforeBatch) {
+              await finishCheckpoint();
+            }
+            diagnostics.recordLifecycle(DiagnosticLifecycleState.inactive);
+            _recordSendFailure(diagnostics);
+            directory.complete(
+              _partialDirectory([_thirdDeviceId, if (!split) _fourthDeviceId]),
+            );
+            await pumpEventQueue();
+            expect(account.cachedDevices.last.revoked, isTrue);
+            if (split) {
+              server.nextDirectory = Future.value(
+                _partialDirectory([_fourthDeviceId]),
+              );
+              await account.devices();
+            }
+            if (initialRead == _InitialRead.betweenBatches) {
+              await finishCheckpoint();
+            }
+            diagnostics.recordLifecycle(DiagnosticLifecycleState.paused);
+            _recordSendFailure(diagnostics);
+            final share = DiagnosticShareProbe();
+            addTearDown(share.close);
+            final held = await share.holdWritten(diagnostics.captureExport());
+            addTearDown(held.finish);
+
+            server.nextDirectory = Future.value(
+              _partialDirectory([_thirdDeviceId, _fourthDeviceId]),
+            );
+            await account.devices();
+            server.nextDirectory = Future.value(fixture.response({}, 503));
+            await expectLater(
+              account.devices(),
+              throwsA(isA<AccountException>()),
+            );
+            server.nextDirectory = Future.value(
+              _partialDirectory([
+                _deviceId,
+                if (nextBatchExceedsHistory) _fifthDeviceId,
+              ]),
+            );
+            await account.devices();
+            diagnostics.recordLifecycle(DiagnosticLifecycleState.resumed);
+            if (initialRead == _InitialRead.afterBatches) {
+              await finishCheckpoint();
+            }
+
+            final oldFile = await held.finish();
+            if (nextBatchExceedsHistory) {
+              expect(oldFile, isNull);
+            } else if (initialRead != _InitialRead.afterBatches) {
+              _expectPartialContents(oldFile!, phases: ['paused'], sends: 1);
+            }
+            await _expectPartialPersistence(
+              account,
+              diagnostics,
+              storage,
+              share,
+              keepsBetweenBatches: !nextBatchExceedsHistory,
+            );
+          },
+        );
+      }
+    }
+
+    for (final receiptFirst in [false, true]) {
+      for (final status in [200, 403, 503]) {
+        test(
+          'partial directory waits for matching dispatch coverage '
+          '($initialRead, receipt first=$receiptFirst, DELETE=$status)',
+          () async {
+            final (
+              :account,
+              :diagnostics,
+              :server,
+              :storage,
+              :directory,
+              :finishCheckpoint,
+            ) = await _holdStartupObservations();
+            if (initialRead == _InitialRead.beforeBatch) {
+              await finishCheckpoint();
+            }
+            directory.complete(_partialDirectory([], active: [_thirdDeviceId]));
+            await pumpEventQueue();
+            expect(account.cachedDevices.single.revoked, isFalse);
+
+            final revoke = account
+                .revokeDevice(_thirdDeviceId)
+                .then<Object?>(
+                  (receipt) => receipt,
+                  onError: (Object error) => error,
+                );
+            await server.deleteDispatched.future;
+            Future<void> completeReceipt() async {
+              if (server.deleteReply.isCompleted) return;
+              server.deleteReply.complete(
+                status == 200
+                    ? fixture.response(_revokedReceipt)
+                    : fixture.response({}, status),
+              );
+              await pumpEventQueue();
+            }
+
+            try {
+              diagnostics.recordLifecycle(DiagnosticLifecycleState.inactive);
+              server.nextDirectory = Future.value(
+                _partialDirectory([_thirdDeviceId, _fourthDeviceId]),
+              );
+              await account.devices();
+              if (initialRead == _InitialRead.betweenBatches) {
+                await finishCheckpoint();
+              }
+              diagnostics.recordLifecycle(DiagnosticLifecycleState.paused);
+              _recordSendFailure(diagnostics);
+              final share = DiagnosticShareProbe();
+              addTearDown(share.close);
+              final held = await share.holdWritten(diagnostics.captureExport());
+              addTearDown(held.finish);
+
+              if (receiptFirst) await completeReceipt();
+              server.nextDirectory = Future.value(
+                _partialDirectory([_deviceId]),
+              );
+              await account.devices();
+              diagnostics.recordLifecycle(DiagnosticLifecycleState.resumed);
+              if (initialRead == _InitialRead.afterBatches) {
+                await finishCheckpoint();
+              }
+              if (!receiptFirst) {
+                expect(await held.finish(), isNull);
+                _expectPartialContents(
+                  await share.deliver(
+                    diagnostics.captureExport(),
+                    reason:
+                        'only settled positions can reach the share channel',
+                  ),
+                  phases: ['resumed'],
+                  sends: 0,
+                );
+                await completeReceipt();
+              }
+              await held.finish();
+              expect(
+                await revoke,
+                status == 200
+                    ? _revokedReceipt
+                    : isA<AccountException>().having(
+                        (error) => error.status,
+                        'status',
+                        status,
+                      ),
+              );
+              await _expectPartialPersistence(
+                account,
+                diagnostics,
+                storage,
+                share,
+                keepsBetweenBatches: status == 403,
+              );
+            } finally {
+              await completeReceipt();
+              if (storage.onRead != null) await finishCheckpoint();
+              await revoke;
+            }
+          },
+        );
+      }
+    }
+  }
 
   for (final checkpointFirst in [false, true]) {
     for (final status in [200, 403, 503]) {

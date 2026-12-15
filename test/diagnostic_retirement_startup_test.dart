@@ -29,6 +29,10 @@ final _journal =
     'account.v1.${sha256.convert(utf8.encode('${_config.apiOrigin}|${_config.clientId}'))}';
 final _now = DateTime.utc(2026, 12, 15, 13);
 
+enum _HeldStartupRead { ordinary, aliases, passiveCredential, credentialLane }
+
+enum _RejectedCandidate { beforeWrite, duringWrite, afterWriteFailure }
+
 class _Startup {
   _Startup({
     required this.disk,
@@ -201,6 +205,7 @@ Future<DiagnosticDisk> _savedDiagnosticHistory({required bool signedIn}) async {
 Future<_Startup> _start({
   Set<int> failReads = const {},
   bool retired = true,
+  Future<void>? beforeFirstRead,
   Future<void>? beforePreferences,
 }) async {
   final beforeExit = _now
@@ -224,6 +229,7 @@ Future<_Startup> _start({
   return _Startup(
     disk: disk,
     prefs: prefs,
+    beforeFirstRead: beforeFirstRead,
     beforePreferences: beforePreferences,
     failReads: failReads,
   );
@@ -361,6 +367,344 @@ void main() {
       beforePreferences.complete();
       await restoring;
       await run.expectCompleted(expectedRequests: 1, discardedCandidate: true);
+    });
+  }
+
+  for (final canceled in [true, false]) {
+    for (final heldRead in [null, ..._HeldStartupRead.values]) {
+      test('an unaccepted login retains signed-out history '
+          '(canceled: $canceled, held read: $heldRead)', () async {
+        final releaseRestore = Completer<void>();
+        final passive = heldRead == _HeldStartupRead.passiveCredential;
+        final credentialLane = heldRead == _HeldStartupRead.credentialLane;
+        final run = await _start(
+          retired: false,
+          beforeFirstRead: passive ? releaseRestore.future : null,
+          beforePreferences:
+              heldRead == _HeldStartupRead.ordinary || credentialLane
+              ? releaseRestore.future
+              : null,
+        );
+        if (heldRead == _HeldStartupRead.aliases) {
+          final read = run.disk.onRead!;
+          run.disk.onRead = (key) async {
+            if (key == _aliases) await releaseRestore.future;
+            return read(key);
+          };
+        }
+        final restoring = run.log.initialize();
+        await pumpEventQueue();
+        expect(run.reads, 1);
+        final account = await run.startAccount(
+          respond: (request) async {
+            expect(request.method, 'POST');
+            expect(request.url.path, '/v1/auth/native/login');
+            return fixture.response(fixture.tokens());
+          },
+        );
+        expect(account.diagnosticLogin.signedOut, isTrue);
+        final originalLogin = account.diagnosticLogin;
+        if (heldRead == null) await restoring;
+
+        var clears = 0;
+        final writeStarted = Completer<void>(), finishWrite = Completer<void>();
+        run.disk.onWrite = (key, value) async {
+          if (key == _aliases && value.contains('"clearing":true')) clears++;
+          if (key != _journal || !value.contains('"refreshToken"')) return;
+          // The passive reader can see bytes written before the operation
+          // finishes. Only the account lane can attest a restored login.
+          if (passive || credentialLane) run.disk.values[key] = value;
+          writeStarted.complete();
+          await finishWrite.future;
+          if (!canceled) {
+            run.disk.values[key] = value;
+            throw StateError('Candidate credential was written before error');
+          }
+        };
+
+        final login = expectLater(
+          account.login(username: 'account_a', password: 'synthetic password'),
+          throwsA(
+            fixture.failure(
+              canceled ? 'identity_changed' : 'secure_storage_unavailable',
+            ),
+          ),
+        );
+        await writeStarted.future;
+        if (passive) {
+          releaseRestore.complete();
+          await pumpEventQueue();
+        }
+        final ownerRead = credentialLane
+            ? account.retryDiagnosticLoginRead()
+            : null;
+        final initialize = credentialLane ? account.initialize() : null;
+        final cancellation = canceled ? account.cancelAuthentication() : null;
+        finishWrite.complete();
+        await cancellation;
+        await login;
+        await initialize;
+        if (ownerRead != null) {
+          expect(await ownerRead, DiagnosticStoredLogin.unreadable);
+        }
+        expect(account.profile, isNull);
+        expect(account.diagnosticLogin, originalLogin);
+        expect(run.disk.values[_journal], isNull);
+        expect(run.requests, 1);
+
+        run.recordFresh();
+        if (!releaseRestore.isCompleted) releaseRestore.complete();
+        await restoring;
+        await pumpEventQueue();
+        final cold = run.fromCurrentDisk();
+        await cold.initialize();
+        final share = DiagnosticShareProbe();
+        addTearDown(share.close);
+        final file = await share.deliver(
+          cold.captureExport(),
+          reason: 'unaccepted credentials cannot change who owns old records',
+        );
+        const outcomes = ['unknown', 'notFound'];
+        const states = ['paused', 'resumed'];
+        final ordinary = (file['events'] as List).cast<Map>();
+        expect(_failureOutcomes(file), outcomes);
+        expect(ordinary.map((event) => event['outcome']).nonNulls, outcomes);
+        expect(ordinary.map((event) => event['state']).nonNulls, states);
+        expect(run.ordinaryDiskStates, states);
+        expect(run.failureDiskOutcomes, outcomes);
+        expect(clears, 0);
+      });
+    }
+  }
+
+  test('a passive credential read waits for temporarily unavailable '
+      'account proof before importing or isolating history', () async {
+    final passiveRead = Completer<void>();
+    final run = await _start(
+      retired: false,
+      beforeFirstRead: passiveRead.future,
+      failReads: {2},
+    );
+    final restoring = run.log.initialize();
+    await pumpEventQueue();
+    expect(run.reads, 1);
+
+    final delayedProofs = <DiagnosticStoredLogin>[];
+    final account = AccountRepository(
+      config: _config,
+      store: run.disk,
+      retireDiagnostics: run.log.retireAccountDiagnostics,
+      observeStoredLogin: (evidence) {
+        if (evidence == DiagnosticStoredLogin.unreadable) {
+          run.log.observeAccountStoredLogin(evidence);
+        } else {
+          delayedProofs.add(evidence);
+        }
+      },
+      client: MockClient((request) async {
+        expect(request.method, 'POST');
+        expect(request.url.path, '/v1/auth/native/login');
+        ++run.requests;
+        return fixture.response(fixture.tokens());
+      }),
+    );
+    addTearDown(account.dispose);
+    addTearDown(
+      run.log.attachDiagnosticLoginReader(account.retryDiagnosticLoginRead),
+    );
+    await account.initialize();
+    expect(account.error, 'secure_storage_unavailable');
+    expect(delayedProofs, isEmpty);
+
+    final writeStarted = Completer<void>(), finishWrite = Completer<void>();
+    var clears = 0;
+    run.disk.onWrite = (key, value) async {
+      if (key == _aliases && value.contains('"clearing":true')) clears++;
+      if (key == _journal && value.contains('"refreshToken"')) {
+        run.disk.values[key] = value;
+        writeStarted.complete();
+        await finishWrite.future;
+      }
+    };
+    final login = expectLater(
+      account.login(username: 'account_a', password: 'synthetic password'),
+      throwsA(fixture.failure('identity_changed')),
+    );
+    await writeStarted.future;
+    expect(delayedProofs, [DiagnosticStoredLogin.signedOut]);
+    passiveRead.complete();
+    await restoring;
+    await pumpEventQueue();
+    expect(_exportedFailures(run.log), isEmpty);
+    expect(run.failureDiskOutcomes, ['unknown']);
+    expect(clears, 0);
+
+    final canceled = account.cancelAuthentication();
+    finishWrite.complete();
+    await canceled;
+    await login;
+    expect(run.requests, 1);
+    expect(run.disk.values[_journal], isNull);
+
+    run.recordFresh();
+    for (final proof in delayedProofs) {
+      run.log.observeAccountStoredLogin(proof);
+    }
+    await pumpEventQueue();
+    expect(run.ordinaryDiskStates, ['paused', 'resumed']);
+    expect(run.failureDiskOutcomes, ['unknown', 'notFound']);
+    expect(clears, 0);
+    final cold = run.fromCurrentDisk();
+    await cold.initialize();
+    final share = DiagnosticShareProbe();
+    addTearDown(share.close);
+    final file = await share.deliver(
+      cold.captureExport(),
+      reason: 'the credential owner resolved the deferred import',
+    );
+    expect(_failureOutcomes(file), ['unknown', 'notFound']);
+  });
+
+  for (final rejected in _RejectedCandidate.values) {
+    test('an unaccepted credential preserves a displaced continuous login '
+        'after a failed startup read ($rejected)', () async {
+      final image = await _savedDiagnosticHistory(signedIn: true);
+      final savedLogin = image.secrets[_journal]!;
+      final run = _Startup(
+        disk: fixture.MemorySecretStore()..values.addAll(image.secrets),
+        prefs: DiagnosticPreferences(image.prefs),
+        failReads: {2},
+      );
+      await run.log.initialize();
+      expect(run.reads, 1);
+      final requested = Completer<void>();
+      final reply = Completer<http.Response>();
+      final account = await run.startAccount(
+        respond: (request) async {
+          expect(request.method, 'POST');
+          expect(request.url.path, '/v1/auth/native/login');
+          requested.complete();
+          return reply.future;
+        },
+      );
+      expect(account.error, 'secure_storage_unavailable');
+
+      final startedWrite = Completer<void>(), finishWrite = Completer<void>();
+      var clears = 0;
+      run.disk.onWrite = (key, value) async {
+        if (key == _aliases && value.contains('"clearing":true')) clears++;
+        if (key != _journal ||
+            jsonDecode(value)['account']?['id'] != 'account_b') {
+          return;
+        }
+        run.disk.values[key] = value;
+        startedWrite.complete();
+        await finishWrite.future;
+        if (rejected == _RejectedCandidate.afterWriteFailure) {
+          throw StateError('The candidate write was applied before the error');
+        }
+      };
+      final failed = expectLater(
+        account.login(username: 'account_b', password: 'synthetic password'),
+        throwsA(
+          fixture.failure(
+            rejected == _RejectedCandidate.afterWriteFailure
+                ? 'secure_storage_unavailable'
+                : 'identity_changed',
+          ),
+        ),
+      );
+      await requested.future;
+      if (rejected == _RejectedCandidate.beforeWrite) {
+        await account.cancelAuthentication();
+        reply.complete(fixture.response(fixture.tokens(id: 'account_b')));
+        expect(startedWrite.isCompleted, isFalse);
+      } else {
+        reply.complete(fixture.response(fixture.tokens(id: 'account_b')));
+        await startedWrite.future;
+        expect(run.disk.values[_journal], isNot(savedLogin));
+        final cancellation = rejected == _RejectedCandidate.duringWrite
+            ? account.cancelAuthentication()
+            : null;
+        finishWrite.complete();
+        await cancellation;
+      }
+      await failed;
+      expect(account.profile, isNull);
+      expect(run.requests, 1);
+
+      run.recordFresh();
+      await pumpEventQueue();
+      final cold = run.fromCurrentDisk();
+      await cold.initialize();
+      final share = DiagnosticShareProbe();
+      addTearDown(share.close);
+      final file = await share.deliver(
+        cold.captureExport(),
+        reason: 'the earlier credential still owns the continuous history',
+      );
+      expect(run.disk.values[_journal] == savedLogin, isTrue);
+      expect(_failureOutcomes(file), ['unknown', 'notFound']);
+      expect(run.ordinaryDiskStates, ['paused', 'resumed']);
+      expect(run.failureDiskOutcomes, ['unknown', 'notFound']);
+      expect(jsonDecode(run.disk.values[_aliases]!)['revokedCount'], 1);
+      expect(clears, 0);
+    });
+  }
+
+  for (final canceled in [true, false]) {
+    test('a rejected replacement restores the sealed login it displaced '
+        '(canceled: $canceled)', () async {
+      final secrets = fixture.MemorySecretStore();
+      var logins = 0;
+      final account = fixture.repository(secrets, (request) {
+        if (!fixture.isLogin(request)) {
+          throw http.ClientException('Synthetic lost refresh response');
+        }
+        return fixture.response(
+          ++logins == 1
+              ? fixture.tokens(expires: 1)
+              : fixture.tokens(access: 'b', refresh: 's'),
+        );
+      });
+      await account.login(
+        username: 'account_a',
+        password: 'synthetic password',
+      );
+      await expectLater(
+        account.events(),
+        throwsA(fixture.failure('network_unknown')),
+      );
+      final sealed = secrets.values[fixture.storageKey]!;
+      expect(account.needsReauthentication, isTrue);
+
+      final startedWrite = Completer<void>(), finishWrite = Completer<void>();
+      secrets.onWrite = (key, value) async {
+        if (jsonDecode(value)['refreshToken'] != fixture.token('s')) return;
+        secrets.values[key] = value;
+        startedWrite.complete();
+        await finishWrite.future;
+        if (!canceled) {
+          throw StateError('Replacement write completed before error');
+        }
+      };
+      final replacement = expectLater(
+        account.login(username: 'account_a', password: 'synthetic password'),
+        throwsA(
+          fixture.failure(
+            canceled ? 'identity_changed' : 'secure_storage_unavailable',
+          ),
+        ),
+      );
+      await startedWrite.future;
+      final cancellation = canceled ? account.cancelAuthentication() : null;
+      finishWrite.complete();
+      await cancellation;
+      await replacement;
+      expect(secrets.values[fixture.storageKey] == sealed, isTrue);
+      expect(account.profile?.id, 'account_a');
+      expect(account.needsReauthentication, isTrue);
+      expect(logins, 2);
     });
   }
 

@@ -2171,8 +2171,9 @@ class AppDiagnostics extends ChangeNotifier {
 
   void _clearThrough(int position) {
     if (position <= _clearedThrough) return;
+    // This is the applied boundary for buffers and export snapshots. Only
+    // explicit clears and admitted dispatches supply input to the reducer.
     _clearedThrough = position;
-    _revocations.clearThrough(position);
     _pairingGeneration++;
     _exportEpoch++;
     _events.removeWhere((event) => (_eventPositions[event] ?? 0) <= position);

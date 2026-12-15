@@ -59,6 +59,7 @@ class DiagnosticRevocationReconciler {
   final _devices = <String, _DeviceEvidence>{};
   Set<String>? _firstCompleteRevoked, _checkpointDevices;
   DiagnosticDirectoryFact? _firstComplete, _checkpointDirectory;
+  int? _firstCompletePosition;
   DiagnosticDirectoryFact? rejectedComparison;
   bool _historyRead = false;
   bool _comparisonLost = false;
@@ -66,7 +67,7 @@ class DiagnosticRevocationReconciler {
   bool _firstCompleteHasHistory = false;
   bool _isolate = false;
   int? _historicalCount;
-  int _cut = -1;
+  int _explicitCut = -1;
 
   DiagnosticDirectoryFact? get bindingDirectory => _checkpointDirectory;
 
@@ -81,7 +82,10 @@ class DiagnosticRevocationReconciler {
             evidence.unknownOperation != null);
   }
 
-  void clearThrough(int position) => _cut = max(_cut, position);
+  // A dispatch or an explicit authorization boundary is independent evidence.
+  // Replaying a derived cut must give the same result before and after it is
+  // applied, so it cannot become a new input to the decision.
+  void clearThrough(int position) => _explicitCut = max(_explicitCut, position);
 
   /// The startup scalar is immutable even if a receipt or clear was accepted
   /// while the secure read was pending. Null means there is no usable proof.
@@ -204,6 +208,7 @@ class DiagnosticRevocationReconciler {
       // A later full view still proves which devices can be new this boot.
       _firstCompleteRevoked = Set.unmodifiable(revoked);
       _firstComplete = fact;
+      _firstCompletePosition = position;
       _firstCompleteHasHistory = _hadBoundRead;
       if (!fact.bound && fact.mayBind) _isolate = true;
     }
@@ -261,12 +266,13 @@ class DiagnosticRevocationReconciler {
     _HistoricalDirectory? comparison, {
     required bool allowPendingCoverage,
   }) {
-    var cut = _cut;
+    var cut = _explicitCut;
     int position(_DeviceEvidence device) =>
         device.revocationPosition(allowPendingCoverage: allowPendingCoverage)!;
     for (final device in _devices.values) {
       if (device.knownNew) cut = max(cut, position(device));
     }
+    cut = _partialCut(cut, allowPendingCoverage: allowPendingCoverage);
     if (comparison != null) {
       final (:revoked, :provenNew, :count) = comparison;
       final covered = revoked
@@ -280,28 +286,43 @@ class DiagnosticRevocationReconciler {
           cut = max(cut, position(_device(id)));
         }
       }
-      return cut;
     }
+    return cut;
+  }
 
+  int _partialCut(int cut, {required bool allowPendingCoverage}) {
     final history = _historicalCount;
-    if (_firstComplete != null || !_hadBoundRead || history == null) return cut;
+    if (!_hadBoundRead || history == null) return cut;
+    final completePosition = _firstCompletePosition;
 
-    // A partial page gives no bound on unseen historical rows. It can prove
-    // another cut only when the still-uncovered ambiguous positives alone
-    // exceed the old count. A known-new or already covered target cannot
-    // consume a historical slot and make an unrelated row newly actionable.
-    final uncovered = _devices.values
-        .where((device) {
-          final directory = device.firstDirectoryRevocation;
-          return directory != null &&
-              directory > cut &&
-              directory == position(device);
-        })
-        .map((device) => device.firstDirectoryRevocation!)
-        .toList();
-    if (uncovered.length > history) {
-      for (final position in uncovered) {
-        cut = max(cut, position);
+    // Only count first observations after the unconditional cut and before
+    // the first full view. Each partial batch can advance the cut at its own
+    // position. Its positives are then covered, even if startup history or a
+    // receipt arrives after several more batches. Rows from the same batch
+    // have the same position and are all covered when that batch cuts.
+    final independent = <int>[];
+    for (final device in _devices.values) {
+      final directory = device.firstDirectoryRevocation;
+      if (directory == null ||
+          directory <= cut ||
+          completePosition != null && directory >= completePosition) {
+        continue;
+      }
+      if (device.revocationPosition(
+            allowPendingCoverage: allowPendingCoverage,
+          ) ==
+          directory) {
+        independent.add(directory);
+      }
+    }
+    independent.sort();
+    var uncovered = 0;
+    for (final position in independent) {
+      if (position <= cut) continue;
+      uncovered++;
+      if (uncovered > history) {
+        cut = position;
+        uncovered = 0;
       }
     }
     return cut;
@@ -309,13 +330,14 @@ class DiagnosticRevocationReconciler {
 
   DiagnosticRevocationState get state {
     final comparison = _compareFirstDirectory();
-    final cut = _requiredCut(comparison, allowPendingCoverage: true);
+    final coveredCut = _requiredCut(comparison, allowPendingCoverage: true);
     final refusedCut = _requiredCut(comparison, allowPendingCoverage: false);
-
-    // Under the refusal branch, records through this position would still
-    // need scrubbing. Freeze that interval at the last share boundary and
-    // hold the checkpoint until the initiating operation actually settles.
-    var frozen = refusedCut;
+    // Account mutations serialize the pending receipt. Either branch may
+    // reach farther: a refusal can clear an early batch that then contributes
+    // nothing to a later threshold. Apply the shared prefix and freeze the
+    // remainder until the receipt resolves it.
+    final cut = min(coveredCut, refusedCut);
+    var frozen = max(coveredCut, refusedCut);
     if (!_historyRead && _hadBoundRead) {
       for (final device in _devices.values) {
         final directory = device.firstDirectoryRevocation;
@@ -331,7 +353,7 @@ class DiagnosticRevocationReconciler {
     final directory = _checkpointDirectory;
     final canSettle =
         !_comparisonLost &&
-        refusedCut <= cut &&
+        coveredCut == refusedCut &&
         _historyRead &&
         checkpoint != null &&
         directory != null &&

@@ -27,7 +27,7 @@ class _DiagnosticLoginRetirement {
 }
 
 class _DiagnosticStartupLogin {
-  DiagnosticStoredLogin? evidence;
+  DiagnosticStoredLogin? evidence, credentialEvidence;
   Future<DiagnosticStoredLogin> Function()? retry;
   VoidCallback? resumeRestore;
   bool reading = false;
@@ -40,6 +40,7 @@ extension DiagnosticLoginRecovery on AppDiagnostics {
     Future<DiagnosticStoredLogin> Function() read,
   ) {
     _startupLogin.retry = read;
+    _startupLogin.credentialEvidence ??= DiagnosticStoredLogin.unreadable;
     return () {
       if (identical(_startupLogin.retry, read)) {
         _startupLogin.retry = null;
@@ -48,7 +49,7 @@ extension DiagnosticLoginRecovery on AppDiagnostics {
   }
 
   void observeAccountStoredLogin(DiagnosticStoredLogin evidence) {
-    _observeStartupLogin(evidence);
+    _observeStartupLogin(evidence, fromCredentialLane: true);
   }
 }
 
@@ -110,12 +111,33 @@ extension _DiagnosticRetirementFlow on AppDiagnostics {
     return retirement;
   }
 
-  // Passive diagnostics discovery and the account's credential lane publish
-  // to the same startup gate. A failed read cannot replace a known result.
-  DiagnosticStoredLogin? _observeStartupLogin(DiagnosticStoredLogin? status) {
+  DiagnosticStoredLogin? _observeStartupLogin(
+    DiagnosticStoredLogin? status, {
+    bool fromCredentialLane = false,
+  }) {
     final startup = _startupLogin;
     if (_disposed || _acceptedDiagnosticLogin) return null;
     if (status == null || startup.closed) return startup.evidence;
+    // Only a serialized credential read can distinguish a startup credential
+    // from bytes written by an unfinished authentication. A passive read
+    // preserves established lane evidence, and ambiguous bytes wait for it.
+    // The exact retirement marker remains independently definitive.
+    final credentialEvidence = startup.credentialEvidence;
+    if (fromCredentialLane) {
+      if (status != DiagnosticStoredLogin.unreadable ||
+          credentialEvidence == null) {
+        startup.credentialEvidence = status;
+      }
+    } else if (credentialEvidence != null &&
+        status != DiagnosticStoredLogin.retired &&
+        status != DiagnosticStoredLogin.unreadable) {
+      if (credentialEvidence != DiagnosticStoredLogin.unreadable) {
+        return startup.evidence;
+      }
+      if (status == DiagnosticStoredLogin.unverified) {
+        status = DiagnosticStoredLogin.unreadable;
+      }
+    }
     if (status == DiagnosticStoredLogin.retired) {
       _observeStoredRetiredLogin();
     } else if (status == DiagnosticStoredLogin.unreadable) {
@@ -247,7 +269,8 @@ extension _DiagnosticRetirementFlow on AppDiagnostics {
     if (startup.reading) return;
     startup.reading = true;
     retirement.localProofFailed = false;
-    final read = startup.retry ?? _storedDiagnosticLogin;
+    final credentialRead = startup.retry;
+    final read = credentialRead ?? _storedDiagnosticLogin;
     unawaited(
       Future<DiagnosticStoredLogin?>.sync(read)
           .timeout(
@@ -258,7 +281,10 @@ extension _DiagnosticRetirementFlow on AppDiagnostics {
           .then((status) {
             startup.reading = false;
             if (!_ownsRetirement(retirement)) return;
-            _observeStartupLogin(status ?? DiagnosticStoredLogin.unreadable);
+            _observeStartupLogin(
+              status ?? DiagnosticStoredLogin.unreadable,
+              fromCredentialLane: credentialRead != null,
+            );
             // When the repository has not started yet, a passive read can
             // find a marker but cannot acquire it or remove the credential.
             if (retirement.outcome == _DiagnosticLoginOutcome.ended &&
