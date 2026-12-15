@@ -52,21 +52,26 @@ final _imageBoundary = RegExp(r'<image(?:\s|>)');
 
 /// 会话列表的展示标题：空/空白回退 [untitled]；仅当识别到内部包装且带明确的
 /// 「## My request:」边界时才解包，解包后仍以内部前缀开头或为空则回退 [untitled]。
-String displaySessionTitle(String? title, String untitled) {
-  final value = title?.trim();
-  if (value == null || value.isEmpty) return untitled;
-  if (!_internalTitlePrefixes.any(value.startsWith)) return value;
+/// Worker 可传入跨端统一的 [trimTitle]，普通会话仍沿用 Dart 的裁剪规则。
+String displaySessionTitle(
+  String? title,
+  String untitled, {
+  String Function(String)? trimTitle,
+}) {
+  if (title == null) return untitled;
+  String trim(String text) => trimTitle?.call(text) ?? text.trim();
+  // 即使展示时保留 NEL 等前导字符，也不能让其绕过内部包装识别。
+  bool isInternal(String text) =>
+      _internalTitlePrefixes.any(text.trimLeft().startsWith);
+
+  final value = trim(title);
+  if (value.isEmpty) return untitled;
+  if (!isInternal(value)) return value;
   // 只有带明确请求边界的已知包装才可安全解包。
   final marker = _requestMarker.firstMatch(value);
   if (marker == null) return untitled;
-  final request = value
-      .substring(marker.end)
-      .split(_imageBoundary)
-      .first
-      .trim();
-  return request.isNotEmpty && !_internalTitlePrefixes.any(request.startsWith)
-      ? request
-      : untitled;
+  final request = trim(value.substring(marker.end).split(_imageBoundary).first);
+  return request.isNotEmpty && !isInternal(request) ? request : untitled;
 }
 
 /// 辅助记录（origin == 'auxiliary'）。

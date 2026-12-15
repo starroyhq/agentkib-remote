@@ -142,6 +142,13 @@ Map<String, SessionSummary> visibleCatalogSessionsById({
   isVisible: isVisible,
 ).byId;
 
+String _workerTitle(SessionSummary session, AppLocalizations strings) =>
+    displaySessionTitle(
+      session.title,
+      strings.untitledSession,
+      trimTitle: trimEcmaWhitespace,
+    );
+
 /// Resolves a single Worker's base conversation title from the authorized
 /// visible [catalog] (matching canonical `id` first, then validated unique
 /// aliases), falling back to 4-locale [AppLocalizations.untitledSession] when
@@ -172,7 +179,7 @@ String resolveWorkerBaseName({
       ).resolve(id);
     }
     if (session != null) {
-      return displaySessionTitle(session.title, strings.untitledSession);
+      return _workerTitle(session, strings);
     }
   }
   return fallbackName;
@@ -230,7 +237,7 @@ List<WorkerDisplayInfo> resolveWorkerDisplayGroup(
       continue;
     }
     final canonicalId = session.id;
-    final baseName = displaySessionTitle(session.title, strings.untitledSession);
+    final baseName = _workerTitle(session, strings);
     final visibleRole = deduplicateWorkerRoleLabel(entry.roleLabel, baseName);
     final key = (
       normalizeWorkerIdentityKey(baseName),
@@ -251,7 +258,7 @@ List<WorkerDisplayInfo> resolveWorkerDisplayGroup(
     if (session == null) continue;
     final canonicalId = session.id;
     if (entryCanonicalIds.contains(canonicalId)) continue;
-    final baseName = displaySessionTitle(session.title, strings.untitledSession);
+    final baseName = _workerTitle(session, strings);
     final visibleRole = deduplicateWorkerRoleLabel(peer.roleLabel, baseName);
     final key = (
       normalizeWorkerIdentityKey(baseName),
@@ -358,14 +365,14 @@ String resolveRoleChangeWorkerName({
   if (currentMember != null) {
     final session = changeSession ?? index.resolve(currentMember.sessionId);
     if (session != null) {
-      return displaySessionTitle(session.title, strings.untitledSession);
+      return _workerTitle(session, strings);
     }
     final slotName = currentMember.name.trim();
     return slotName.isNotEmpty ? slotName : strings.worker;
   }
 
   if (changeSession != null) {
-    return displaySessionTitle(changeSession.title, strings.untitledSession);
+    return _workerTitle(changeSession, strings);
   }
   return strings.worker;
 }
