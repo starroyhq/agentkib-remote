@@ -22,6 +22,12 @@ class _DiagnosticAliasStorage {
   Future<void> _secureTail = Future.value();
 
   bool get logsAccessible => _secrets == null || _logsAccessible;
+  bool get canCompareRevocations =>
+      ready &&
+      guardClearedLogs &&
+      (_logsAccessible ||
+          aliases == _DiagnosticAliasTable.tombstone ||
+          aliases == cleared);
   // A fresh ordinary save can retry a failed metadata-only write. Grouping
   // still requires a verified secure value.
   bool get canSaveAliases => ready || _checkpointWriteUnconfirmed;
@@ -330,16 +336,13 @@ class _DiagnosticAliasStorage {
 
   /// A directory can settle a local revoke while ordinary writes are blocked.
   /// Keep the last confirmed digest rather than hashing an in-flight pair.
-  Future<void> acknowledgeRevocations(int count, bool Function() isCurrent) =>
+  Future<bool> acknowledgeRevocations(int count, bool Function() isCurrent) =>
       _secure(() async {
         final secrets = _secrets, marker = aliases;
-        if (secrets == null ||
-            marker == null ||
-            !isCurrent() ||
-            !ready ||
-            count == revokedCount) {
-          return;
+        if (secrets == null || marker == null || !isCurrent() || !ready) {
+          return false;
         }
+        if (count == revokedCount && guardClearedLogs) return true;
         final checkpoint =
             marker == _DiagnosticAliasTable.tombstone || marker == cleared
             ? marker
@@ -355,7 +358,9 @@ class _DiagnosticAliasStorage {
             checkpoint,
             revokedCount: count,
           );
+          return !_checkpointWriteUnconfirmed;
         }
+        return false;
       });
 
   Future<bool> finishClear(

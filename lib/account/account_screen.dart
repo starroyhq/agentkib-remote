@@ -132,6 +132,9 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
       await host.clearComputerSnapshot(address);
     }
     if (mounted && identity.valid) {
+      if (result != null && account.diagnosticRevocationUnconfirmed) {
+        showAppToast(context, s.diagnosticClearIncomplete);
+      }
       setState(() {
         _devices = account.devices();
       });

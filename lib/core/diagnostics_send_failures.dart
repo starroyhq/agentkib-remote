@@ -5,6 +5,7 @@ typedef _DiagnosticSendFailure = ({
   String json,
   int bytes,
   String? computer,
+  bool restored,
 });
 
 class _DiagnosticSendFailures {
@@ -41,13 +42,14 @@ class _DiagnosticSendFailures {
     return oldest?.add(_retention);
   }
 
-  void add(Map<String, Object> event, DateTime at) {
+  void add(Map<String, Object> event, DateTime at, {bool restored = false}) {
     final json = jsonEncode(event);
     _append((
       at: at,
       json: json,
       bytes: utf8.encode(json).length + 1,
       computer: event['computer'] as String?,
+      restored: restored,
     ));
   }
 
@@ -65,7 +67,7 @@ class _DiagnosticSendFailures {
     clear();
     for (final event in stored.where(includes)) {
       final at = DateTime.parse(event['at'] as String);
-      if (_withinRetention(at, now)) add(event, at);
+      if (_withinRetention(at, now)) add(event, at, restored: true);
     }
     for (final entry in early) {
       if (_withinRetention(entry.at, now)) _append(entry);
@@ -80,6 +82,16 @@ class _DiagnosticSendFailures {
       return true;
     });
     return count != _entries.length;
+  }
+
+  bool discardRestored() {
+    final count = _entries.length;
+    _entries.removeWhere((entry) {
+      if (!entry.restored) return false;
+      _bytes -= entry.bytes;
+      return true;
+    });
+    return _entries.length != count;
   }
 
   bool _withinRetention(DateTime at, DateTime now) =>

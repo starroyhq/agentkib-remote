@@ -3318,9 +3318,19 @@ final hostProvider = ChangeNotifierProvider((ref) {
   ) {
     accountBoundaryCleared = true;
     if (boundary == DiagnosticLoginBoundary.acceptedLogin) {
-      repository.diagnostics.resetRevocationCheckpoint();
+      final generation = account.identityGeneration;
+      unawaited(
+        repository.diagnostics
+            .clearForAcceptedLogin(
+              allowAccountAliases: account.supportsDiagnosticRevocationCounts,
+            )
+            .then((confirmed) async {
+              if (confirmed) await account.bindDiagnosticCheckpoint(generation);
+            }),
+      );
+    } else {
+      repository.diagnostics.clear();
     }
-    repository.diagnostics.clear();
   });
   final diagnosticRevocations = account.diagnosticDeviceRevocations.listen((
     observation,
@@ -3331,6 +3341,10 @@ final hostProvider = ChangeNotifierProvider((ref) {
       repository.diagnostics.observeRevocations(observation);
     }
   });
+  account.setDiagnosticRevocationHandlers(
+    observeDirectory: repository.diagnostics.reconcileAccountDirectory,
+    settle: repository.diagnostics.settleAccountRevocation,
+  );
   void accountChanged() {
     if (account.profile == null || adopted == account.identityGeneration) {
       return;
@@ -3361,6 +3375,7 @@ final hostProvider = ChangeNotifierProvider((ref) {
   accountChanged();
   ref.onDispose(() {
     account.removeListener(accountChanged);
+    account.setDiagnosticRevocationHandlers();
     unawaited(endings.cancel());
     unawaited(diagnosticBoundaries.cancel());
     unawaited(diagnosticRevocations.cancel());

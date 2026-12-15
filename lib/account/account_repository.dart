@@ -139,7 +139,28 @@ typedef DiagnosticRevocationObservation = ({
   bool needsClear,
 });
 
+typedef DiagnosticAccountDirectory = ({
+  int? revokedCount,
+  int independentPositiveRows,
+  bool firstComparable,
+  bool compareSavedCount,
+  bool mayBindCheckpoint,
+  bool independentlyRevoked,
+  bool incompatible,
+  bool Function() isCurrent,
+  bool Function() loginIsCurrent,
+});
+
+enum DiagnosticDirectoryResult {
+  accepted,
+  established,
+  unavailable,
+  incompatible,
+}
+
 enum DiagnosticLoginBoundary { retiring, acceptedLogin }
+
+enum DiagnosticStoredLogin { signedOut, continuous, unverified }
 
 class AccountRepository extends ChangeNotifier {
   AccountRepository({
@@ -182,6 +203,8 @@ class AccountRepository extends ChangeNotifier {
   int _diagnosticLoginGeneration = 0;
   bool _restoredLogin = false;
   bool _retiringDiagnosticLogin = false;
+  bool _diagnosticCheckpointBound = false;
+  bool _diagnosticCheckpointBindingBlocked = false;
   final _diagnosticBoundaries =
       StreamController<DiagnosticLoginBoundary>.broadcast(sync: true);
   final _diagnosticRevocations =
@@ -191,6 +214,15 @@ class AccountRepository extends ChangeNotifier {
   // response. A number is the last read started before an unknown outcome.
   final _dispatchedRevocations = <String, int?>{};
   final _observedRevocations = <String>{};
+  final _observedActiveDevices = <String>{};
+  Set<String>? _settledRevocations;
+  Set<String> _activeAtLastDiagnosticRead = const {};
+  final _readsAtConfirmedRevocations = <String, int>{};
+  bool _incompatibleRevocationDirectory = false;
+  FutureOr<DiagnosticDirectoryResult> Function(DiagnosticAccountDirectory)?
+  _observeDiagnosticDirectory;
+  Future<bool> Function(int)? _settleDiagnosticRevocation;
+  bool diagnosticRevocationUnconfirmed = false;
   int _operationTicket = 0;
   int? _authenticationGeneration;
   _LoginVerification? _loginVerification;
@@ -220,6 +252,15 @@ class AccountRepository extends ChangeNotifier {
   /// Restoring or rotating the same saved login also retains this boundary.
   int get sessionGeneration => _sessionGeneration;
 
+  /// Only this production relay promises a complete, cumulative directory.
+  bool get supportsDiagnosticRevocationCounts =>
+      _supportsDiagnosticRevocationCounts(config);
+
+  bool get diagnosticCheckpointBound => _diagnosticCheckpointBound;
+
+  bool get mayBindDiagnosticCheckpoint =>
+      _canUpdateDiagnosticCheckpoint(_generation, bound: true);
+
   /// Proof already obtained by the login lifecycle. Diagnostics never looks
   /// up the session itself. An unreadable store cannot prove sign-out.
   DiagnosticLoginState get diagnosticLogin => (
@@ -241,6 +282,27 @@ class AccountRepository extends ChangeNotifier {
   /// directory, including confirmations of revocations already retired here.
   Stream<DiagnosticRevocationObservation?> get diagnosticDeviceRevocations =>
       _diagnosticRevocations.stream;
+
+  void setDiagnosticRevocationHandlers({
+    FutureOr<DiagnosticDirectoryResult> Function(DiagnosticAccountDirectory)?
+    observeDirectory,
+    Future<bool> Function(int)? settle,
+  }) {
+    _observeDiagnosticDirectory = observeDirectory;
+    _settleDiagnosticRevocation = settle;
+  }
+
+  void _resetDeviceRevocations() {
+    _deviceRevocationInFlight = null;
+    _dispatchedRevocations.clear();
+    _observedRevocations.clear();
+    _observedActiveDevices.clear();
+    _settledRevocations = null;
+    _activeAtLastDiagnosticRead = const {};
+    _readsAtConfirmedRevocations.clear();
+    _incompatibleRevocationDirectory = false;
+    diagnosticRevocationUnconfirmed = false;
+  }
 
   bool isDiagnosticOriginRetired(Uri origin) {
     if (_retiringDiagnosticLogin) return true;
@@ -274,8 +336,43 @@ class AccountRepository extends ChangeNotifier {
   /// The account's ID of this login, cached for one sign-in generation.
   (int, String)? _session;
   bool _disposed = false;
-  String get _storageKey =>
+  // This is only a statement about the credential that contains it. Missing
+  // allows a fresh fenced baseline. False seals a known incompatible login.
+  static const _diagnosticCheckpointBoundField = 'diagnosticCheckpointBound';
+  String get _storageKey => _loginStorageKey(config);
+
+  static String _loginStorageKey(AppConfig config) =>
       'account.v1.${sha256.convert(utf8.encode('${config.apiOrigin}|${config.clientId}'))}';
+
+  // Only the official account API over normal TLS has signed off the full,
+  // cumulative directory contract. A successful GET cannot opt another in.
+  static bool _supportsDiagnosticRevocationCounts(AppConfig config) =>
+      !config.development &&
+      config.apiOrigin.origin == 'https://api.agentkib.com';
+
+  /// Only reads local startup evidence; diagnostics never refreshes a login.
+  static Future<DiagnosticStoredLogin> readDiagnosticLoginContinuity(
+    SecretStore store,
+    AppConfig config,
+  ) async {
+    try {
+      final saved = await store.read(_loginStorageKey(config));
+      if (saved == null) return DiagnosticStoredLogin.signedOut;
+      final data = _decode(saved);
+      if (_supportsDiagnosticRevocationCounts(config) &&
+          data[_diagnosticCheckpointBoundField] == true &&
+          _validToken(data['refreshToken']) &&
+          data['account'] is Map) {
+        AccountProfile.fromJson(
+          Map<String, Object?>.from(data['account'] as Map),
+        );
+        return DiagnosticStoredLogin.continuous;
+      }
+    } catch (_) {
+      // A damaged or unavailable auth journal cannot prove continuity.
+    }
+    return DiagnosticStoredLogin.unverified;
+  }
 
   static bool _validToken(Object? token) =>
       token is String && RegExp(r'^[A-Za-z0-9_-]{32,256}$').hasMatch(token);
@@ -298,6 +395,66 @@ class AccountRepository extends ChangeNotifier {
       onError: (Object _, StackTrace _) {},
     );
     return work;
+  }
+
+  /// Call only after the accepted login's diagnostic fence is durable.
+  Future<void> bindDiagnosticCheckpoint(int identityGeneration) =>
+      _updateDiagnosticCheckpoint(identityGeneration, bound: true);
+
+  Future<void> unbindDiagnosticCheckpoint(int identityGeneration) {
+    if (!_canUpdateDiagnosticCheckpoint(identityGeneration, bound: false)) {
+      return Future.value();
+    }
+    _diagnosticCheckpointBound = false;
+    _diagnosticCheckpointBindingBlocked = true;
+    return _updateDiagnosticCheckpoint(identityGeneration, bound: false);
+  }
+
+  bool _canUpdateDiagnosticCheckpoint(int generation, {required bool bound}) =>
+      !_disposed &&
+      generation == _generation &&
+      profile != null &&
+      supportsDiagnosticRevocationCounts &&
+      (!bound ||
+          !_diagnosticCheckpointBindingBlocked && !_retiringDiagnosticLogin);
+
+  Future<void> _updateDiagnosticCheckpoint(
+    int generation, {
+    required bool bound,
+  }) async {
+    try {
+      await _storage(() async {
+        if (!_canUpdateDiagnosticCheckpoint(generation, bound: bound)) return;
+        // Read the latest journal in the credential write lane so a refresh
+        // cannot be rolled back by the diagnostic proof update.
+        final saved = await store.read(_storageKey);
+        if (saved == null ||
+            !_canUpdateDiagnosticCheckpoint(generation, bound: bound)) {
+          return;
+        }
+        final data = _decode(saved);
+        final account = data['account'];
+        if (account is! Map ||
+            account['id'] != profile?.id ||
+            !_validToken(data['refreshToken'])) {
+          return;
+        }
+        data[_diagnosticCheckpointBoundField] = bound;
+        final encoded = jsonEncode(data);
+        final secrets = store;
+        if (secrets is PlatformSecretStore) {
+          await secrets.writeDurably(_storageKey, encoded);
+        } else {
+          await secrets.write(_storageKey, encoded);
+        }
+        if (await secrets.read(_storageKey) == encoded &&
+            _canUpdateDiagnosticCheckpoint(generation, bound: bound)) {
+          _diagnosticCheckpointBound = bound;
+        }
+      });
+    } catch (_) {
+      // Diagnostics proof is optional; the account credentials remain usable.
+    }
   }
 
   Future<void> initialize() async {
@@ -347,6 +504,15 @@ class AccountRepository extends ChangeNotifier {
           Map<String, Object?>.from(data['account'] as Map),
         );
       }
+      _diagnosticCheckpointBound =
+          supportsDiagnosticRevocationCounts &&
+          profile != null &&
+          data[_diagnosticCheckpointBoundField] == true;
+      _diagnosticCheckpointBindingBlocked =
+          supportsDiagnosticRevocationCounts &&
+          profile != null &&
+          data.containsKey(_diagnosticCheckpointBoundField) &&
+          !_diagnosticCheckpointBound;
       final expiry = data['accessExpiresAt'];
       if (_validToken(data['accessToken']) &&
           expiry is int &&
@@ -674,45 +840,212 @@ class AccountRepository extends ChangeNotifier {
   Future<List<AccountDevice>> devices() async {
     final generation = _generation;
     final read = ++_deviceRead, mutation = _deviceMutation;
-    final rows = await _list('/v1/account/devices', 'devices');
-    final result = rows.map(AccountDevice.fromJson).toList();
-    _checkIdentity(generation);
-    // A directory read started before a rename must not restore the old label.
-    if (read == _deviceRead && mutation == _deviceMutation) {
-      _devices = result;
-      final firstDirectory = !hasDeviceDirectory;
-      hasDeviceDirectory = true;
-      final previouslyObserved = _observedRevocations.length;
-      var clearDiagnostics = false;
-      for (final device in result.where((device) => device.revoked)) {
-        final alreadyCleared =
-            _deviceRevocationInFlight == device.id ||
-            _dispatchedRevocations.containsKey(device.id);
-        _dispatchedRevocations.remove(device.id);
-        if (_observedRevocations.add(device.id) && !alreadyCleared) {
-          clearDiagnostics = true;
-        }
+    bool isCurrent() =>
+        !_disposed &&
+        generation == _generation &&
+        read == _deviceRead &&
+        mutation == _deviceMutation;
+    var fullResponse = false;
+    final Json response;
+    try {
+      response = await _request(
+        'GET',
+        '/v1/account/devices',
+        onSuccess: (wire) {
+          fullResponse =
+              wire.statusCode == 200 &&
+              !wire.headers.containsKey('content-range') &&
+              !wire.headers.containsKey('link');
+        },
+      );
+    } on AccountException catch (failure) {
+      if (isCurrent() &&
+          failure.code == 'response_unknown' &&
+          failure.status >= 200 &&
+          failure.status < 300) {
+        _receiveDiagnosticDirectory(
+          const [],
+          false,
+          read,
+          generation,
+          isCurrent,
+        );
       }
-      for (final row in rows.where((row) => row['revoked'] == false)) {
-        final id = row['deviceId'];
+      rethrow;
+    }
+    _checkIdentity(generation);
+    if (!isCurrent()) return cachedDevices;
+    final rows = response['devices'];
+    _receiveDiagnosticDirectory(
+      rows is List ? rows : const [],
+      fullResponse && response.length == 1 && rows is List,
+      read,
+      generation,
+      isCurrent,
+    );
+    if (rows is! List || rows.any((row) => row is! Map)) {
+      throw const AccountException('invalid_response');
+    }
+    _devices = rows
+        .map(
+          (row) =>
+              AccountDevice.fromJson(Map<String, Object?>.from(row as Map)),
+        )
+        .toList();
+    hasDeviceDirectory = true;
+    _changed();
+    return cachedDevices;
+  }
+
+  static final _accountDeviceId = RegExp(r'^[a-f0-9]{32}$');
+
+  void _receiveDiagnosticDirectory(
+    List<Object?> rows,
+    bool complete,
+    int read,
+    int generation,
+    bool Function() isCurrent,
+  ) {
+    final ids = <String>{}, revoked = <String>{}, active = <String>{};
+    for (final row in rows) {
+      if (row is! Map ||
+          row['deviceId'] is! String ||
+          !_accountDeviceId.hasMatch(row['deviceId'] as String)) {
+        complete = false;
+        continue;
+      }
+      final id = row['deviceId'] as String;
+      final state = row['revoked'];
+      if (!ids.add(id) || state is! bool) complete = false;
+      if (state == true) revoked.add(id);
+      if (state == false) active.add(id);
+    }
+    revoked.removeAll(active);
+
+    // A GET already in flight when a receipt arrived has no comparable
+    // negative evidence. Its explicit positive rows can still prove a revoke.
+    bool coversConfirmedReceipts() =>
+        _readsAtConfirmedRevocations.entries.every(
+          (receipt) => read > receipt.value || revoked.contains(receipt.key),
+        );
+    final stalledByReceipt = !coversConfirmedReceipts();
+    final supportsCount = supportsDiagnosticRevocationCounts;
+    final compareSavedCount = diagnosticCheckpointBound;
+    final incompatible =
+        !supportsCount ||
+        !complete ||
+        _observedRevocations.any(
+          (id) =>
+              !revoked.contains(id) &&
+              read > (_readsAtConfirmedRevocations[id] ?? 0),
+        );
+    final lastBaseline = _settledRevocations;
+    var independentlyRevoked = false;
+    var independentPositiveRows = 0;
+    for (final id in revoked) {
+      final local =
+          _deviceRevocationInFlight == id ||
+          _dispatchedRevocations.containsKey(id);
+      _dispatchedRevocations.remove(id);
+      final wasActive = _observedActiveDevices.remove(id);
+      if (_observedRevocations.add(id) && !local) {
+        independentPositiveRows++;
+        if (lastBaseline != null || wasActive) independentlyRevoked = true;
+      }
+    }
+    if (complete) {
+      for (final id in active) {
+        if (_observedRevocations.contains(id)) continue;
+        _observedActiveDevices.add(id);
         final readAtOutcome = _dispatchedRevocations[id];
         if (readAtOutcome != null && read > readAtOutcome) {
           _dispatchedRevocations.remove(id);
         }
       }
-      final count = _observedRevocations.length;
-      // A directory read can prove an independent revocation while deletion
-      // of this account is still pending. The read is bound to its login.
-      if (count != previouslyObserved) {
+    }
+    if (incompatible) _discardDiagnosticBaseline(generation);
+    final observer = _observeDiagnosticDirectory;
+    if (observer == null) {
+      if (independentlyRevoked) {
         _diagnosticRevocations.add((
-          revokedCount: count,
-          firstDirectory: firstDirectory,
-          needsClear: clearDiagnostics,
+          revokedCount: revoked.length,
+          firstDirectory: false,
+          needsClear: true,
         ));
       }
-      _changed();
+      return;
     }
-    return cachedDevices;
+    final comparable =
+        !stalledByReceipt &&
+        complete &&
+        supportsCount &&
+        !_incompatibleRevocationDirectory;
+    // Older full replies can still add individual positive evidence. They
+    // cannot replace the baseline or retire an already settled target.
+    final additionalPositives =
+        stalledByReceipt &&
+        complete &&
+        supportsCount &&
+        !_incompatibleRevocationDirectory &&
+        lastBaseline != null &&
+        !lastBaseline.containsAll(revoked);
+    if (additionalPositives) {
+      lastBaseline.addAll(revoked);
+      _activeAtLastDiagnosticRead.removeAll(revoked);
+    }
+    if (!comparable &&
+        !additionalPositives &&
+        !independentlyRevoked &&
+        !incompatible) {
+      return;
+    }
+    final result = observer((
+      revokedCount: comparable
+          ? revoked.length
+          : additionalPositives
+          ? lastBaseline.length
+          : null,
+      independentPositiveRows: independentPositiveRows,
+      firstComparable: lastBaseline == null,
+      compareSavedCount: compareSavedCount,
+      mayBindCheckpoint: mayBindDiagnosticCheckpoint,
+      independentlyRevoked: independentlyRevoked,
+      incompatible: incompatible,
+      isCurrent: () =>
+          isCurrent() && (additionalPositives || coversConfirmedReceipts()),
+      loginIsCurrent: () => !_disposed && generation == _generation,
+    ));
+    if (comparable) {
+      // Cache the exact set from the comparable read, never the process union.
+      // F13 can settle a receipt only after diagnostics accepts this baseline.
+      void acceptBaseline(DiagnosticDirectoryResult result) {
+        if (!isCurrent() || !coversConfirmedReceipts()) return;
+        if (result == DiagnosticDirectoryResult.incompatible) {
+          _discardDiagnosticBaseline(generation);
+          return;
+        }
+        if (result == DiagnosticDirectoryResult.unavailable) return;
+        _settledRevocations = revoked;
+        _activeAtLastDiagnosticRead = active;
+        if (result == DiagnosticDirectoryResult.established) {
+          unawaited(bindDiagnosticCheckpoint(generation));
+        }
+      }
+
+      if (result is DiagnosticDirectoryResult) {
+        acceptBaseline(result);
+      } else {
+        unawaited(result.then(acceptBaseline));
+      }
+    }
+  }
+
+  void _discardDiagnosticBaseline(int generation) {
+    if (_incompatibleRevocationDirectory) return;
+    _incompatibleRevocationDirectory = true;
+    _settledRevocations = null;
+    _activeAtLastDiagnosticRead = const {};
+    unawaited(unbindDiagnosticCheckpoint(generation));
   }
 
   /// Registers this phone's APNs tokens under its account login, replacing
@@ -982,6 +1315,7 @@ class AccountRepository extends ChangeNotifier {
       final generation = _generation;
       var dispatched = false;
       var succeeded = false, outcomeUnknown = false;
+      var targetInBaseline = false;
       try {
         final reply = await _request(
           'DELETE',
@@ -989,6 +1323,11 @@ class AccountRepository extends ChangeNotifier {
           beforeSend: () {
             if (dispatched) return;
             dispatched = true;
+            diagnosticRevocationUnconfirmed = false;
+            targetInBaseline =
+                diagnosticCheckpointBound &&
+                (_settledRevocations?.contains(id) == true ||
+                    _activeAtLastDiagnosticRead.contains(id));
             // A new confirmed dispatch retires the current diagnostics even
             // if the previous request's result was unknown for this device.
             _deviceRevocationInFlight = id;
@@ -996,6 +1335,9 @@ class AccountRepository extends ChangeNotifier {
           },
         );
         succeeded = true;
+        if (targetInBaseline && reply['revoked'] == true) {
+          await _commitRevocationReceipt(id, generation);
+        }
         return reply;
       } on AccountException catch (failure) {
         outcomeUnknown = failure.uncertain;
@@ -1015,6 +1357,30 @@ class AccountRepository extends ChangeNotifier {
         }
       }
     });
+  }
+
+  Future<void> _commitRevocationReceipt(String id, int generation) async {
+    final settled = _settledRevocations, persist = _settleDiagnosticRevocation;
+    if (settled == null ||
+        persist == null ||
+        generation != _generation ||
+        !diagnosticCheckpointBound) {
+      return;
+    }
+    // The relay can return the same success on repeated DELETEs. A receipt
+    // only adds its admitted target to the verified, in-process ID set.
+    if (settled.add(id)) _readsAtConfirmedRevocations[id] = _deviceRead;
+    _observedRevocations.add(id);
+    _activeAtLastDiagnosticRead.remove(id);
+    var confirmed = false;
+    try {
+      confirmed = await persist(
+        settled.length,
+      ).timeout(const Duration(seconds: 2), onTimeout: () => false);
+    } catch (_) {
+      // The remote operation succeeded even if local storage is unavailable.
+    }
+    if (generation == _generation) diagnosticRevocationUnconfirmed = !confirmed;
   }
 
   /// Deletes the currently verified account and settles that login once.
@@ -1090,11 +1456,26 @@ class AccountRepository extends ChangeNotifier {
     'totpEnabled': account.totpEnabled,
   };
 
-  Future<void> _writeLogin(Json data, int generation) async {
+  Future<void> _writeLogin(
+    Json data,
+    int generation, {
+    bool newSession = false,
+  }) async {
     try {
       await _storage(() async {
         _checkIdentity(generation);
-        await store.write(_storageKey, jsonEncode(data));
+        // The new credential and its unbound state take effect together.
+        // Only its own durable diagnostic fence can bind it later.
+        await store.write(
+          _storageKey,
+          jsonEncode({
+            ...data,
+            if (!newSession &&
+                (_diagnosticCheckpointBound ||
+                    _diagnosticCheckpointBindingBlocked))
+              _diagnosticCheckpointBoundField: _diagnosticCheckpointBound,
+          }),
+        );
       });
     } catch (_) {
       _checkIdentity(generation);
@@ -1220,14 +1601,18 @@ class AccountRepository extends ChangeNotifier {
     // Measure expiry when receiving the response, not after secure-storage IO.
     final expiry = DateTime.now().add(Duration(seconds: expires.toInt()));
     final recovery = data['refreshRecovery'] == true;
-    await _writeLogin({
-      'refreshToken': refresh,
-      'refreshRecovery': recovery,
-      'rotating': false,
-      'accessToken': access,
-      'accessExpiresAt': expiry.millisecondsSinceEpoch,
-      'account': _profileJson(next),
-    }, generation);
+    await _writeLogin(
+      {
+        'refreshToken': refresh,
+        'refreshRecovery': recovery,
+        'rotating': false,
+        'accessToken': access,
+        'accessExpiresAt': expiry.millisecondsSinceEpoch,
+        'account': _profileJson(next),
+      },
+      generation,
+      newSession: newSession,
+    );
     _accessToken = access as String;
     _refreshToken = refresh as String;
     _expiresAt = expiry;
@@ -1241,9 +1626,9 @@ class AccountRepository extends ChangeNotifier {
       _session = null;
       _restoredLogin = true;
       _retiringDiagnosticLogin = false;
-      _deviceRevocationInFlight = null;
-      _dispatchedRevocations.clear();
-      _observedRevocations.clear();
+      _diagnosticCheckpointBound = false;
+      _diagnosticCheckpointBindingBlocked = false;
+      _resetDeviceRevocations();
       _advanceDiagnosticLogin(DiagnosticLoginBoundary.acceptedLogin);
       _devices = const [];
       hasDeviceDirectory = false;
@@ -1268,6 +1653,7 @@ class AccountRepository extends ChangeNotifier {
     bool authenticated = true,
     bool afterUnauthorized = false,
     VoidCallback? beforeSend,
+    void Function(http.Response)? onSuccess,
   }) async {
     if (!RegExp(r'^/v1/(auth|account)(/|$)').hasMatch(path) ||
         path.contains('..') ||
@@ -1337,6 +1723,7 @@ class AccountRepository extends ChangeNotifier {
             path,
             queryParameters: queryParameters,
             afterUnauthorized: true,
+            onSuccess: onSuccess,
           );
         }
       }
@@ -1371,6 +1758,7 @@ class AccountRepository extends ChangeNotifier {
                 (response.statusCode >= 300 && response.statusCode < 400)),
       );
     }
+    onSuccess?.call(response);
     return data;
   }
 
@@ -1395,9 +1783,9 @@ class AccountRepository extends ChangeNotifier {
     ++_generation;
     ++_sessionGeneration;
     _retiringDiagnosticLogin = false;
-    _deviceRevocationInFlight = null;
-    _dispatchedRevocations.clear();
-    _observedRevocations.clear();
+    _diagnosticCheckpointBound = false;
+    _diagnosticCheckpointBindingBlocked = false;
+    _resetDeviceRevocations();
     _accessToken = null;
     _refreshToken = null;
     _refreshRecovery = false;

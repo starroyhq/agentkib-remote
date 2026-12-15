@@ -14,6 +14,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../account/account_repository.dart';
 import '../push/push_diagnostic.dart';
+import 'config.dart';
 import 'secret_store.dart';
 
 part 'diagnostics_alias_table.dart';
@@ -371,9 +372,12 @@ class AppDiagnostics extends ChangeNotifier {
     DateTime Function()? now,
     Future<SharedPreferences> Function()? loadStore,
     SecretStore? secretStore,
+    // Direct unit instances may exercise storage without an account service.
+    Future<DiagnosticStoredLogin> Function()? loadDiagnosticLogin,
   }) : buildInfo = buildInfo ?? DiagnosticBuildInfo.environment(),
        _now = now ?? DateTime.now,
        _loadStore = loadStore,
+       _loadDiagnosticLogin = loadDiagnosticLogin,
        _aliasStorage = _DiagnosticAliasStorage(secretStore);
 
   static const capacity = 200;
@@ -386,6 +390,7 @@ class AppDiagnostics extends ChangeNotifier {
   final DiagnosticBuildInfo buildInfo;
   final DateTime Function() _now;
   final Future<SharedPreferences> Function()? _loadStore;
+  final Future<DiagnosticStoredLogin> Function()? _loadDiagnosticLogin;
   final _DiagnosticAliasStorage _aliasStorage;
   _DiagnosticAliasTable _aliases = _DiagnosticAliasTable();
   var _computerScopes = Expando<DiagnosticComputerScope>();
@@ -395,18 +400,27 @@ class AppDiagnostics extends ChangeNotifier {
   final _attemptComputers = <String, String>{};
   final _linkableStarts = <String, (String, Map<String, Object>)>{};
   final Queue<Map<String, Object>> _events = Queue();
+  final _restoredEvents = Set<Map<String, Object>>.identity();
   final _sendFailures = _DiagnosticSendFailures();
   List<int> _salt = _newSalt();
   SharedPreferences? _store;
   Future<void>? _initialization, _saving;
   Future<bool>? _pendingStorageClear;
+  Future<bool>? _latestClearFence;
+  int _checkpointResetEpoch = 0;
   int? _revokedCount;
+  int? _revocationCountReadAtStartup;
   ({int firstCount, int latestCount, int generation})? _startupRevocations;
   Timer? _sendFailureExpiry, _aliasExpiry, _clearWarning;
   DateTime? _aliasExpiryAt, _lastAliasTime;
   Stopwatch? _clearWait;
   bool _storageDirty = false;
   bool _aliasRestoreComplete = false;
+  bool _allowAccountAliases = true;
+  bool _freshDiagnosticLogin = false;
+  bool _isolatePreviousBoot = false;
+  bool _skipImportForIncompleteDirectory = false;
+  bool _acceptedDiagnosticLogin = false;
   bool _clearInProgress = false;
   bool _clearFailed = false;
   bool _pairingErasurePending = false;
@@ -520,7 +534,9 @@ class AppDiagnostics extends ChangeNotifier {
           _pairingFences[origin] ?? 0,
         ));
     final now = _now().toUtc();
-    if (_canGroupComputers && _pruneAliases(now)) {
+    if (_canGroupComputers &&
+        (login == null || _allowAccountAliases) &&
+        _pruneAliases(now)) {
       final matched = _markVerified(identity, now);
       if (!matched && previous != identity) _retireUnverifiedPairings(now);
       if (attemptId != null) {
@@ -662,6 +678,7 @@ class AppDiagnostics extends ChangeNotifier {
       return null;
     }
     final identity = scope._identity!;
+    if (identity.login != null && !_allowAccountAliases) return null;
     final eligible = _linkableStarts.remove(linkableAttempt);
     final start = eligible?.$1 == hostKey ? eligible?.$2 : null;
     final startedAt = start == null
@@ -778,6 +795,7 @@ class AppDiagnostics extends ChangeNotifier {
     );
     if (_events.length == capacity) {
       final removed = _events.removeFirst();
+      _restoredEvents.remove(removed);
       final attempt = removed['attempt'];
       if (identical(_linkableStarts[attempt]?.$2, removed)) {
         _linkableStarts.remove(attempt);
@@ -807,21 +825,57 @@ class AppDiagnostics extends ChangeNotifier {
   /// from this process. A clear during startup also clears the stored log.
   Future<void> initialize() => _initialization ??= _restore();
 
+  Future<DiagnosticStoredLogin?> _storedDiagnosticLogin() async {
+    final load = _loadDiagnosticLogin;
+    if (load == null) return null;
+    try {
+      return await load().timeout(const Duration(seconds: 2));
+    } catch (_) {
+      return DiagnosticStoredLogin.unverified;
+    }
+  }
+
   Future<void> _restore() async {
     final load = _loadStore;
     if (load == null) return;
+    final storedLogin = _loadDiagnosticLogin == null
+        ? null
+        : await _storedDiagnosticLogin();
+    if (_disposed) return;
+    if (!_acceptedDiagnosticLogin &&
+        storedLogin == DiagnosticStoredLogin.unverified) {
+      _allowAccountAliases = false;
+    }
     try {
       final store = await load();
       await _aliasStorage.read(store);
       if (_disposed) return;
+      if (_aliasStorage.canCompareRevocations) {
+        _revocationCountReadAtStartup = _aliasStorage.revokedCount;
+      }
       _store = store;
-      _resolveStartupRevocations();
-      if (_generation == 0 &&
+      final isolateOldLogin =
+          !_acceptedDiagnosticLogin &&
+          (storedLogin == DiagnosticStoredLogin.unverified ||
+              storedLogin == DiagnosticStoredLogin.signedOut &&
+                  _aliasStorage.revokedCount > 0);
+      if (isolateOldLogin) {
+        // The old count says nothing about the new login. Resume only
+        // disk cleanup and keep the events recorded on this boot.
+        _isolateAccountHistory();
+      } else {
+        _resolveStartupRevocations();
+      }
+      if (!_isolatePreviousBoot &&
+          _generation == 0 &&
           _aliasStorage.aliases == _DiagnosticAliasTable.tombstone) {
         // The durable marker belongs to the previous process. Finish deleting
         // its stored logs without retiring the events collected on this boot.
         _queueStorageClear(Future.value(true));
-      } else if (_generation == 0 && _aliasStorage.logsAccessible) {
+      } else if (!_isolatePreviousBoot &&
+          !_skipImportForIncompleteDirectory &&
+          _generation == 0 &&
+          _aliasStorage.logsAccessible) {
         final stored = _readStoredEvents(store, _storageKey, _maxStoredLength);
         final restored = stored
             .skip(max(0, stored.length - capacity))
@@ -831,6 +885,7 @@ class AppDiagnostics extends ChangeNotifier {
         // Early events in this process take precedence over restored ones.
         for (final event in restored.reversed.take(capacity - _events.length)) {
           _events.addFirst(event);
+          _restoredEvents.add(event);
         }
         final now = _now().toUtc();
         _sendFailures.restore(
@@ -867,7 +922,7 @@ class AppDiagnostics extends ChangeNotifier {
       _scheduleSave();
     } catch (_) {
       // A missing store or damaged diagnostic file cannot block startup.
-      _resolveStartupRevocations();
+      if (_allowAccountAliases) _resolveStartupRevocations();
       _aliasRestoreComplete = true;
       if (_clearInProgress) {
         _stopClearWarning();
@@ -908,7 +963,7 @@ class AppDiagnostics extends ChangeNotifier {
         (!observation.firstDirectory || count != previouslyAcknowledged)) {
       clear();
     } else {
-      _persistRevocationCheckpoint(count);
+      unawaited(_persistRevocationCheckpoint(count));
     }
   }
 
@@ -922,19 +977,199 @@ class AppDiagnostics extends ChangeNotifier {
           pending.generation == _generation) {
         clear();
       } else {
-        _persistRevocationCheckpoint(pending.latestCount);
+        unawaited(_persistRevocationCheckpoint(pending.latestCount));
       }
     }
   }
 
-  void _persistRevocationCheckpoint(int count) {
+  Future<bool> _persistRevocationCheckpoint(int count) {
     final generation = _generation;
-    unawaited(
-      _aliasStorage.acknowledgeRevocations(
-        count,
-        () => !_disposed && generation == _generation && count == _revokedCount,
-      ),
+    final confirmation = _aliasStorage.acknowledgeRevocations(
+      count,
+      () => !_disposed && generation == _generation && count == _revokedCount,
     );
+    _scheduleSave();
+    return confirmation;
+  }
+
+  FutureOr<DiagnosticDirectoryResult> reconcileAccountDirectory(
+    DiagnosticAccountDirectory read,
+  ) {
+    if (_disposed) return DiagnosticDirectoryResult.unavailable;
+    if (read.incompatible) {
+      final mayProveNew =
+          read.firstComparable &&
+          read.compareSavedCount &&
+          read.independentPositiveRows > 0;
+      final generation = _generation;
+      if (mayProveNew &&
+          !read.independentlyRevoked &&
+          _loadStore != null &&
+          !_aliasRestoreComplete) {
+        _skipImportForIncompleteDirectory = true;
+        return initialize().then(
+          (_) => _rejectAccountDirectory(
+            read,
+            _acceptedDiagnosticLogin
+                ? _revokedCount
+                : _revocationCountReadAtStartup,
+            generation,
+          ),
+        );
+      }
+      return _rejectAccountDirectory(
+        read,
+        mayProveNew && _aliasStorage.canCompareRevocations
+            ? _revokedCount
+            : null,
+        generation,
+      );
+    }
+    final count = read.revokedCount;
+    if (read.independentlyRevoked) {
+      if (count != null && _allowAccountAliases) _revokedCount = count;
+      clear();
+      if (count != null && _allowAccountAliases) {
+        return DiagnosticDirectoryResult.accepted;
+      }
+    }
+    if (count == null || !read.isCurrent()) {
+      return DiagnosticDirectoryResult.unavailable;
+    }
+    final generation = _generation;
+    if (_loadStore != null && !_aliasRestoreComplete) {
+      return initialize().then(
+        (_) => _acceptAccountDirectory(read, count, generation),
+      );
+    }
+    return _acceptAccountDirectory(read, count, generation);
+  }
+
+  DiagnosticDirectoryResult _rejectAccountDirectory(
+    DiagnosticAccountDirectory read,
+    int? settledCount,
+    int generation,
+  ) {
+    if (_disposed || !read.loginIsCurrent()) {
+      return DiagnosticDirectoryResult.unavailable;
+    }
+    // A partial directory cannot initialize or advance the checkpoint. Its
+    // distinct positive rows can still prove an independent revoke if their
+    // lower bound exceeds the verified count for this same login.
+    final clearCurrentBoot =
+        read.independentlyRevoked ||
+        settledCount != null && read.independentPositiveRows > settledCount;
+    _isolateAccountHistory();
+    if (clearCurrentBoot && generation == _generation) clear();
+    return DiagnosticDirectoryResult.incompatible;
+  }
+
+  FutureOr<DiagnosticDirectoryResult> _acceptAccountDirectory(
+    DiagnosticAccountDirectory read,
+    int count,
+    int generation,
+  ) {
+    if (_disposed || !read.isCurrent()) {
+      return DiagnosticDirectoryResult.unavailable;
+    }
+    if (read.firstComparable &&
+        read.mayBindCheckpoint &&
+        !read.compareSavedCount &&
+        !_freshDiagnosticLogin) {
+      return _establishAccountHistory(read, count);
+    }
+    if (!_allowAccountAliases) return DiagnosticDirectoryResult.unavailable;
+
+    // Only a complete directory in the same continuous login can compare
+    // the stored scalar. The relay retains revoked IDs in that directory and
+    // never reuses them. Missing history must not be hidden by a union or max.
+    if (read.firstComparable &&
+        read.compareSavedCount &&
+        !_freshDiagnosticLogin &&
+        !_aliasStorage.canCompareRevocations) {
+      _isolateAccountHistory();
+      return DiagnosticDirectoryResult.incompatible;
+    }
+    final compare =
+        read.firstComparable &&
+        (read.compareSavedCount || _freshDiagnosticLogin);
+    final previousCount = _revokedCount ?? 0;
+    _freshDiagnosticLogin = false;
+    if (compare && count < previousCount) {
+      _isolateAccountHistory();
+      return DiagnosticDirectoryResult.incompatible;
+    }
+    _revokedCount = count;
+    if (compare && count > previousCount && generation == _generation) {
+      clear();
+    } else {
+      unawaited(_persistRevocationCheckpoint(count));
+    }
+    return DiagnosticDirectoryResult.accepted;
+  }
+
+  Future<DiagnosticDirectoryResult> _establishAccountHistory(
+    DiagnosticAccountDirectory read,
+    int count,
+  ) async {
+    // Older credential journals cannot vouch for the previous diagnostics.
+    // Adopt this complete official directory only after isolating that data
+    // and confirming a new checkpoint. This preserves current startup events.
+    _isolateAccountHistory();
+    final generation = _generation;
+    _revokedCount = count;
+    final confirmed = await _persistRevocationCheckpoint(
+      count,
+    ).timeout(const Duration(seconds: 2), onTimeout: () => false);
+    if (!confirmed ||
+        _disposed ||
+        generation != _generation ||
+        !read.isCurrent()) {
+      return DiagnosticDirectoryResult.unavailable;
+    }
+    _allowAccountAliases = true;
+    return DiagnosticDirectoryResult.established;
+  }
+
+  Future<bool> settleAccountRevocation(int count) {
+    if (_disposed || !_allowAccountAliases) return Future.value(false);
+    _revokedCount = count;
+    return _persistRevocationCheckpoint(count);
+  }
+
+  void _isolateAccountHistory() {
+    if (_isolatePreviousBoot && !_allowAccountAliases) return;
+    _isolatePreviousBoot = true;
+    _allowAccountAliases = false;
+    _freshDiagnosticLogin = false;
+    _revokedCount = 0;
+    _startupRevocations = null;
+    final hadRestoredEvents = _restoredEvents.isNotEmpty;
+    _events.removeWhere(_restoredEvents.contains);
+    _restoredEvents.clear();
+    final hadRestoredFailures = _sendFailures.discardRestored();
+    final groups = _aliases.groups.length;
+    _aliases.groups.removeWhere(
+      (group) => group.verified == null || group.verified!.login != null,
+    );
+    final now = _now().toUtc();
+    if (hadRestoredEvents ||
+        hadRestoredFailures ||
+        groups != _aliases.groups.length) {
+      _aliasesPruned(now);
+    }
+    _scheduleSendFailureExpiry(now);
+    if (_loadStore != null) {
+      final generation = _generation;
+      _queueStorageClear(
+        _aliasStorage.beginClear(
+          readRevokedCount: () => 0,
+          isCurrent: () => generation == _generation,
+        ),
+      );
+      unawaited(initialize());
+    }
+    _notifyAfterBuild();
     _scheduleSave();
   }
 
@@ -1589,9 +1824,55 @@ class AppDiagnostics extends ChangeNotifier {
   /// Account deletion intent retires diagnostics at dispatch. Its directory
   /// checkpoint is retired only when this installation's login actually ends.
   void resetRevocationCheckpoint() {
+    _checkpointResetEpoch++;
+    _latestClearFence = null;
     _revokedCount = 0;
+    _revocationCountReadAtStartup = null;
     _startupRevocations = null;
-    _persistRevocationCheckpoint(0);
+    unawaited(_persistRevocationCheckpoint(0));
+  }
+
+  /// Bound only after the accepted login's secure fence is read back. The
+  /// login is already usable while this diagnostic-only work is in flight.
+  Future<bool> clearForAcceptedLogin({
+    required bool allowAccountAliases,
+  }) async {
+    if (_disposed) return false;
+    _acceptedDiagnosticLogin = true;
+    resetRevocationCheckpoint();
+    final epoch = _checkpointResetEpoch;
+    _allowAccountAliases = allowAccountAliases;
+    _freshDiagnosticLogin = allowAccountAliases;
+    clear();
+    _isolatePreviousBoot = false;
+    if (_aliasStorage._secrets == null) return false;
+    var expired = false;
+    bool sameLogin() =>
+        !_disposed &&
+        !expired &&
+        _checkpointResetEpoch == epoch &&
+        _allowAccountAliases;
+    Future<bool> confirm() async {
+      while (sameLogin()) {
+        final fence = _latestClearFence;
+        if (fence == null) return false;
+        final confirmed = await fence;
+        // An independent revoke may supersede the original clear while
+        // the newly accepted login is still on the same local scope.
+        if (identical(fence, _latestClearFence)) {
+          return confirmed && sameLogin();
+        }
+      }
+      return false;
+    }
+
+    return confirm().timeout(
+      const Duration(seconds: 2),
+      onTimeout: () {
+        expired = true;
+        return false;
+      },
+    );
   }
 
   /// Clears diagnostics and prevents correlating identifiers across scopes.
@@ -1601,6 +1882,7 @@ class AppDiagnostics extends ChangeNotifier {
     _pairingGeneration++;
     _exportEpoch++;
     _events.clear();
+    _restoredEvents.clear();
     _sendFailures.clear();
     _sendFailureExpiry?.cancel();
     _sendFailureExpiry = null;
@@ -1617,12 +1899,12 @@ class AppDiagnostics extends ChangeNotifier {
     _clearFailed = false;
     if (_loadStore != null) {
       final generation = _generation;
-      _queueStorageClear(
-        _aliasStorage.beginClear(
-          readRevokedCount: () => _revokedCount,
-          isCurrent: () => generation == _generation,
-        ),
+      final fence = _aliasStorage.beginClear(
+        readRevokedCount: () => _revokedCount,
+        isCurrent: () => generation == _generation,
       );
+      _latestClearFence = fence;
+      _queueStorageClear(fence);
     }
     if (_pendingStorageClear != null && _store == null) {
       if (_aliasRestoreComplete) {
@@ -1648,6 +1930,7 @@ class AppDiagnostics extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _events.clear();
+    _restoredEvents.clear();
     _sendFailures.clear();
     _sendFailureExpiry?.cancel();
     _aliasExpiry?.cancel();
@@ -1764,6 +2047,10 @@ class AppDiagnostics extends ChangeNotifier {
 final appDiagnostics = AppDiagnostics(
   loadStore: SharedPreferences.getInstance,
   secretStore: const PlatformSecretStore(),
+  loadDiagnosticLogin: () => AccountRepository.readDiagnosticLoginContinuity(
+    const PlatformSecretStore(),
+    AppConfig.environment(),
+  ),
 );
 
 // The process owns the global instance, including before the widget tree exists.

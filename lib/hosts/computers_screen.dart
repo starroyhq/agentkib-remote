@@ -21,6 +21,7 @@ import '../ui/group.dart';
 import '../ui/settings_row.dart';
 import '../ui/sheets.dart';
 import '../ui/tokens.dart';
+import '../ui/toast.dart';
 import 'host_repository.dart';
 import 'connection_flow.dart';
 
@@ -341,6 +342,15 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                                                     .clearComputerSnapshot(address);
                                               }
                                               if (mounted && identity.valid) {
+                                                if (result != null &&
+                                                    account
+                                                        .diagnosticRevocationUnconfirmed &&
+                                                    context.mounted) {
+                                                  showAppToast(
+                                                    context,
+                                                    s.diagnosticClearIncomplete,
+                                                  );
+                                                }
                                                 await _refresh();
                                               }
                                             },
