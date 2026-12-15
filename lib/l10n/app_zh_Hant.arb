@@ -337,6 +337,8 @@
   "diagnosticAliasHint": "同一次配對的電腦記錄最多關聯 24 小時。每份預覽和匯出重新編號，記錄時間仍可比對。",
   "diagnosticClearing": "正在清空診斷…",
   "diagnosticClearIncomplete": "清空未完成",
+  "computerRevokedDiagnosticsUnconfirmed": "電腦已撤銷 · 本機診斷清空待確認",
+  "accountComputersReadFailed": "暫時讀不到電腦清單",
   "diagnosticRetryClear": "重試清空",
   "diagnosticPreviewExpired": "預覽已失效",
   "exportDiagnostics": "匯出診斷",

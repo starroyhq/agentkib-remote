@@ -337,6 +337,8 @@
   "diagnosticAliasHint": "同一次配对的电脑记录最多关联 24 小时。每份预览和导出重新编号，记录时间仍可比对。",
   "diagnosticClearing": "正在清空诊断…",
   "diagnosticClearIncomplete": "清空未完成",
+  "computerRevokedDiagnosticsUnconfirmed": "电脑已撤销 · 本机诊断清空待确认",
+  "accountComputersReadFailed": "暂时读不到电脑列表",
   "diagnosticRetryClear": "重试清空",
   "diagnosticPreviewExpired": "预览已失效",
   "exportDiagnostics": "导出诊断",

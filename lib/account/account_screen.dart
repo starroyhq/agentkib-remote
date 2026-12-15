@@ -74,6 +74,40 @@ Future<bool> verifyAccount(
   return verified && scope.valid;
 }
 
+Future<void> revokeVerifiedAccountComputer(
+  BuildContext context,
+  AccountIdentity identity,
+  HostRepository host,
+  AccountDevice device,
+) async {
+  final account = identity.repository;
+  final result = await perform(context, () => account.revokeDevice(device.id));
+  if (result == null || !identity.valid) return;
+  if (result['revoked'] == true && context.mounted) {
+    final s = context.strings;
+    final localUnconfirmed = account.diagnosticRevocationUnconfirmed;
+    showAppToast(
+      context,
+      localUnconfirmed
+          ? s.computerRevokedDiagnosticsUnconfirmed
+          : s.eventDeviceRevoked,
+      icon: localUnconfirmed
+          ? Icons.warning_amber_rounded
+          : Icons.check_circle_outline,
+      success: !localUnconfirmed,
+    );
+  }
+  if (device.connectionUri case final uri?) {
+    await host.clearComputerSnapshot(uri.origin);
+  }
+}
+
+String accountComputerDirectoryError(BuildContext context, Object error) {
+  final s = context.strings;
+  final message = s.errorText(error);
+  return message == s.requestFailed ? s.accountComputersReadFailed : message;
+}
+
 /// The "Me" tab: the signed-in account, the paired computers and their
 /// relay usage, with a page for app settings.
 class AccountScreen extends ConsumerStatefulWidget {
@@ -113,7 +147,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
   /// Removes an account computer, after confirming and verifying the
   /// account. Disconnects when it is the current computer.
   Future<void> _revoke(AccountDevice device, AccountIdentity identity) async {
-    final s = context.strings, account = ref.read(accountProvider);
+    final s = context.strings, account = identity.repository;
     if (!await confirmAction(context, s.revoke, device.id, destructive: true) ||
         !mounted ||
         !identity.valid ||
@@ -122,19 +156,13 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
         !identity.valid) {
       return;
     }
-    final host = ref.read(hostProvider);
-    final result = await perform(
+    await revokeVerifiedAccountComputer(
       context,
-      () => account.revokeDevice(device.id),
+      identity,
+      ref.read(hostProvider),
+      device,
     );
-    final address = device.connectionUri?.origin;
-    if (result != null && identity.valid && address != null) {
-      await host.clearComputerSnapshot(address);
-    }
     if (mounted && identity.valid) {
-      if (result != null && account.diagnosticRevocationUnconfirmed) {
-        showAppToast(context, s.diagnosticClearIncomplete);
-      }
       setState(() {
         _devices = account.devices();
       });
@@ -699,7 +727,12 @@ class _ComputersSection extends StatelessWidget {
                   in account.hasDeviceDirectory
                       ? account.cachedDevices
                       : snapshot.data ?? const <AccountDevice>[])
-                if (!known.contains(device.connectionUri?.origin)) device,
+                if (!known.contains(device.connectionUri?.origin))
+                  (
+                    device,
+                    device.revoked ||
+                        account.isDeviceRevocationConfirmed(device.id),
+                  ),
             ];
             final connection = computerConnection(host);
             final access = host.access;
@@ -749,22 +782,22 @@ class _ComputersSection extends StatelessWidget {
                       ? null
                       : () => onConnect(saved.address, name: saved.name),
                 ),
-              for (final device in accountDevices)
+              for (final (device, revoked) in accountDevices)
                 ComputerRow(
                   name: s.accountDeviceName(device),
-                  icon: device.revoked
+                  icon: revoked
                       ? Icons.desktop_access_disabled_outlined
                       : Icons.laptop_mac_outlined,
-                  tone: !device.revoked && device.online
+                  tone: !revoked && device.online
                       ? StatusTone.completed
                       : StatusTone.neutral,
-                  state: device.revoked
+                  state: revoked
                       ? s.revoked
                       : device.online
                       ? s.online
                       : s.offline,
                   detail: displayTime(context, device.lastSeenAt),
-                  trailing: device.revoked || onRevoke == null
+                  trailing: revoked || onRevoke == null
                       ? null
                       : Builder(
                           builder: (anchor) => IconButton(
@@ -821,10 +854,7 @@ class _ComputersSection extends StatelessWidget {
                             },
                           ),
                         ),
-                  onTap:
-                      device.revoked ||
-                          device.connectionUri == null ||
-                          host.busy
+                  onTap: revoked || device.connectionUri == null || host.busy
                       ? null
                       : () => onConnect(
                           device.connectionUri.toString(),
@@ -848,7 +878,14 @@ class _ComputersSection extends StatelessWidget {
                         ]
                       : rows,
                 ),
-                if (snapshot.hasError) ErrorNotice(snapshot.error!),
+                if (snapshot.hasError)
+                  ErrorNotice(
+                    snapshot.error!,
+                    message: accountComputerDirectoryError(
+                      context,
+                      snapshot.error!,
+                    ),
+                  ),
               ],
             );
           },

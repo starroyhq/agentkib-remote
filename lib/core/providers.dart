@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../account/account_repository.dart';
 import 'config.dart';
+import 'diagnostics.dart';
 import 'secret_store.dart';
 import 'preferences.dart';
 import 'development_transport.dart';
@@ -16,6 +17,7 @@ final accountProvider = ChangeNotifierProvider((ref) {
     config: config,
     store: ref.watch(secretStoreProvider),
     client: createDevelopmentHttpClient(development: config.development),
+    retireDiagnostics: ref.read(diagnosticsProvider).retireAccountDiagnostics,
   );
   unawaited(repository.initialize());
   return repository;

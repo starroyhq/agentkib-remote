@@ -638,6 +638,8 @@
   "diagnosticAliasHint": "Computer records from the same pairing can be linked for up to 24 hours. Each preview and export uses new numbers. Timestamps can still be compared.",
   "diagnosticClearing": "Clearing diagnostics…",
   "diagnosticClearIncomplete": "Clearing incomplete",
+  "computerRevokedDiagnosticsUnconfirmed": "Computer revoked · Local diagnostics clearing unconfirmed",
+  "accountComputersReadFailed": "Could not load computers",
   "diagnosticRetryClear": "Retry clearing",
   "diagnosticPreviewExpired": "Preview expired",
   "exportDiagnostics": "Export diagnostics",

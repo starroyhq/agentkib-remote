@@ -38,9 +38,10 @@ final _config = AppConfig(
 );
 
 class _Relay {
-  _Relay(this.refreshStatus);
+  _Relay(this.refreshStatus, {this.initialDirectoryStatus = 200});
 
   final int refreshStatus;
+  final int initialDirectoryStatus;
   final writes = <String>[];
   final automaticReadMayReturn = Completer<void>();
   int signIns = 0;
@@ -83,7 +84,7 @@ class _Relay {
             _device(_other),
             _device(_independent, revoked: independentRevoked),
           ],
-        });
+        }, revoked || restarted ? 200 : initialDirectoryStatus);
       case ('DELETE', '/v1/account/devices/$_target'):
         writes.add('revoke');
         revoked = true;
@@ -201,6 +202,100 @@ Future<void> _revoke(
 
 void main() {
   for (final computers in [false, true]) {
+    for (final (hasBaseline, failedLocal) in [
+      (true, false),
+      (true, true),
+      (false, false),
+      (false, true),
+    ]) {
+      testWidgets(
+        '${computers ? 'Computers' : 'Account'} reports the confirmed revoke '
+        'when refresh fails (baseline: $hasBaseline, local write failed: $failedLocal)',
+        (tester) async {
+          tester.view.physicalSize = const Size(390, 844);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+          SharedPreferences.setMockInitialValues({});
+          final relay = _Relay(
+            503,
+            initialDirectoryStatus: hasBaseline ? 200 : 206,
+          );
+          final storage = fixture.MemorySecretStore();
+          final first = (await tester.runAsync(() => _boot(relay, storage)))!;
+          var blockedWrites = 0;
+          if (failedLocal) {
+            storage.onWrite = (key, value) async {
+              if (key != _table) return;
+              final reject = hasBaseline
+                  ? (jsonDecode(value) as Json)['revokedCount'] == 1
+                  : relay.writes.contains('reauth');
+              if (!reject) return;
+              blockedWrites++;
+              throw StateError('synthetic diagnostic storage unavailable');
+            };
+          }
+          try {
+            await tester.pumpWidget(
+              UncontrolledProviderScope(
+                container: first.container,
+                child: const AgentKibApp(),
+              ),
+            );
+            await tester.pumpAndSettle();
+            expect(first.account.diagnosticCheckpointBound, hasBaseline);
+            await _revoke(tester, relay, computers: computers);
+            expect(blockedWrites, failedLocal ? greaterThan(0) : 0);
+            const warning =
+                'Computer revoked · Local diagnostics clearing unconfirmed';
+            expect(
+              find.text(warning),
+              failedLocal ? findsOneWidget : findsNothing,
+            );
+            expect(
+              find.text('Computer revoked'),
+              failedLocal ? findsNothing : findsOneWidget,
+            );
+            expect(
+              find.byIcon(Icons.warning_amber_rounded),
+              failedLocal ? findsOneWidget : findsNothing,
+            );
+            expect(
+              find.byIcon(Icons.check_circle_outline),
+              failedLocal ? findsNothing : findsOneWidget,
+            );
+            expect(find.text('Action not completed'), findsNothing);
+            final directoryError = find.text('Could not load computers');
+            expect(directoryError, findsOneWidget);
+            if (computers) {
+              final directoryRetry = find.byKey(
+                const ValueKey('error-refresh'),
+              );
+              expect(directoryRetry, findsOneWidget);
+              final reads = relay.automaticReads;
+              await tester.ensureVisible(directoryRetry);
+              await tester.tap(directoryRetry);
+              await tester.pumpAndSettle();
+              expect(relay.automaticReads, reads + 1);
+              expect(directoryError, findsOneWidget);
+            } else {
+              final target = find.text('Computer ${_target.substring(0, 8)}');
+              final row = tester.widget<ComputerRow>(
+                find.ancestor(of: target, matching: find.byType(ComputerRow)),
+              );
+              expect(row.state, 'Revoked');
+              expect(row.trailing, isNull);
+              expect(row.onTap, isNull);
+            }
+            expect(relay.writes, ['reauth', 'revoke']);
+          } finally {
+            await tester.pumpWidget(const SizedBox.shrink());
+            first.container.dispose();
+            first.log.dispose();
+          }
+        },
+      );
+    }
     for (final (refreshStatus, independentRevoked) in [
       (200, false),
       (503, false),

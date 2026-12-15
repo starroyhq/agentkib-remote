@@ -409,8 +409,15 @@ class AppDiagnostics extends ChangeNotifier {
   Future<bool>? _latestClearFence;
   int _checkpointResetEpoch = 0;
   int? _revokedCount;
-  int? _revocationCountReadAtStartup;
   ({int firstCount, int latestCount, int generation})? _startupRevocations;
+  ({
+    DiagnosticAccountDirectory read,
+    int generation,
+    Completer<DiagnosticDirectoryResult> result,
+  })?
+  _startupAccountDirectory;
+  ({int count, int generation, bool Function() loginIsCurrent})?
+  _startupAccountPositives;
   Timer? _sendFailureExpiry, _aliasExpiry, _clearWarning;
   DateTime? _aliasExpiryAt, _lastAliasTime;
   Stopwatch? _clearWait;
@@ -419,7 +426,6 @@ class AppDiagnostics extends ChangeNotifier {
   bool _allowAccountAliases = true;
   bool _freshDiagnosticLogin = false;
   bool _isolatePreviousBoot = false;
-  bool _skipImportForIncompleteDirectory = false;
   bool _acceptedDiagnosticLogin = false;
   bool _clearInProgress = false;
   bool _clearFailed = false;
@@ -852,9 +858,6 @@ class AppDiagnostics extends ChangeNotifier {
       final store = await load();
       await _aliasStorage.read(store);
       if (_disposed) return;
-      if (_aliasStorage.canCompareRevocations) {
-        _revocationCountReadAtStartup = _aliasStorage.revokedCount;
-      }
       _store = store;
       final isolateOldLogin =
           !_acceptedDiagnosticLogin &&
@@ -868,6 +871,7 @@ class AppDiagnostics extends ChangeNotifier {
       } else {
         _resolveStartupRevocations();
       }
+      _settleStartupAccountDirectory();
       if (!_isolatePreviousBoot &&
           _generation == 0 &&
           _aliasStorage.aliases == _DiagnosticAliasTable.tombstone) {
@@ -875,7 +879,6 @@ class AppDiagnostics extends ChangeNotifier {
         // its stored logs without retiring the events collected on this boot.
         _queueStorageClear(Future.value(true));
       } else if (!_isolatePreviousBoot &&
-          !_skipImportForIncompleteDirectory &&
           _generation == 0 &&
           _aliasStorage.logsAccessible) {
         final stored = _readStoredEvents(store, _storageKey, _maxStoredLength);
@@ -926,6 +929,7 @@ class AppDiagnostics extends ChangeNotifier {
       // A missing store or damaged diagnostic file cannot block startup.
       if (_allowAccountAliases) _resolveStartupRevocations();
       _aliasRestoreComplete = true;
+      _settleStartupAccountDirectory();
       if (_clearInProgress) {
         _stopClearWarning();
         _clearInProgress = false;
@@ -998,34 +1002,87 @@ class AppDiagnostics extends ChangeNotifier {
     DiagnosticAccountDirectory read,
   ) {
     if (_disposed) return DiagnosticDirectoryResult.unavailable;
-    if (read.incompatible) {
-      final mayProveNew =
-          read.firstComparable &&
+    final generation = _generation;
+    if (_loadStore != null &&
+        !_aliasRestoreComplete &&
+        !read.independentlyRevoked) {
+      // Apply admitted evidence before exposing any old records to callers of
+      // initialize. Keep positive evidence even if a later read downgrades
+      // the count. A repeated observation must not retire a newer clear.
+      final positives = _startupAccountPositives;
+      if (read.firstComparable &&
           read.compareSavedCount &&
-          read.independentPositiveRows > 0;
-      final generation = _generation;
-      if (mayProveNew &&
-          !read.independentlyRevoked &&
-          _loadStore != null &&
-          !_aliasRestoreComplete) {
-        _skipImportForIncompleteDirectory = true;
-        return initialize().then(
-          (_) => _rejectAccountDirectory(
-            read,
-            _acceptedDiagnosticLogin
-                ? _revokedCount
-                : _revocationCountReadAtStartup,
-            generation,
-          ),
+          read.independentPositiveRows > 0 &&
+          (positives == null ||
+              !positives.loginIsCurrent() ||
+              read.independentPositiveRows > positives.count)) {
+        _startupAccountPositives = (
+          count: read.independentPositiveRows,
+          generation: generation,
+          loginIsCurrent: read.loginIsCurrent,
         );
       }
-      return _rejectAccountDirectory(
-        read,
-        mayProveNew && _aliasStorage.canCompareRevocations
-            ? _revokedCount
-            : null,
-        generation,
+      _startupAccountDirectory?.result.complete(
+        DiagnosticDirectoryResult.unavailable,
       );
+      final result = Completer<DiagnosticDirectoryResult>();
+      _startupAccountDirectory = (
+        read: read,
+        generation: generation,
+        result: result,
+      );
+      unawaited(initialize());
+      return result.future;
+    }
+    return _reconcileAccountDirectory(read, generation);
+  }
+
+  void _settleStartupAccountDirectory() {
+    final pending = _startupAccountDirectory;
+    if (pending == null) return;
+    final positives = _startupAccountPositives;
+    _startupAccountDirectory = null;
+    _startupAccountPositives = null;
+    // The partial lower bound is solely a proof to retire records. It is
+    // never used to establish or advance a comparable checkpoint.
+    final provesNew =
+        positives != null &&
+        positives.loginIsCurrent() &&
+        positives.generation == _generation &&
+        _aliasStorage.canCompareRevocations &&
+        positives.count > _aliasStorage.revokedCount;
+    pending.result.complete(
+      _reconcileAccountDirectory(
+        pending.read,
+        pending.generation,
+        startupShowsNewRevocation: provesNew,
+      ),
+    );
+  }
+
+  FutureOr<DiagnosticDirectoryResult> _reconcileAccountDirectory(
+    DiagnosticAccountDirectory read,
+    int generation, {
+    bool? startupShowsNewRevocation,
+  }) {
+    if (_disposed || !read.loginIsCurrent()) {
+      return DiagnosticDirectoryResult.unavailable;
+    }
+    if (read.incompatible) {
+      final settledCount =
+          read.firstComparable &&
+              read.compareSavedCount &&
+              _aliasStorage.canCompareRevocations
+          ? _revokedCount
+          : null;
+      final clearCurrentBoot =
+          read.independentlyRevoked ||
+          (startupShowsNewRevocation ??
+              (settledCount != null &&
+                  read.independentPositiveRows > settledCount));
+      _isolateAccountHistory();
+      if (clearCurrentBoot && generation == _generation) clear();
+      return DiagnosticDirectoryResult.incompatible;
     }
     final count = read.revokedCount;
     if (read.independentlyRevoked) {
@@ -1038,39 +1095,20 @@ class AppDiagnostics extends ChangeNotifier {
     if (count == null || !read.isCurrent()) {
       return DiagnosticDirectoryResult.unavailable;
     }
-    final generation = _generation;
-    if (_loadStore != null && !_aliasRestoreComplete) {
-      return initialize().then(
-        (_) => _acceptAccountDirectory(read, count, generation),
-      );
-    }
-    return _acceptAccountDirectory(read, count, generation);
-  }
-
-  DiagnosticDirectoryResult _rejectAccountDirectory(
-    DiagnosticAccountDirectory read,
-    int? settledCount,
-    int generation,
-  ) {
-    if (_disposed || !read.loginIsCurrent()) {
-      return DiagnosticDirectoryResult.unavailable;
-    }
-    // A partial directory cannot initialize or advance the checkpoint. Its
-    // distinct positive rows can still prove an independent revoke if their
-    // lower bound exceeds the verified count for this same login.
-    final clearCurrentBoot =
-        read.independentlyRevoked ||
-        settledCount != null && read.independentPositiveRows > settledCount;
-    _isolateAccountHistory();
-    if (clearCurrentBoot && generation == _generation) clear();
-    return DiagnosticDirectoryResult.incompatible;
+    return _acceptAccountDirectory(
+      read,
+      count,
+      generation,
+      startupShowsNewRevocation: startupShowsNewRevocation,
+    );
   }
 
   FutureOr<DiagnosticDirectoryResult> _acceptAccountDirectory(
     DiagnosticAccountDirectory read,
     int count,
-    int generation,
-  ) {
+    int generation, {
+    bool? startupShowsNewRevocation,
+  }) {
     if (_disposed || !read.isCurrent()) {
       return DiagnosticDirectoryResult.unavailable;
     }
@@ -1102,7 +1140,11 @@ class AppDiagnostics extends ChangeNotifier {
       return DiagnosticDirectoryResult.incompatible;
     }
     _revokedCount = count;
-    if (compare && count > previousCount && generation == _generation) {
+    final newlyRevoked =
+        read.compareSavedCount && startupShowsNewRevocation != null
+        ? startupShowsNewRevocation
+        : count > previousCount;
+    if (compare && newlyRevoked && generation == _generation) {
       clear();
     } else {
       unawaited(_persistRevocationCheckpoint(count));
@@ -1829,9 +1871,25 @@ class AppDiagnostics extends ChangeNotifier {
     _checkpointResetEpoch++;
     _latestClearFence = null;
     _revokedCount = 0;
-    _revocationCountReadAtStartup = null;
     _startupRevocations = null;
     unawaited(_persistRevocationCheckpoint(0));
+  }
+
+  Future<bool> retireAccountDiagnostics(DiagnosticRetirement retirement) {
+    if (_disposed) return Future.value(false);
+    switch (retirement) {
+      case DiagnosticRetirement.dispatch:
+        clear();
+      case DiagnosticRetirement.endedLogin:
+        final fence = _latestClearFence;
+        resetRevocationCheckpoint();
+        return fence ?? Future.value(_loadStore == null);
+      case DiagnosticRetirement.recoverEndedLogin:
+        // The marker resumes an earlier retirement. Keep this boot's events
+        // while invalidating the store from the previous login.
+        _isolateAccountHistory();
+    }
+    return _latestClearFence ?? Future.value(_loadStore == null);
   }
 
   /// Bound only after the accepted login's secure fence is read back. The
@@ -1905,7 +1963,6 @@ class AppDiagnostics extends ChangeNotifier {
         readRevokedCount: () => _revokedCount,
         isCurrent: () => generation == _generation,
       );
-      _latestClearFence = fence;
       _queueStorageClear(fence);
     }
     if (_pendingStorageClear != null && _store == null) {
@@ -1920,6 +1977,7 @@ class AppDiagnostics extends ChangeNotifier {
   }
 
   void _queueStorageClear(Future<bool> fence) {
+    _latestClearFence = fence;
     _pendingStorageClear = fence;
     _clearInProgress = true;
     _stopClearWarning();
@@ -1931,6 +1989,7 @@ class AppDiagnostics extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _settleStartupAccountDirectory();
     _events.clear();
     _restoredEvents.clear();
     _sendFailures.clear();

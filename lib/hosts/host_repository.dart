@@ -3334,22 +3334,19 @@ final hostProvider = ChangeNotifierProvider((ref) {
               if (confirmed) await account.bindDiagnosticCheckpoint(generation);
             }),
       );
-    } else {
-      repository.diagnostics.clear();
     }
   });
   final diagnosticRevocations = account.diagnosticDeviceRevocations.listen((
     observation,
   ) {
-    if (observation == null) {
-      repository.diagnostics.clear();
-    } else {
+    if (observation != null) {
       repository.diagnostics.observeRevocations(observation);
     }
   });
   account.setDiagnosticRevocationHandlers(
     observeDirectory: repository.diagnostics.reconcileAccountDirectory,
     settle: repository.diagnostics.settleAccountRevocation,
+    retireDiagnostics: repository.diagnostics.retireAccountDiagnostics,
   );
   void accountChanged() {
     if (account.profile == null || adopted == account.identityGeneration) {
@@ -3370,7 +3367,6 @@ final hostProvider = ChangeNotifierProvider((ref) {
   }
 
   final endings = account.loginEndings.listen((definite) {
-    repository.diagnostics.resetRevocationCheckpoint();
     unawaited(
       repository
           .endLogin(definite: definite, clearDiagnostics: false)
