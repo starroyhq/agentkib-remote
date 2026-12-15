@@ -3,13 +3,10 @@ part of 'diagnostics.dart';
 enum _DiagnosticLoginOutcome { pending, ended, continued }
 
 class _DiagnosticLoginRetirement {
-  _DiagnosticLoginRetirement({this.recovering = false})
-    : outcome = recovering
-          ? _DiagnosticLoginOutcome.ended
-          : _DiagnosticLoginOutcome.pending;
+  _DiagnosticLoginRetirement({this.recovering = false});
 
   final bool recovering;
-  _DiagnosticLoginOutcome outcome;
+  _DiagnosticLoginOutcome outcome = _DiagnosticLoginOutcome.pending;
   Future<bool> Function()? releaseMarker;
   bool isolated = false;
   bool physicallyCleared = false;
@@ -18,6 +15,7 @@ class _DiagnosticLoginRetirement {
   bool releaseInFlight = false;
   bool releaseFailed = false;
   bool retryRelease = false;
+  bool localProofFailed = false;
 
   bool get complete =>
       physicallyCleared &&
@@ -26,6 +24,31 @@ class _DiagnosticLoginRetirement {
         _DiagnosticLoginOutcome.ended => markerReleased,
         _DiagnosticLoginOutcome.continued => true,
       };
+}
+
+class _DiagnosticStartupLogin {
+  DiagnosticStoredLogin? evidence;
+  Future<DiagnosticStoredLogin> Function()? retry;
+  bool reading = false;
+  bool closed = false;
+}
+
+extension DiagnosticLoginRecovery on AppDiagnostics {
+  /// Connects the local confirmation step to the account's credential lane.
+  VoidCallback attachDiagnosticLoginReader(
+    Future<DiagnosticStoredLogin> Function() read,
+  ) {
+    _startupLogin.retry = read;
+    return () {
+      if (identical(_startupLogin.retry, read)) {
+        _startupLogin.retry = null;
+      }
+    };
+  }
+
+  void observeAccountStoredLogin(DiagnosticStoredLogin evidence) {
+    _observeStartupLogin(evidence);
+  }
 }
 
 extension _DiagnosticRetirementFlow on AppDiagnostics {
@@ -64,6 +87,9 @@ extension _DiagnosticRetirementFlow on AppDiagnostics {
         final retirement = _loginRetirement;
         if (retirement != null && retirement.recovering) {
           retirement.releaseMarker ??= releaseLogin;
+          if (retirement.releaseMarker != null) {
+            retirement.localProofFailed = false;
+          }
           _isolateAccountHistory();
           _reconcileRetirement(retirement);
         }
@@ -83,17 +109,66 @@ extension _DiagnosticRetirementFlow on AppDiagnostics {
     return retirement;
   }
 
-  // An exact on-disk marker is a login obligation even if diagnostics starts
-  // before the account repository. Hold saves until the owner can release it.
+  // Passive diagnostics discovery and the account's credential lane publish
+  // to the same startup gate. A failed read cannot replace a known result.
+  DiagnosticStoredLogin? _observeStartupLogin(DiagnosticStoredLogin? status) {
+    final startup = _startupLogin;
+    if (_disposed || _acceptedDiagnosticLogin) return null;
+    if (status == null || startup.closed) return startup.evidence;
+    if (status == DiagnosticStoredLogin.retired) {
+      _observeStoredRetiredLogin();
+    } else if (status == DiagnosticStoredLogin.unreadable) {
+      final previous = startup.evidence;
+      if (previous == null || previous == DiagnosticStoredLogin.unreadable) {
+        startup.evidence = status;
+        final retirement = _loginRetirement ??= _DiagnosticLoginRetirement(
+          recovering: true,
+        );
+        if (retirement.recovering) {
+          retirement.localProofFailed = true;
+          _reconcileRetirement(retirement);
+        }
+      } else if (previous == DiagnosticStoredLogin.retired) {
+        final retirement = _loginRetirement;
+        if (retirement != null &&
+            retirement.recovering &&
+            retirement.releaseMarker == null) {
+          retirement.localProofFailed = true;
+          _reconcileRetirement(retirement);
+        }
+      }
+    } else if (startup.evidence != DiagnosticStoredLogin.retired) {
+      startup.evidence = status;
+      final retirement = _loginRetirement;
+      if (retirement != null &&
+          retirement.recovering &&
+          retirement.outcome == _DiagnosticLoginOutcome.pending) {
+        retirement.outcome = _DiagnosticLoginOutcome.continued;
+        retirement.localProofFailed = false;
+        // A definitive read can arrive before restoration starts clearing
+        // anything. Normal startup rules now decide whether to isolate.
+        if (_store == null && !_isolatePreviousBoot) {
+          retirement.physicallyCleared = true;
+        }
+        _reconcileRetirement(retirement);
+      }
+    }
+    return startup.evidence;
+  }
+
   void _observeStoredRetiredLogin() {
-    if (_disposed || _acceptedDiagnosticLogin) return;
+    if (_disposed || _acceptedDiagnosticLogin || _startupLogin.closed) return;
+    _startupLogin.evidence = DiagnosticStoredLogin.retired;
     final retirement = _loginRetirement ??= _DiagnosticLoginRetirement(
       recovering: true,
     );
+    if (!retirement.recovering) return;
+    retirement.outcome = _DiagnosticLoginOutcome.ended;
     _reconcileRetirement(retirement);
   }
 
   void _acceptRetiringLoginReplacement() {
+    _startupLogin.closed = true;
     _loginRetirement = null;
     // The accepted-login path immediately starts its own physical clear.
   }
@@ -139,8 +214,42 @@ extension _DiagnosticRetirementFlow on AppDiagnostics {
     retirement.retryRelease = retirement.releaseInFlight;
     _startRetirementWait();
     if (!retirement.physicallyCleared) _retryStorageClear();
+    if (retirement.recovering &&
+        !retirement.complete &&
+        retirement.releaseMarker == null &&
+        retirement.outcome != _DiagnosticLoginOutcome.continued) {
+      _retryStartupLogin(retirement);
+    }
     _reconcileRetirement(retirement);
     return true;
+  }
+
+  void _retryStartupLogin(_DiagnosticLoginRetirement retirement) {
+    final startup = _startupLogin;
+    if (startup.reading) return;
+    startup.reading = true;
+    retirement.localProofFailed = false;
+    final read = startup.retry ?? _storedDiagnosticLogin;
+    unawaited(
+      Future<DiagnosticStoredLogin?>.sync(read)
+          .timeout(
+            const Duration(seconds: 2),
+            onTimeout: () => DiagnosticStoredLogin.unreadable,
+          )
+          .onError((_, _) => DiagnosticStoredLogin.unreadable)
+          .then((status) {
+            startup.reading = false;
+            if (!_ownsRetirement(retirement)) return;
+            _observeStartupLogin(status ?? DiagnosticStoredLogin.unreadable);
+            // When the repository has not started yet, a passive read can
+            // find a marker but cannot acquire it or remove the credential.
+            if (retirement.outcome == _DiagnosticLoginOutcome.ended &&
+                retirement.releaseMarker == null) {
+              retirement.localProofFailed = true;
+            }
+            _reconcileRetirement(retirement);
+          }),
+    );
   }
 
   bool _ownsRetirement(_DiagnosticLoginRetirement retirement) =>
@@ -149,6 +258,12 @@ extension _DiagnosticRetirementFlow on AppDiagnostics {
   void _reconcileRetirement(_DiagnosticLoginRetirement retirement) {
     if (!_ownsRetirement(retirement)) return;
     if (retirement.complete) {
+      if (retirement.recovering) {
+        _startupLogin.closed = true;
+        if (retirement.outcome == _DiagnosticLoginOutcome.ended) {
+          _startupLogin.evidence = DiagnosticStoredLogin.signedOut;
+        }
+      }
       _loginRetirement = null;
       _stopClearWarning();
       _clearInProgress = false;
@@ -178,7 +293,9 @@ extension _DiagnosticRetirementFlow on AppDiagnostics {
         }),
       );
     }
-    if (retirement.storageFailed || retirement.releaseFailed) {
+    if (retirement.storageFailed ||
+        retirement.releaseFailed ||
+        retirement.localProofFailed) {
       _stopClearWarning();
       _clearInProgress = false;
       _clearFailed = true;

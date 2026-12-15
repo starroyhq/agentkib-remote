@@ -267,6 +267,220 @@ List<Object?> _exportedSendFailures(AppDiagnostics diagnostics) =>
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  for (final status in [200, 206]) {
+    test(
+      'a complete view after 206 still proves a new revoke ($status)',
+      () async {
+        final relay = _Server();
+        relay.nextDirectory = Future.value(
+          fixture.response(relay.directory, 206),
+        );
+        final (:account, :diagnostics, :server, host: _) = await _mountAccount(
+          retainedServer: relay,
+        );
+        expect(account.diagnosticCheckpointBound, isFalse);
+        await account.devices();
+        _recordSendFailure(diagnostics);
+        final old = diagnostics.captureExport();
+        server.nextDirectory = Future.value(
+          fixture.response({
+            'devices': [
+              _device(_deviceId),
+              _device(_thirdDeviceId, revoked: true),
+            ],
+          }, status),
+        );
+        await account.devices();
+        await pumpEventQueue();
+
+        expect(account.cachedDevices.last.revoked, isTrue);
+        expect(account.diagnosticCheckpointBound, isFalse);
+        expect(old.isCurrent(), isFalse);
+        expect(_exportedSendFailures(diagnostics), isEmpty);
+      },
+    );
+  }
+
+  test(
+    'a full view after 206 can recognize an already covered revoke',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final storage = fixture.MemorySecretStore();
+      final server = _Server()
+        ..directory = _coldDirectory(revokedWhileStopped: false);
+      await _mountAccount(retainedStorage: storage, retainedServer: server);
+      expect(_settledCount(storage), 1);
+      server.nextDirectory = Future.value(
+        fixture.response({
+          'devices': [_device(_otherDeviceId), _device(_thirdDeviceId)],
+        }, 206),
+      );
+      final mounted = await _mountAccount(
+        retainedStorage: storage,
+        retainedServer: server,
+        signIn: false,
+      );
+      expect(mounted.account.diagnosticCheckpointBound, isFalse);
+      server.nextDirectory = Future.value(
+        fixture.response({
+          'devices': [
+            _device(_otherDeviceId),
+            _device(_thirdDeviceId, revoked: true),
+          ],
+        }, 206),
+      );
+      _recordSendFailure(mounted.diagnostics);
+      await mounted.account.devices();
+      expect(_exportedSendFailures(mounted.diagnostics), isEmpty);
+
+      _recordSendFailure(mounted.diagnostics);
+      final fresh = mounted.diagnostics.captureExport();
+      server.directory = _coldDirectory(revokedWhileStopped: true);
+      await mounted.account.devices();
+      await pumpEventQueue();
+
+      expect(fresh.isCurrent(), isTrue);
+      expect(_exportedSendFailures(mounted.diagnostics), hasLength(1));
+      expect(_settledCount(storage), isNull);
+      expect(mounted.account.diagnosticCheckpointBound, isFalse);
+    },
+  );
+
+  for (final directoryFirst in [false, true]) {
+    test('refusal leaves the independent directory cut intact '
+        '(directory first=$directoryFirst)', () async {
+      SharedPreferences.setMockInitialValues({});
+      final storage = fixture.MemorySecretStore();
+      final (:account, :diagnostics, :server, host: _) = await _mountAccount(
+        retainedStorage: storage,
+      );
+      expect(
+        await account.reauthenticate(password: 'synthetic password'),
+        isTrue,
+      );
+      final refusal = expectLater(
+        account.revokeDevice(_deviceId),
+        throwsA(isA<AccountException>()),
+      );
+      expect(
+        await server.deleteDispatched.future,
+        '/v1/account/devices/$_deviceId',
+      );
+      _recordSendFailure(diagnostics);
+      final old = diagnostics.captureExport();
+
+      Future<void> refuse() async {
+        server.deleteReply.complete(
+          fixture.response({'error': 'refused'}, 403),
+        );
+        await refusal;
+      }
+
+      if (!directoryFirst) await refuse();
+      server.directory = _directory(revoked: true);
+      await account.devices();
+      diagnostics.recordLifecycle(_phase);
+      if (directoryFirst) await refuse();
+      await account.devices();
+      await pumpEventQueue();
+
+      expect(old.isCurrent(), isFalse);
+      expect(_exportedSendFailures(diagnostics), isEmpty);
+      expect(diagnostics.length, 1);
+      expect(_settledCount(storage), 1);
+    });
+  }
+
+  for (final failsWrite in [false, true]) {
+    test('directory-first revoke waits for durable count and can retry locally '
+        '(write fails=$failsWrite)', () async {
+      SharedPreferences.setMockInitialValues({});
+      final storage = fixture.MemorySecretStore();
+      final (:account, :diagnostics, :server, host: _) = await _mountAccount(
+        retainedStorage: storage,
+      );
+      expect(
+        await account.reauthenticate(password: 'synthetic password'),
+        isTrue,
+      );
+      var returned = false;
+      final revoking = account.revokeDevice(_deviceId).then((reply) {
+        returned = true;
+        return reply;
+      });
+      expect(
+        await server.deleteDispatched.future,
+        '/v1/account/devices/$_deviceId',
+      );
+      _recordSendFailure(diagnostics);
+      await pumpEventQueue();
+      expect(diagnostics.clearInProgress, isFalse);
+      final afterDispatch = diagnostics.captureExport();
+
+      final reached = Completer<void>(), releaseReadback = Completer<void>();
+      if (failsWrite) {
+        storage.onWrite = (key, value) async {
+          if (key == _tableKey &&
+              (jsonDecode(value) as Map)['revokedCount'] == 1) {
+            throw StateError('synthetic checkpoint failure');
+          }
+        };
+      } else {
+        storage.onRead = (key) async {
+          if (key == _tableKey &&
+              _settledCount(storage) == 1 &&
+              !reached.isCompleted) {
+            reached.complete();
+            await releaseReadback.future;
+          }
+          return storage.values[key];
+        };
+      }
+      server.directory = _directory(revoked: true);
+      await account.devices();
+      server.deleteReply.complete(fixture.response(_revokedReceipt));
+      if (!failsWrite) {
+        try {
+          await reached.future;
+          await pumpEventQueue();
+          expect(_settledCount(storage), 1);
+          expect(returned, isFalse, reason: 'readback is still pending');
+        } finally {
+          releaseReadback.complete();
+        }
+      }
+      expect(await revoking, _revokedReceipt);
+      expect(account.diagnosticRevocationUnconfirmed, failsWrite);
+
+      if (failsWrite) {
+        expect(_settledCount(storage), isNull);
+        expect(diagnostics.clearFailed, isTrue);
+        storage.onWrite = null;
+        // Local retry must preserve both the post-dispatch preview and the
+        // records that will be restored under the verified count.
+        diagnostics.clear();
+        await pumpEventQueue();
+        expect(diagnostics.clearFailed, isFalse);
+      }
+      expect(_settledCount(storage), 1);
+      expect(afterDispatch.isCurrent(), isTrue);
+
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.reload();
+      SharedPreferences.setMockInitialValues({
+        for (final key in prefs.getKeys()) key: ?prefs.get(key),
+      });
+      final cold = await _mountAccount(
+        retainedStorage: fixture.MemorySecretStore()
+          ..values.addAll(storage.values),
+        retainedServer: server,
+        signIn: false,
+      );
+      await pumpEventQueue();
+      expect(_exportedSendFailures(cold.diagnostics), hasLength(1));
+    });
+  }
+
   for (final independent in [false, true]) {
     test('a startup directory predating the receipt applies independent '
         'evidence at its own arrival (independent=$independent)', () async {

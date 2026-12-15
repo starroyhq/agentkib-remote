@@ -386,23 +386,39 @@ typedef DiagnosticExport = ({
   Duration? Function() timeUntilExpiry,
 });
 
-/// Available only from access verified on the connection that owns the event.
+typedef _RevocationCheckpoint = ({
+  int generation,
+  int count,
+  Future<bool> confirmation,
+});
+
+class _DiagnosticPairingProof {
+  _DiagnosticPairingProof(this.identity, this.position);
+
+  final _DiagnosticPairingIdentity identity;
+  final int position;
+  bool active = true;
+}
+
+/// Eligibility belongs to the position where the caller obtained this scope.
+/// A captured operation and the proof that permits alias grouping can have
+/// different positions.
 class DiagnosticComputerScope {
   DiagnosticComputerScope._(
     this._owner,
     this._client,
     this._origin,
-    this._identity,
-    this._generation,
+    this._proof,
+    this._position,
     this._pairingFence,
   );
 
   final AppDiagnostics _owner;
   final AgentKibClient _client;
   final String _origin;
-  final _DiagnosticPairingIdentity? _identity;
-  final int _generation, _pairingFence;
-  bool _active = true;
+  final _DiagnosticPairingProof? _proof;
+  _DiagnosticPairingIdentity? get _identity => _proof?.identity;
+  final int _position, _pairingFence;
 }
 
 /// Diagnostic writes accept typed fields only. Exception messages, stack traces,
@@ -436,7 +452,7 @@ class AppDiagnostics extends ChangeNotifier {
   final _DiagnosticAliasStorage _aliasStorage;
   _DiagnosticAliasTable _aliases = _DiagnosticAliasTable();
   var _computerScopes = Expando<DiagnosticComputerScope>();
-  final _confirmedComputers = <String, _DiagnosticPairingIdentity>{};
+  final _confirmedComputers = <String, _DiagnosticPairingProof>{};
   final _pairingFences = <String, int>{};
   final _processComputers = <String, String>{};
   final _attemptComputers = <String, String>{};
@@ -448,8 +464,10 @@ class AppDiagnostics extends ChangeNotifier {
   int _clearedThrough = -1;
   int? _frozenThrough;
   DiagnosticDirectoryFact? _rejectedComparison;
+  _RevocationCheckpoint? _revocationCheckpoint;
+  bool _revocationCheckpointNeedsRetry = false;
+  Future<bool>? _retryingRevocationCheckpoint;
   Future<bool>? _bindingCheckpoint;
-  int? _bindingCount;
   final _sendFailures = _DiagnosticSendFailures();
   List<int> _salt = _newSalt();
   SharedPreferences? _store;
@@ -457,6 +475,7 @@ class AppDiagnostics extends ChangeNotifier {
   Future<bool>? _pendingStorageClear;
   Future<bool>? _latestClearFence;
   _DiagnosticLoginRetirement? _loginRetirement;
+  final _startupLogin = _DiagnosticStartupLogin();
   int _checkpointResetEpoch = 0;
   int? _revokedCount;
   ({int firstCount, int latestCount, int generation})? _startupRevocations;
@@ -487,7 +506,8 @@ class AppDiagnostics extends ChangeNotifier {
       _aliasStorage.mayContainAliases ||
       clearFailed;
   bool get clearInProgress => _clearInProgress && !_clearWaitExpired;
-  bool get clearFailed => _clearFailed || _clearWaitExpired;
+  bool get clearFailed =>
+      _clearFailed || _clearWaitExpired || _revocationCheckpointNeedsRetry;
   bool get _clearWaitExpired =>
       _clearInProgress &&
       (_clearWait?.elapsed ?? Duration.zero) >= _clearWarningDelay;
@@ -524,30 +544,32 @@ class AppDiagnostics extends ChangeNotifier {
   /// Holds the boundary of an operation even when access is unverified.
   DiagnosticComputerScope captureComputer(AgentKibClient client) {
     final origin = client.connection.baseUri.origin;
-    return computerScope(client) ??
-        DiagnosticComputerScope._(
-          this,
-          client,
-          origin,
-          null,
-          _generation,
-          _pairingFences[origin] ?? 0,
-        );
+    final proof = computerScope(client)?._proof;
+    return DiagnosticComputerScope._(
+      this,
+      client,
+      origin,
+      proof,
+      ++_position,
+      _pairingFences[origin] ?? 0,
+    );
   }
 
   bool _sameRecordingScope(DiagnosticComputerScope scope, String? origin) =>
       identical(scope._owner, this) &&
       scope._origin == origin &&
-      scope._generation == _generation &&
+      scope._position > _clearedThrough &&
       scope._pairingFence == (_pairingFences[origin] ?? 0);
 
   bool _ownsComputer(DiagnosticComputerScope scope) {
-    final identity = scope._identity;
-    return identity != null &&
-        scope._active &&
-        _sameRecordingScope(scope, identity.origin) &&
+    final proof = scope._proof;
+    if (proof == null || !proof.active || proof.position <= _clearedThrough) {
+      return false;
+    }
+    final identity = proof.identity;
+    return _sameRecordingScope(scope, identity.origin) &&
         _approvedForDiagnostics(scope._client, identity.deviceId) &&
-        _confirmedComputers[identity.origin] == identity;
+        _confirmedComputers[identity.origin]?.identity == identity;
   }
 
   static bool _approvedForDiagnostics(AgentKibClient client, String deviceId) {
@@ -575,19 +597,21 @@ class AppDiagnostics extends ChangeNotifier {
     }
     final origin = client.connection.baseUri.origin;
     final identity = (origin: origin, deviceId: deviceId, login: login);
-    final previous = _confirmedComputers[origin];
+    final previous = _confirmedComputers[origin]?.identity;
     if (previous != null && previous != identity) invalidateComputer(origin);
-    _confirmedComputers[origin] = identity;
-    final scope =
-        computerScope(client) ??
-        (_computerScopes[client] = DiagnosticComputerScope._(
-          this,
-          client,
-          origin,
-          identity,
-          _generation,
-          _pairingFences[origin] ?? 0,
-        ));
+    var scope = computerScope(client);
+    if (scope == null) {
+      final position = ++_position;
+      scope = _computerScopes[client] = DiagnosticComputerScope._(
+        this,
+        client,
+        origin,
+        _DiagnosticPairingProof(identity, position),
+        position,
+        _pairingFences[origin] ?? 0,
+      );
+    }
+    _confirmedComputers[origin] = scope._proof!;
     final now = _now().toUtc();
     if (_canGroupComputers &&
         (login == null || _allowAccountAliases) &&
@@ -607,7 +631,7 @@ class AppDiagnostics extends ChangeNotifier {
   }
 
   void suspendComputer(AgentKibClient client) {
-    _computerScopes[client]?._active = false;
+    _computerScopes[client]?._proof?.active = false;
   }
 
   void invalidateComputer(String origin) =>
@@ -887,7 +911,7 @@ class AppDiagnostics extends ChangeNotifier {
     try {
       return await load().timeout(const Duration(seconds: 2));
     } catch (_) {
-      return DiagnosticStoredLogin.unverified;
+      return DiagnosticStoredLogin.unreadable;
     }
   }
 
@@ -896,16 +920,15 @@ class AppDiagnostics extends ChangeNotifier {
     if (load == null) return;
     // Once this process has cleared, only disk cleanup remains. Login proof
     // gates importing earlier records and must not delay their removal.
-    final storedLogin = _loadDiagnosticLogin == null || _generation != 0
+    final rawStoredLogin = _loadDiagnosticLogin == null || _generation != 0
         ? null
         : await _storedDiagnosticLogin();
     if (_disposed) return;
+    final storedLogin = _observeStartupLogin(rawStoredLogin);
     if (!_acceptedDiagnosticLogin &&
-        storedLogin == DiagnosticStoredLogin.unverified) {
+        (storedLogin == DiagnosticStoredLogin.unverified ||
+            storedLogin == DiagnosticStoredLogin.unreadable)) {
       _allowAccountAliases = false;
-    }
-    if (storedLogin == DiagnosticStoredLogin.retired) {
-      _observeStoredRetiredLogin();
     }
     try {
       final store = await load();
@@ -915,6 +938,7 @@ class AppDiagnostics extends ChangeNotifier {
       final isolateOldLogin =
           !_acceptedDiagnosticLogin &&
           (storedLogin == DiagnosticStoredLogin.unverified ||
+              storedLogin == DiagnosticStoredLogin.unreadable ||
               storedLogin == DiagnosticStoredLogin.retired ||
               storedLogin == DiagnosticStoredLogin.signedOut &&
                   _aliasStorage.revokedCount > 0);
@@ -972,8 +996,8 @@ class AppDiagnostics extends ChangeNotifier {
               ) ??
               _DiagnosticAliasTable();
           var unmatched = false;
-          for (final identity in _confirmedComputers.values) {
-            if (!_markVerified(identity, now)) unmatched = true;
+          for (final proof in _confirmedComputers.values) {
+            if (!_markVerified(proof.identity, now)) unmatched = true;
           }
           if (unmatched) _retireUnverifiedPairings(now);
         }
@@ -1064,12 +1088,16 @@ class AppDiagnostics extends ChangeNotifier {
     if (_disposed) return null;
     if (_loadStore == null) _revocations.restoreHistory(0);
     _revocations.accept(fact, ++_position);
-    final fence = _applyRevocationDecision();
-    if (_loadStore != null && !_aliasRestoreComplete) unawaited(initialize());
-    return fence;
+    final confirmed =
+        fact is DiagnosticRevokeCompletion &&
+        fact.outcome == DiagnosticRevokeOutcome.confirmed;
+    final fence = _applyRevocationDecision(confirmReceipt: confirmed);
+    if (_loadStore == null) return fence;
+    if (!_aliasRestoreComplete) unawaited(initialize());
+    return confirmed ? _confirmDurableRevocation() : fence;
   }
 
-  Future<bool>? _applyRevocationDecision() {
+  Future<bool>? _applyRevocationDecision({bool confirmReceipt = false}) {
     final decision = _revocations.state;
     final frozen = decision.frozenThrough;
     if (frozen != _frozenThrough) {
@@ -1098,21 +1126,145 @@ class AppDiagnostics extends ChangeNotifier {
     final advancesCut = decision.cut > _clearedThrough;
     if (advancesCut) _clearThrough(decision.cut);
 
-    Future<bool>? confirmation;
-    if (count != null &&
-        (countChanged || decision.mayBind && _bindingCount != count)) {
-      confirmation = advancesCut && _latestClearFence != null
-          ? _latestClearFence!
-          : _persistRevocationCheckpoint(count);
-      if (decision.mayBind) _bindAfterCheckpoint(count, confirmation);
+    if (count == null) {
+      _revocationCheckpoint = null;
+      _revocationCheckpointNeedsRetry = false;
+      return advancesCut ? _latestClearFence : null;
     }
-    return confirmation ?? (advancesCut ? _latestClearFence : null);
+
+    var checkpoint = _revocationCheckpoint;
+    if ((checkpoint == null ||
+            checkpoint.generation != _generation ||
+            checkpoint.count != count) &&
+        (countChanged || advancesCut || decision.mayBind || confirmReceipt)) {
+      checkpoint = _writeRevocationCheckpoint(count);
+      if (decision.mayBind) {
+        _bindAfterCheckpoint(count, checkpoint.confirmation);
+      }
+    }
+
+    return advancesCut ? _latestClearFence : null;
+  }
+
+  // A later cut covers this dispatch as well. Follow the verification for the
+  // current cut and count while the same accepted login still owns them.
+  Future<bool> _confirmDurableRevocation() {
+    final revocations = _revocations;
+    var expired = false;
+    bool currentLogin() =>
+        !_disposed && !expired && identical(revocations, _revocations);
+    Future<bool>? currentConfirmation() =>
+        _revocationCheckpoint?.confirmation ?? _latestClearFence;
+    Future<bool> settle() async {
+      while (currentLogin()) {
+        final confirmation = currentConfirmation();
+        if (confirmation == null) return false;
+        final verified = await confirmation;
+        if (!currentLogin()) return false;
+        if (!identical(confirmation, currentConfirmation())) continue;
+        if (!verified && !_aliasRestoreComplete) {
+          await initialize();
+          if (!identical(confirmation, currentConfirmation())) continue;
+        }
+        return verified;
+      }
+      return false;
+    }
+
+    return settle().timeout(
+      const Duration(seconds: 2),
+      onTimeout: () {
+        final checkpoint = _revocationCheckpoint;
+        if (currentLogin() && checkpoint != null) {
+          _updateCheckpointStatus(checkpoint, confirmed: false);
+        }
+        expired = true;
+        return false;
+      },
+    );
+  }
+
+  _RevocationCheckpoint _writeRevocationCheckpoint(int count) {
+    final generation = _generation;
+    final dispatchedClear = _latestClearFence;
+    final written = _persistRevocationCheckpoint(count);
+    bool current() =>
+        !_disposed && generation == _generation && count == _revokedCount;
+
+    Future<bool> confirm() async {
+      if (!await written || !current()) return false;
+      if (dispatchedClear == null || await dispatchedClear) return current();
+      final completedClear = _latestClearFence;
+      // Physical removal can confirm the same cut after a failed tombstone.
+      return current() &&
+          completedClear != null &&
+          !identical(dispatchedClear, completedClear) &&
+          await completedClear &&
+          current();
+    }
+
+    final checkpoint = (
+      generation: generation,
+      count: count,
+      confirmation: confirm(),
+    );
+    _revocationCheckpoint = checkpoint;
+    unawaited(
+      checkpoint.confirmation.then(
+        (confirmed) =>
+            _updateCheckpointStatus(checkpoint, confirmed: confirmed),
+      ),
+    );
+    return checkpoint;
+  }
+
+  void _updateCheckpointStatus(
+    _RevocationCheckpoint checkpoint, {
+    required bool confirmed,
+  }) {
+    if (_disposed ||
+        checkpoint.generation != _generation ||
+        !identical(
+          _revocationCheckpoint?.confirmation,
+          checkpoint.confirmation,
+        )) {
+      return;
+    }
+    _revocationCheckpointNeedsRetry = !confirmed;
+    _notifyAfterBuild();
+  }
+
+  bool _retryRevocationCheckpoint() {
+    if (!_revocationCheckpointNeedsRetry || _clearFailed || _clearWaitExpired) {
+      return false;
+    }
+    if (_retryingRevocationCheckpoint != null &&
+        identical(
+          _retryingRevocationCheckpoint,
+          _revocationCheckpoint?.confirmation,
+        )) {
+      return true;
+    }
+    final count = _revocations.state.settledCount;
+    if (count == null) return false;
+    final checkpoint = _writeRevocationCheckpoint(count);
+    _retryingRevocationCheckpoint = checkpoint.confirmation;
+    if (_revocations.state.mayBind) {
+      _bindAfterCheckpoint(count, checkpoint.confirmation);
+    }
+    unawaited(
+      checkpoint.confirmation.whenComplete(() {
+        if (identical(_retryingRevocationCheckpoint, checkpoint.confirmation)) {
+          _retryingRevocationCheckpoint = null;
+        }
+      }),
+    );
+    return true;
   }
 
   void _bindAfterCheckpoint(int count, Future<bool> confirmation) {
     final revocations = _revocations;
     final generation = _generation;
-    _bindingCount = count;
     _bindingCheckpoint = confirmation;
     unawaited(
       confirmation
@@ -1123,7 +1275,6 @@ class AppDiagnostics extends ChangeNotifier {
                 !identical(_bindingCheckpoint, confirmation)) {
               return;
             }
-            _bindingCount = null;
             _bindingCheckpoint = null;
             final state = revocations.state;
             if (!confirmed || !state.mayBind || state.settledCount != count) {
@@ -1838,8 +1989,9 @@ class AppDiagnostics extends ChangeNotifier {
       ..restoreHistory(0)
       ..clearThrough(_clearedThrough);
     _rejectedComparison = null;
+    _revocationCheckpoint = null;
+    _revocationCheckpointNeedsRetry = false;
     _bindingCheckpoint = null;
-    _bindingCount = null;
     _frozenThrough = null;
     _revokedCount = 0;
     _startupRevocations = null;
@@ -1901,7 +2053,9 @@ class AppDiagnostics extends ChangeNotifier {
 
   /// A retry continues the existing cut, preserving events collected since.
   void clear() {
-    if (_disposed || _retryRetirementClear()) return;
+    if (_disposed || _retryRetirementClear() || _retryRevocationCheckpoint()) {
+      return;
+    }
     if (clearFailed) {
       _retryStorageClear();
     } else {
@@ -1927,9 +2081,11 @@ class AppDiagnostics extends ChangeNotifier {
     _aliases.groups.clear();
     _scheduleAliasExpiry(_now().toUtc());
     _linkableStarts.clear();
-    _confirmedComputers.clear();
-    _computerScopes = Expando<DiagnosticComputerScope>();
-    _pairingFences.clear();
+    _confirmedComputers.removeWhere((_, proof) => proof.position <= position);
+    if (position == _position) {
+      _computerScopes = Expando<DiagnosticComputerScope>();
+      _pairingFences.clear();
+    }
     _processComputers.clear();
     _attemptComputers.clear();
     _pairingErasurePending = false;
@@ -1940,6 +2096,8 @@ class AppDiagnostics extends ChangeNotifier {
   void _retryStorageClear() {
     final generation = ++_generation;
     _clearFailed = false;
+    _revocationCheckpoint = null;
+    _revocationCheckpointNeedsRetry = false;
     if (_loadStore != null) {
       _queueStorageClear(
         _aliasStorage.beginClear(

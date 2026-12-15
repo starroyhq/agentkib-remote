@@ -49,6 +49,8 @@ class _Relay {
   bool revoked = false;
   bool restarted = false;
   bool independentRevoked = false;
+  Future<void> Function()? beforeReceipt;
+  bool _revokeInFlight = false;
 
   Future<http.Response> respond(http.Request request) async {
     expect(request.url.origin, _config.apiOrigin.origin);
@@ -71,7 +73,7 @@ class _Relay {
       case ('GET', '/v1/account/relay-usage'):
         return fixture.response({'error': 'not_found'}, 404);
       case ('GET', '/v1/account/devices'):
-        if (revoked && !restarted) {
+        if (revoked && !restarted && !_revokeInFlight) {
           automaticReads++;
           await automaticReadMayReturn.future;
           if (refreshStatus == 503) {
@@ -88,6 +90,14 @@ class _Relay {
       case ('DELETE', '/v1/account/devices/$_target'):
         writes.add('revoke');
         revoked = true;
+        if (beforeReceipt case final admitDirectory?) {
+          _revokeInFlight = true;
+          try {
+            await admitDirectory();
+          } finally {
+            _revokeInFlight = false;
+          }
+        }
         return fixture.response({
           'revoked': true,
           'certificatesRevoked': 0,
@@ -202,15 +212,18 @@ Future<void> _revoke(
 
 void main() {
   for (final computers in [false, true]) {
-    for (final (hasBaseline, failedLocal) in [
-      (true, false),
-      (true, true),
-      (false, false),
-      (false, true),
+    for (final (hasBaseline, failedLocal, directoryFirst) in [
+      (true, false, false),
+      (true, true, false),
+      (false, false, false),
+      (false, true, false),
+      (true, false, true),
+      (true, true, true),
     ]) {
       testWidgets(
         '${computers ? 'Computers' : 'Account'} reports the confirmed revoke '
-        'when refresh fails (baseline: $hasBaseline, local write failed: $failedLocal)',
+        'when refresh fails (baseline: $hasBaseline, local write failed: $failedLocal, '
+        'directory before receipt: $directoryFirst)',
         (tester) async {
           tester.view.physicalSize = const Size(390, 844);
           tester.view.devicePixelRatio = 1;
@@ -223,6 +236,28 @@ void main() {
           );
           final storage = fixture.MemorySecretStore();
           final first = (await tester.runAsync(() => _boot(relay, storage)))!;
+          if (directoryFirst) {
+            relay.beforeReceipt = () async {
+              if (first.log.clearInProgress) {
+                final cleared = Completer<void>();
+                void observe() {
+                  if (!first.log.clearInProgress && !cleared.isCompleted) {
+                    cleared.complete();
+                  }
+                }
+
+                first.log.addListener(observe);
+                try {
+                  await cleared.future;
+                } finally {
+                  first.log.removeListener(observe);
+                }
+              }
+              expect(first.log.clearFailed, isFalse);
+              await first.account.devices();
+              expect(first.account.cachedDevices.first.revoked, isTrue);
+            };
+          }
           var blockedWrites = 0;
           if (failedLocal) {
             storage.onWrite = (key, value) async {
@@ -278,7 +313,7 @@ void main() {
               await tester.pumpAndSettle();
               expect(relay.automaticReads, reads + 1);
               expect(directoryError, findsOneWidget);
-            } else {
+            } else if (!directoryFirst) {
               final target = find.text('Computer ${_target.substring(0, 8)}');
               final row = tester.widget<ComputerRow>(
                 find.ancestor(of: target, matching: find.byType(ComputerRow)),
@@ -286,6 +321,12 @@ void main() {
               expect(row.state, 'Revoked');
               expect(row.trailing, isNull);
               expect(row.onTap, isNull);
+            } else {
+              expect(first.account.cachedDevices.first.revoked, isTrue);
+              expect(
+                first.account.isDeviceRevocationConfirmed(_target),
+                isTrue,
+              );
             }
             expect(relay.writes, ['reauth', 'revoke']);
           } finally {

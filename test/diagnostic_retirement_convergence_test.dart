@@ -7,9 +7,9 @@ import 'package:agentkib_remote/core/config.dart';
 import 'package:agentkib_remote/core/diagnostics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/testing.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import 'account_repository_test.dart' as fixture;
+import 'support/diagnostic_terminal.dart';
 import 'support/fakes.dart';
 
 const _eventsKey = 'diagnostics.events.v1';
@@ -30,7 +30,17 @@ enum _DeleteMarker { normal, timeout, failsOnce }
 
 enum _Relog { none, forbidden, malformed, writeFails, accepted }
 
-typedef _Disk = ({Map<String, String> secrets, Map<String, Object> prefs});
+enum _DurableBoundary {
+  isolationBeforeWrite,
+  isolationWritten,
+  isolationVerified,
+  journalBeforeWrite,
+  journalWritten,
+  journalVerified,
+  removalBeforeWrite,
+  removalWritten,
+  removalVerified,
+}
 
 class _WarningTimer implements Timer {
   _WarningTimer(this._callback);
@@ -90,43 +100,14 @@ class _WarningClock {
   }
 }
 
-// Separate instances let the real AppDiagnostics and AccountRepository boot
-// from an exact snapshot even while the original process is still running.
-class _Preferences implements SharedPreferences {
-  _Preferences(Map<String, Object>? image) : values = {...?image};
-
-  final Map<String, Object> values;
-
-  @override
-  Object? get(String key) => values[key];
-
-  @override
-  String? getString(String key) => values[key] as String?;
-
-  @override
-  Future<void> reload() async {}
-
-  @override
-  Future<bool> remove(String key) async {
-    values.remove(key);
-    return true;
-  }
-
-  @override
-  Future<bool> setString(String key, String value) async {
-    values[key] = value;
-    return true;
-  }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
 class _Harness {
-  _Harness({required this.history, _Disk? image, this.relog = _Relog.none})
-    : prefs = _Preferences(image?.prefs),
-      secrets = fixture.MemorySecretStore()
-        ..values.addAll(image?.secrets ?? {}) {
+  _Harness({
+    required this.history,
+    DiagnosticDisk? image,
+    this.relog = _Relog.none,
+  }) : prefs = DiagnosticPreferences(image?.prefs),
+       secrets = fixture.MemorySecretStore()
+         ..values.addAll(image?.secrets ?? {}) {
     log = AppDiagnostics(
       now: () => DateTime.utc(2026, 12, 15, 8),
       loadStore: () async => prefs,
@@ -188,7 +169,7 @@ class _Harness {
 
   final int history;
   final _Relog relog;
-  final _Preferences prefs;
+  final DiagnosticPreferences prefs;
   final fixture.MemorySecretStore secrets;
   final remoteOutcome = Completer<void>();
   final host = FakeHostClient(
@@ -204,7 +185,7 @@ class _Harness {
   String get authKey =>
       secrets.values.keys.singleWhere((key) => key.startsWith('account.v1.'));
 
-  _Disk get disk =>
+  DiagnosticDisk get disk =>
       (secrets: Map.of(secrets.values), prefs: Map.of(prefs.values));
 
   Future<void> signIn() =>
@@ -252,13 +233,15 @@ void _expectFreshOnly(AppDiagnostics log) {
   expect(log.exportJson(), isNot(contains('"state": "paused"')));
 }
 
-Future<_Disk> _checkOriginal(
+Future<DiagnosticDisk> _checkOriginal(
   _WarningClock warning, {
   required List<_Harness> runs,
   required bool delete,
   required int history,
   required _Order order,
   required _DeleteMarker deletion,
+  required DiagnosticShareProbe share,
+  required Map<_DurableBoundary, DiagnosticDisk> snapshots,
 }) async {
   final run = _Harness(history: history);
   runs.add(run);
@@ -279,7 +262,15 @@ Future<_Disk> _checkOriginal(
   await pumpEventQueue(times: 3);
   expect(run.persistedOutcomes(_failuresKey), ['unknown']);
   final preview = run.log.captureExport();
+  _expectSharedEvents(
+    await share.deliver(preview, reason: 'Before the account ends'),
+    old: true,
+  );
+  final pendingFile = await share.holdWritten(preview);
   final auth = run.authKey;
+  void observe(_DurableBoundary phase) =>
+      snapshots.putIfAbsent(phase, () => run.disk);
+  bool isIsolation(String? value) => value?.contains('"clearing":true') == true;
 
   final w = Completer<void>(), j = Completer<void>(), drop = Completer<void>();
   var reachedW = false,
@@ -287,22 +278,36 @@ Future<_Disk> _checkOriginal(
       markerDeletes = 0,
       markerReadbacks = 0;
   run.secrets.onWrite = (key, value) async {
-    if (key == _checkpointKey && value.contains('"clearing":true')) {
+    if (key == _checkpointKey && isIsolation(value)) {
+      observe(_DurableBoundary.isolationBeforeWrite);
       reachedW = true;
       await w.future;
     }
     if (key == auth && value == _retiredJournal) {
+      observe(_DurableBoundary.journalBeforeWrite);
       reachedJ = true;
       await j.future;
     }
   };
   run.secrets.onRead = (key) async {
     final value = run.secrets.values[key];
-    if (key == auth && value == _retiredJournal) markerReadbacks++;
+    if (key == _checkpointKey && isIsolation(value)) {
+      observe(_DurableBoundary.isolationWritten);
+    }
+    if (key == auth && value == _retiredJournal) {
+      observe(_DurableBoundary.journalWritten);
+      markerReadbacks++;
+    } else if (key == auth && markerDeletes > 0 && value == null) {
+      observe(_DurableBoundary.removalWritten);
+    }
     return value;
+  };
+  run.prefs.beforeRemoval = (key) {
+    if (key == _eventsKey) observe(_DurableBoundary.isolationVerified);
   };
   run.secrets.onDelete = (key) async {
     if (key != auth) return;
+    observe(_DurableBoundary.removalBeforeWrite);
     markerDeletes++;
     await drop.future;
     if (deletion == _DeleteMarker.failsOnce && markerDeletes == 1) {
@@ -314,6 +319,7 @@ Future<_Disk> _checkOriginal(
   expect(run.remoteOperations, 1);
   expect(reachedW, isTrue);
   expect(preview.isCurrent(), isFalse);
+  expect(await pendingFile.finish(), isNull);
   run.record(old: false);
   await pumpEventQueue(times: 3);
   _expectFreshOnly(run.log);
@@ -336,6 +342,7 @@ Future<_Disk> _checkOriginal(
   await pumpEventQueue(times: 3);
   expect(run.secrets.values[auth], _retiredJournal);
   expect(markerReadbacks, greaterThanOrEqualTo(1));
+  observe(_DurableBoundary.journalVerified);
   expect(run.persistedOutcomes(_failuresKey), isNot(contains('notFound')));
   final image = run.disk;
   if (order == _Order.ujw) {
@@ -372,16 +379,91 @@ Future<_Disk> _checkOriginal(
   expect(run.log.clearFailed || run.log.clearInProgress, isFalse);
   expect(run.persistedOutcomes(_eventsKey).whereType<String>(), ['notFound']);
   expect(run.persistedOutcomes(_failuresKey), ['notFound']);
+  observe(_DurableBoundary.removalVerified);
   _expectFreshOnly(run.log);
+  _expectSharedEvents(
+    await share.deliver(
+      run.log.captureExport(),
+      reason: 'After marker release',
+    ),
+    old: false,
+  );
   return image;
 }
 
+void _expectSharedEvents(Map document, {required bool old}) {
+  final outcome = old ? 'unknown' : 'notFound';
+  expect(
+    (document['events'] as List)
+        .cast<Map>()
+        .map((row) => row['state'])
+        .nonNulls,
+    [old ? 'paused' : 'resumed'],
+  );
+  expect(
+    (document['sendFailureEvents'] as List).cast<Map>().map(
+      (row) => row['outcome'],
+    ),
+    [outcome],
+  );
+}
+
+Future<void> _checkInterruptedWrites(
+  Map<_DurableBoundary, DiagnosticDisk> snapshots, {
+  required int history,
+}) async {
+  expect(snapshots.keys, unorderedEquals(_DurableBoundary.values));
+  for (final (phase, image) in [
+    for (final entry in snapshots.entries) (entry.key, entry.value),
+  ]) {
+    final auth = image.secrets.entries
+        .where((entry) => entry.key.startsWith('account.v1.'))
+        .firstOrNull
+        ?.value;
+    final table = jsonDecode(image.secrets[_checkpointKey] ?? '{}') as Map;
+    final removed = !image.prefs.containsKey(_failuresKey);
+    final marker =
+        auth == _retiredJournal ||
+        table['clearing'] == true ||
+        table['cleared'] == true;
+    final completed = phase == _DurableBoundary.removalVerified;
+    final expected = completed
+        ? ['notFound']
+        // An interruption in front of both actual writes has no durable
+        // evidence. The snapshot can still include the old, intact login.
+        : marker || removed
+        ? <String>[]
+        : ['unknown'];
+    final boot = _Harness(history: history, image: image);
+    try {
+      await boot.log.initialize();
+      expect(
+        _failures(boot.log).cast<Map>().map((row) => row['outcome']),
+        expected,
+        reason: '$phase retained failure log',
+      );
+      final events =
+          (jsonDecode(boot.log.captureExport().document) as Map)['events']
+              as List;
+      expect(
+        events.cast<Map>().map((row) => row['state']).nonNulls,
+        expected.map((outcome) => outcome == 'unknown' ? 'paused' : 'resumed'),
+        reason: '$phase retained ordinary log',
+      );
+      expect(boot.remoteOperations, 0, reason: '$phase no remote retry');
+    } finally {
+      await boot.close();
+    }
+  }
+}
+
 Future<void> _checkRecovery(
-  _Disk image, {
+  DiagnosticDisk image, {
   required List<_Harness> runs,
   required bool accountFirst,
   required int history,
   required _Relog relog,
+  required DiagnosticShareProbe share,
 }) async {
   final run = _Harness(history: history, image: image, relog: relog);
   runs.add(run);
@@ -443,6 +525,10 @@ Future<void> _checkRecovery(
   await nextBoot.log.initialize();
   await pumpEventQueue(times: 3);
   _expectFreshOnly(nextBoot.log);
+  _expectSharedEvents(
+    await share.deliver(nextBoot.log.captureExport(), reason: 'After restart'),
+    old: false,
+  );
 }
 
 void main() {
@@ -517,6 +603,9 @@ void main() {
                 final warning = _WarningClock();
                 return warning.run(() async {
                   final runs = <_Harness>[];
+                  final share = DiagnosticShareProbe();
+                  final snapshots = <_DurableBoundary, DiagnosticDisk>{};
+                  addTearDown(share.close);
                   try {
                     final image = await _checkOriginal(
                       warning,
@@ -525,13 +614,17 @@ void main() {
                       history: history,
                       order: order,
                       deletion: deletion,
+                      share: share,
+                      snapshots: snapshots,
                     );
+                    await _checkInterruptedWrites(snapshots, history: history);
                     await _checkRecovery(
                       image,
                       runs: runs,
                       accountFirst: accountFirst,
                       history: history,
                       relog: relog,
+                      share: share,
                     );
                   } finally {
                     for (final run in runs) {

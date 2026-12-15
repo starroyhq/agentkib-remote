@@ -2,13 +2,18 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:agentkib_remote/account/account_repository.dart';
+import 'package:agentkib_remote/core/config.dart';
+import 'package:crypto/crypto.dart';
 import 'package:agentkib_remote/core/diagnostic_revocation_facts.dart';
 import 'package:agentkib_remote/core/diagnostic_revocation_reconciler.dart';
 import 'package:agentkib_remote/core/diagnostics.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 
+import 'account_repository_test.dart' as fixture;
 import 'account_repository_test.dart' show MemorySecretStore;
+import 'support/diagnostic_terminal.dart';
 
 Iterable<List<String>> _interleave(List<List<String>> operations) sync* {
   if (operations.every((events) => events.isEmpty)) {
@@ -65,83 +70,223 @@ DiagnosticDirectoryFact _directory(
   checkpointEstablished: () {},
 );
 
-const _old = 'historical';
-const _local = 'local';
-const _independent = 'independent';
-const _later = 'later';
+const _old = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+const _local = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+const _independent = 'cccccccccccccccccccccccccccccccc';
+const _later = 'dddddddddddddddddddddddddddddddd';
+
+class _HeldRequest<T> {
+  final requested = Completer<void>();
+  final response = Completer<http.Response>();
+  late Future<T> settled;
+
+  Future<http.Response> receive() {
+    requested.complete();
+    return response.future;
+  }
+}
 
 class _AppEvidence {
-  _AppEvidence(
-    this.reconciler,
-    this.app,
-    this._clock,
-    this._initial,
-    this._read,
-  );
-
-  static const _checkpoint = 'diagnostics.computerAliases.v1';
-  static final _epoch = DateTime.utc(2026);
-  final DiagnosticRevocationReconciler reconciler;
-  final AppDiagnostics app;
-  final void Function(DateTime) _clock;
-  final Completer<void> _initial;
-  final Future<void> _read;
-  final _records = <int>[];
-
-  static Future<_AppEvidence> start(int history) async {
-    SharedPreferences.setMockInitialValues({});
-    final preferences = await SharedPreferences.getInstance();
-    final checkpoint = jsonEncode({
-      'version': 1,
-      'cleared': true,
-      if (history > 0) 'revokedCount': history,
-    });
-    final secret = MemorySecretStore()..values[_checkpoint] = checkpoint;
-    final initial = Completer<void>();
-    final entered = Completer<void>();
+  _AppEvidence(DiagnosticDisk image, {required bool delayInitialRead})
+    : prefs = DiagnosticPreferences(image.prefs),
+      secret = MemorySecretStore()..values.addAll(image.secrets) {
+    final initialCheckpoint = secret.values[_checkpoint];
     secret.onRead = (key) async {
-      if (key == _checkpoint && !entered.isCompleted) {
+      if (key != _checkpoint) return secret.values[key];
+      if (!entered.isCompleted && delayInitialRead) {
         entered.complete();
         await initial.future;
-        return checkpoint;
+        return initialCheckpoint;
       }
-      return secret.values[key];
+      lastCheckpointRead = secret.values[key];
+      return lastCheckpointRead;
     };
-    var now = _epoch;
-    final app = AppDiagnostics(
+    app = AppDiagnostics(
       now: () => now,
-      loadStore: () async => preferences,
+      loadStore: () async => prefs,
       secretStore: secret,
-      loadDiagnosticLogin: () async => DiagnosticStoredLogin.continuous,
+      loadDiagnosticLogin: () =>
+          AccountRepository.readDiagnosticLoginContinuity(secret, _relay),
     );
-    final restore = app.initialize();
-    await entered.future;
-    return _AppEvidence(
-      DiagnosticRevocationReconciler(),
-      app,
-      (time) => now = time,
-      initial,
-      restore,
+    account = AccountRepository(
+      config: _relay,
+      store: secret,
+      retireDiagnostics: app.retireAccountDiagnostics,
+      client: MockClient((request) async {
+        return switch ((request.method, request.url.path)) {
+          ('GET', '/v1/account') => fixture.response(fixture.account()),
+          ('GET', '/v1/account/devices') => _reading!.receive(),
+          ('POST', '/v1/auth/reauth') => fixture.response({'ok': true}),
+          ('DELETE', '/v1/account/devices/$_local') => _revoking!.receive(),
+          _ => throw StateError('Unexpected synthetic account request'),
+        };
+      }),
+    );
+    account.setDiagnosticRevocationHandlers(
+      observeFact: (fact) {
+        reconciler.accept(fact, _position);
+        final confirmation = app.applyAccountRevocation(fact);
+        if (fact is DiagnosticRevokeCompletion) _receiptArrived!.complete();
+        return confirmation;
+      },
+      isRetired: app.isAccountDeviceRetired,
     );
   }
 
-  void accept(DiagnosticRevocationFact fact, int position) {
+  static const _checkpoint = 'diagnostics.computerAliases.v1';
+  static const _events = 'diagnostics.events.v1';
+  static const _failures = 'diagnostics.sendFailures.v1';
+  static final _relay = AppConfig(
+    apiOrigin: Uri.https('api.agentkib.com'),
+    accountOrigin: Uri.https('account.agentkib.com'),
+    clientId: 'agentkib-remote-ios',
+  );
+  static final _credentialKey =
+      'account.v1.${sha256.convert(utf8.encode('${_relay.apiOrigin}|${_relay.clientId}'))}';
+  static final _epoch = DateTime.utc(2026);
+  final reconciler = DiagnosticRevocationReconciler();
+  final DiagnosticPreferences prefs;
+  final MemorySecretStore secret;
+  final initial = Completer<void>();
+  final entered = Completer<void>();
+  late final AppDiagnostics app;
+  late final AccountRepository account;
+  late final Future<void> _restore;
+  _HeldRequest<List<AccountDevice>>? _reading;
+  _HeldRequest<Map<String, Object?>>? _revoking;
+  Completer<void>? _receiptArrived;
+  bool receiptReturned = false;
+  int _position = 0;
+  DateTime now = _epoch;
+  String? lastCheckpointRead;
+  final _records = <int>[];
+  final _pendingShares = <PendingDiagnosticShare>[];
+
+  static Future<_AppEvidence> start(int history) async {
+    final evidence = _AppEvidence((
+      prefs: {},
+      secrets: {
+        _credentialKey: jsonEncode({
+          ...fixture.tokens(),
+          'accessExpiresAt': DateTime.now()
+              .add(const Duration(days: 1))
+              .millisecondsSinceEpoch,
+          'diagnosticCheckpointBound': true,
+        }),
+        _checkpoint: jsonEncode({
+          'version': 1,
+          'cleared': true,
+          if (history > 0) 'revokedCount': history,
+        }),
+      },
+    ), delayInitialRead: true);
+    evidence._restore = evidence.app.initialize();
+    await evidence.entered.future;
+    await evidence.account.initialize();
+    expect(evidence.account.profile?.id, 'account_a');
+    expect(evidence.account.diagnosticCheckpointBound, isTrue);
+    return evidence;
+  }
+
+  void observeActive(String id, int position) {
+    final fact = DiagnosticDeviceActive(id);
     reconciler.accept(fact, position);
     app.applyAccountRevocation(fact);
   }
 
-  Future<void> finishInitialRead(int count) async {
-    reconciler.restoreHistory(count);
-    if (!_initial.isCompleted) _initial.complete();
-    await _read;
+  Future<void> startDirectory() async {
+    final request = _reading = _HeldRequest<List<AccountDevice>>();
+    request.settled = account.devices();
+    await request.requested.future;
   }
 
-  String _time(int position) =>
+  Future<void> admitDirectory(
+    Map<String, bool> rows,
+    int position, {
+    bool complete = true,
+  }) async {
+    _position = position;
+    final request = _reading!;
+    request.response.complete(
+      fixture.response({
+        'devices': [
+          for (final entry in rows.entries)
+            {'deviceId': entry.key, 'revoked': entry.value},
+        ],
+      }, complete ? 200 : 206),
+    );
+    final devices = await request.settled;
+    expect({for (final device in devices) device.id: device.revoked}, rows);
+    _reading = null;
+  }
+
+  Future<void> readDirectory(
+    Map<String, bool> rows,
+    int position, {
+    bool complete = true,
+  }) async {
+    await startDirectory();
+    await admitDirectory(rows, position, complete: complete);
+  }
+
+  Future<void> failDirectory() async {
+    await startDirectory();
+    final request = _reading!;
+    final failed = expectLater(
+      request.settled,
+      throwsA(isA<AccountException>().having((e) => e.status, 'status', 503)),
+    );
+    request.response.complete(
+      fixture.response({'error': 'service_unavailable'}, 503),
+    );
+    await failed;
+    _reading = null;
+  }
+
+  Future<void> dispatchRevoke(int position) async {
+    expect(
+      await account.reauthenticate(password: 'synthetic password'),
+      isTrue,
+    );
+    _position = position;
+    _receiptArrived = Completer<void>();
+    final request = _revoking = _HeldRequest<Map<String, Object?>>();
+    request.settled = account.revokeDevice(_local).then((reply) {
+      receiptReturned = true;
+      return reply;
+    });
+    await request.requested.future;
+  }
+
+  Future<void> receiveRevoke(int position) async {
+    _position = position;
+    _revoking!.response.complete(fixture.response({'revoked': true}));
+    await _receiptArrived!.future;
+  }
+
+  Future<void> confirmRevoke(String reason) async {
+    expect(await _revoking!.settled, {'revoked': true});
+    expect(account.isDeviceRevocationConfirmed(_local), isTrue);
+    expect(account.diagnosticRevocationUnconfirmed, isFalse, reason: reason);
+    _revoking = null;
+  }
+
+  Future<void> finishInitialRead(int count) async {
+    reconciler.restoreHistory(count);
+    if (!initial.isCompleted) initial.complete();
+    await _restore;
+  }
+
+  // No wall-clock sleeps or repeated request retries are needed. All test
+  // persistence operations are memory-backed; drain the queued microtasks.
+  Future<void> flush() => pumpEventQueue(times: 2);
+
+  static String _time(int position) =>
       _epoch.add(Duration(seconds: position)).toIso8601String();
 
   void record(int position) {
     _records.add(position);
-    _clock(DateTime.parse(_time(position)));
+    now = DateTime.parse(_time(position));
     app.recordLifecycle(DiagnosticLifecycleState.resumed);
     app.recordReceipt(
       hostKey: 'https://computer.example.test',
@@ -150,35 +295,122 @@ class _AppEvidence {
     );
   }
 
-  void expectContents(int cut, String reason) {
-    final data = jsonDecode(app.captureExport().document) as Map;
-    final expected = _records.where((position) => position >= cut).map(_time);
-    final rows = (data['events'] as List).cast<Map>();
-    final failures = (data['sendFailureEvents'] as List? ?? []).cast<Map>();
+  Iterable<String> expectedAfter(int cut) =>
+      _records.where((position) => position >= cut).map(_time);
+
+  void expectContents(int cut, String reason) => _expectContents(
+    jsonDecode(app.captureExport().document) as Map,
+    expectedAfter(cut),
+    reason,
+  );
+
+  DiagnosticDisk get disk =>
+      (prefs: Map.of(prefs.values), secrets: Map.of(secret.values));
+
+  void expectDurable(int checkpoint, int cut, String reason) {
+    final raw = secret.values[_checkpoint];
+    expect(raw, isNotNull, reason: reason);
+    expect(lastCheckpointRead, raw, reason: '$reason checkpoint readback');
     expect(
-      rows.where((row) => row['kind'] == 'lifecycle').map((row) => row['at']),
-      expected,
-      reason: '$reason lifecycle',
+      (jsonDecode(raw!) as Map)['revokedCount'] ?? 0,
+      checkpoint,
+      reason: '$reason on-disk count',
     );
     expect(
-      rows.where((row) => row['kind'] == 'receipt').map((row) => row['at']),
-      expected,
-      reason: '$reason receipts',
+      account.diagnosticCheckpointBound,
+      (jsonDecode(secret.values[_credentialKey]!)
+              as Map)['diagnosticCheckpointBound'] ==
+          true,
+      reason: '$reason continuous login checkpoint readback',
     );
-    expect(
-      failures.map((row) => row['at']),
-      expected,
-      reason: '$reason send failure copies',
+    _expectContents(
+      {
+        'events': jsonDecode(prefs.getString(_events) ?? '[]'),
+        'sendFailureEvents': jsonDecode(prefs.getString(_failures) ?? '[]'),
+      },
+      expectedAfter(cut),
+      '$reason on disk',
     );
   }
 
+  Future<void> expectCold({
+    required Iterable<String> beforeDirectory,
+    required Iterable<String> afterDirectory,
+    required Map<String, bool> directory,
+    bool complete = true,
+    required String reason,
+    DiagnosticDisk? image,
+  }) async {
+    final boot = _AppEvidence(image ?? disk, delayInitialRead: false)
+      ..now = now;
+    try {
+      boot._restore = boot.app.initialize();
+      await boot._restore;
+      await boot.account.initialize();
+      expect(boot.account.profile?.id, 'account_a', reason: reason);
+      await boot.failDirectory();
+      _expectContents(
+        jsonDecode(boot.app.captureExport().document) as Map,
+        beforeDirectory,
+        '$reason 503 and cold import',
+      );
+      await boot.readDirectory(directory, 1, complete: complete);
+      await boot.flush();
+      _expectContents(
+        jsonDecode(boot.app.captureExport().document) as Map,
+        afterDirectory,
+        '$reason cold directory reconciliation',
+      );
+    } finally {
+      await boot.close();
+    }
+  }
+
+  Future<PendingDiagnosticShare> holdShare(
+    DiagnosticShareProbe probe,
+    DiagnosticExport output,
+  ) async {
+    final held = await probe.holdWritten(output);
+    _pendingShares.add(held);
+    return held;
+  }
+
   Future<void> close() async {
-    if (!_initial.isCompleted) _initial.complete();
-    await _read;
-    // Drain storage microtasks before the next case resets mock preferences.
-    await Future<void>.delayed(Duration.zero);
+    if (!initial.isCompleted) initial.complete();
+    if (_reading case final read? when !read.response.isCompleted) {
+      read.response.complete(fixture.response({'devices': []}));
+    }
+    if (_revoking case final revoke? when !revoke.response.isCompleted) {
+      revoke.response.complete(fixture.response({'revoked': true}));
+    }
+    await _restore;
+    for (final share in _pendingShares) {
+      await share.finish();
+    }
+    await flush();
+    account.dispose();
     app.dispose();
   }
+}
+
+void _expectContents(Map document, Iterable<String> expected, String reason) {
+  final rows = (document['events'] as List).cast<Map>();
+  final failures = (document['sendFailureEvents'] as List? ?? []).cast<Map>();
+  expect(
+    rows.where((row) => row['kind'] == 'lifecycle').map((row) => row['at']),
+    expected,
+    reason: '$reason lifecycle',
+  );
+  expect(
+    rows.where((row) => row['kind'] == 'receipt').map((row) => row['at']),
+    expected,
+    reason: '$reason receipts',
+  );
+  expect(
+    failures.map((row) => row['at']),
+    expected,
+    reason: '$reason send failure copies',
+  );
 }
 
 Future<void> _withAppEvidence(
@@ -293,9 +525,91 @@ void main() {
     expect(reconciler.state.settledCount, isNull);
   });
 
+  for (final directoryFirst in [true, false]) {
+    test('count crash images follow durable evidence: directory first '
+        '$directoryFirst', () async {
+      await _withAppEvidence(0, (evidence) async {
+        await evidence.finishInitialRead(0);
+        await evidence.readDirectory({_local: false}, 1);
+        await evidence.dispatchRevoke(2);
+        evidence.record(2);
+        await evidence.flush();
+        evidence.expectDurable(0, 2, 'before settlement');
+
+        final startingWrite = Completer<DiagnosticDisk>();
+        final readingWrittenValue = Completer<DiagnosticDisk>();
+        final write = Completer<void>();
+        final readback = Completer<void>();
+        final read = evidence.secret.onRead!;
+        evidence.secret.onWrite = (key, value) async {
+          if (key == _AppEvidence._checkpoint &&
+              (jsonDecode(value) as Map)['revokedCount'] == 1 &&
+              !startingWrite.isCompleted) {
+            startingWrite.complete(evidence.disk);
+            await write.future;
+          }
+        };
+        evidence.secret.onRead = (key) async {
+          final value = evidence.secret.values[key];
+          if (key == _AppEvidence._checkpoint &&
+              (jsonDecode(value ?? '{}') as Map)['revokedCount'] == 1 &&
+              !readingWrittenValue.isCompleted) {
+            readingWrittenValue.complete(evidence.disk);
+            await readback.future;
+          }
+          return read(key);
+        };
+
+        final confirmed = {_local: true};
+        try {
+          if (directoryFirst) await evidence.readDirectory(confirmed, 3);
+          await evidence.receiveRevoke(4);
+          if (!directoryFirst) await evidence.readDirectory(confirmed, 5);
+          final beforeWrite = await startingWrite.future;
+          expect(evidence.receiptReturned, isFalse);
+          write.complete();
+          final written = await readingWrittenValue.future;
+          expect(evidence.receiptReturned, isFalse);
+
+          final retained = evidence.expectedAfter(2).toList();
+          await evidence.expectCold(
+            image: beforeWrite,
+            beforeDirectory: retained,
+            afterDirectory: [],
+            directory: confirmed,
+            reason: 'unwritten count can still be advanced after a 503',
+          );
+          await evidence.expectCold(
+            image: written,
+            beforeDirectory: retained,
+            afterDirectory: retained,
+            directory: confirmed,
+            reason: 'next process verifies the physically written count',
+          );
+
+          readback.complete();
+          await evidence.confirmRevoke('verified same count');
+          await evidence.flush();
+          evidence.expectDurable(1, 2, 'verified count');
+          await evidence.expectCold(
+            beforeDirectory: retained,
+            afterDirectory: retained,
+            directory: confirmed,
+            reason: 'verified count remains settled after restart',
+          );
+        } finally {
+          if (!write.isCompleted) write.complete();
+          if (!readback.isCompleted) readback.complete();
+        }
+      });
+    });
+  }
+
   test(
     'complete directory and local revoke converge in all 2240 histories',
     () async {
+      final share = DiagnosticShareProbe();
+      addTearDown(share.close);
       var histories = 0;
       var staleAfterReceipt = 0;
       for (final events in _interleave(const [
@@ -315,10 +629,7 @@ void main() {
                     'X=$includesIndependent C=$laterRevoke';
                 await _withAppEvidence(oldCount, (evidence) async {
                   final reconciler = evidence.reconciler;
-                  final operation = Object();
-                  if (priorActive) {
-                    evidence.accept(const DiagnosticDeviceActive(_local), 0);
-                  }
+                  if (priorActive) evidence.observeActive(_local, 0);
                   final rawRevoked = {
                     if (oldCount == 1) _old,
                     if (showsLocalRevoke) _local,
@@ -339,19 +650,36 @@ void main() {
                       ? directory
                       : dispatch;
                   evidence.record(0);
+                  final beforeDispatch = evidence.app.captureExport();
+                  _expectContents(
+                    await share.deliver(beforeDispatch, reason: reason),
+                    evidence.expectedAfter(0),
+                    '$reason share before revocation',
+                  );
+                  final pendingBeforeDispatch = await evidence.holdShare(
+                    share,
+                    beforeDispatch,
+                  );
+                  PendingDiagnosticShare? pendingAfterDispatch;
                   DiagnosticExport? afterDispatch;
+                  List<String>? afterDispatchContents;
+                  var localCommitted = false;
+                  Map<String, bool>? raw;
                   for (final event in events) {
                     switch (event) {
+                      case 'G':
+                        await evidence.startDirectory();
+                      case 'S':
+                        // S and T are private to the synthetic relay. All the
+                        // phone observes is a GET reply or DELETE result.
+                        raw = <String, bool>{
+                          if (oldCount == 1) _old: true,
+                          _local: localCommitted,
+                          _independent: includesIndependent,
+                          _later: false,
+                        };
                       case 'D':
-                        evidence.accept(
-                          _directory(1, {
-                            _old: oldCount == 1,
-                            _local: showsLocalRevoke,
-                            _independent: includesIndependent,
-                            _later: false,
-                          }),
-                          directory,
-                        );
+                        await evidence.admitDirectory(raw!, directory);
                         if (needsIndependentCut && directory > dispatch) {
                           expect(
                             reconciler.state.cut >= directory ||
@@ -365,31 +693,41 @@ void main() {
                             isFalse,
                             reason: reason,
                           );
+                          expect(
+                            await pendingAfterDispatch!.finish(),
+                            isNull,
+                            reason: '$reason pre-observation file',
+                          );
                           evidence.expectContents(directory, reason);
                         }
                       case 'P':
-                        evidence.accept(
-                          DiagnosticRevokeDispatch(operation, _local),
-                          dispatch,
+                        await evidence.dispatchRevoke(dispatch);
+                        expect(
+                          await pendingBeforeDispatch.finish(),
+                          isNull,
+                          reason: '$reason pre-dispatch file',
                         );
+                      case 'T':
+                        localCommitted = true;
                       case 'R':
-                        evidence.accept(
-                          DiagnosticRevokeCompletion(
-                            operation,
-                            _local,
-                            at['G']! < at['R']! ? 1 : 0,
-                            DiagnosticRevokeOutcome.confirmed,
-                          ),
-                          at['R']!,
-                        );
+                        await evidence.receiveRevoke(at['R']!);
                       case 'I':
                         await evidence.finishInitialRead(oldCount);
                     }
                     evidence.record(at[event]!);
                     if (event == 'P') {
-                      afterDispatch = evidence.app.captureExport();
+                      final output = afterDispatch = evidence.app
+                          .captureExport();
+                      afterDispatchContents = evidence
+                          .expectedAfter(dispatch)
+                          .toList();
+                      pendingAfterDispatch = await evidence.holdShare(
+                        share,
+                        output,
+                      );
                     }
                   }
+                  await evidence.confirmRevoke(reason);
                   expect(reconciler.state.cut, expectedCut, reason: reason);
                   expect(
                     reconciler.state.frozenThrough,
@@ -401,33 +739,54 @@ void main() {
                     expectedCut == dispatch,
                     reason: reason,
                   );
-                  evidence.expectContents(expectedCut, reason);
-                  final confirmedTotal =
-                      oldCount + 1 + (includesIndependent ? 1 : 0);
-                  if (stale) {
-                    staleAfterReceipt++;
-                    expect(
-                      reconciler.state.settledCount,
-                      isNull,
-                      reason: reason,
+                  final held = await pendingAfterDispatch!.finish();
+                  if (expectedCut == dispatch) {
+                    _expectContents(
+                      held!,
+                      afterDispatchContents!,
+                      '$reason after dispatch',
                     );
                   } else {
-                    expect(
-                      reconciler.state.settledCount,
-                      confirmedTotal,
-                      reason: reason,
-                    );
+                    expect(held, isNull, reason: reason);
                   }
+                  evidence.expectContents(expectedCut, reason);
 
                   const nextPosition = 9;
                   final confirmed = {
-                    _old: oldCount == 1,
+                    if (oldCount == 1) _old: true,
                     _local: true,
                     _independent: includesIndependent,
                     _later: laterRevoke,
                   };
-                  final beforeRefresh = evidence.app.captureExport();
-                  evidence.accept(_directory(2, confirmed), nextPosition);
+                  final confirmedTotal =
+                      oldCount + 1 + (includesIndependent ? 1 : 0);
+                  if (stale) staleAfterReceipt++;
+                  expect(
+                    reconciler.state.settledCount,
+                    stale ? null : confirmedTotal,
+                    reason: reason,
+                  );
+                  await evidence.flush();
+                  final beforeRefresh = evidence
+                      .expectedAfter(expectedCut)
+                      .toList();
+                  evidence.expectDurable(
+                    stale ? oldCount : confirmedTotal,
+                    expectedCut,
+                    reason,
+                  );
+                  await evidence.expectCold(
+                    beforeDirectory: beforeRefresh,
+                    afterDirectory: stale || laterRevoke ? [] : beforeRefresh,
+                    directory: confirmed,
+                    reason: '$reason before refresh',
+                  );
+
+                  final previousFile = await evidence.holdShare(
+                    share,
+                    evidence.app.captureExport(),
+                  );
+                  await evidence.readDirectory(confirmed, nextPosition);
                   final afterRefresh = laterRevoke ? nextPosition : expectedCut;
                   expect(reconciler.state.cut, afterRefresh, reason: reason);
                   expect(
@@ -435,15 +794,45 @@ void main() {
                     confirmedTotal + (laterRevoke ? 1 : 0),
                     reason: reason,
                   );
-                  expect(
-                    beforeRefresh.isCurrent(),
-                    !laterRevoke,
-                    reason: reason,
-                  );
+                  final file = await previousFile.finish();
+                  if (laterRevoke) {
+                    expect(file, isNull, reason: '$reason file before C');
+                  } else {
+                    _expectContents(
+                      file!,
+                      beforeRefresh,
+                      '$reason stable file',
+                    );
+                  }
+
                   evidence.record(nextPosition);
-                  evidence.accept(_directory(3, confirmed), nextPosition + 2);
+                  await evidence.failDirectory();
+                  await evidence.readDirectory(confirmed, nextPosition + 2);
                   expect(reconciler.state.cut, afterRefresh, reason: reason);
                   evidence.expectContents(afterRefresh, reason);
+                  final afterContents = evidence
+                      .expectedAfter(afterRefresh)
+                      .toList();
+                  _expectContents(
+                    await share.deliver(
+                      evidence.app.captureExport(),
+                      reason: reason,
+                    ),
+                    afterContents,
+                    '$reason fresh export',
+                  );
+                  await evidence.flush();
+                  evidence.expectDurable(
+                    confirmedTotal + (laterRevoke ? 1 : 0),
+                    afterRefresh,
+                    reason,
+                  );
+                  await evidence.expectCold(
+                    beforeDirectory: afterContents,
+                    afterDirectory: afterContents,
+                    directory: confirmed,
+                    reason: '$reason after refresh',
+                  );
                 });
                 histories++;
               }
@@ -454,12 +843,14 @@ void main() {
       expect(histories, 2240);
       expect(staleAfterReceipt, 336);
     },
-    timeout: const Timeout(Duration(minutes: 3)),
+    timeout: const Timeout(Duration(minutes: 5)),
   );
 
   test(
     'partial directory and independent device converge in all 288 histories',
     () async {
+      final share = DiagnosticShareProbe();
+      addTearDown(share.close);
       var histories = 0;
       for (final prefix in const [
         ['fullActive'],
@@ -479,12 +870,18 @@ void main() {
                       'local=$local old=$oldCount';
                   await _withAppEvidence(oldCount, (evidence) async {
                     final reconciler = evidence.reconciler;
-                    var request = 0;
+                    final finalRows = {
+                      if (oldCount == 1) _old: true,
+                      _local: local,
+                      _independent: revoked,
+                    };
                     var compatible = true;
                     var dispatch = -1;
                     var heldPreview = -1;
                     var observation = -1;
                     DiagnosticExport? beforeRevoke;
+                    PendingDiagnosticShare? heldFile;
+                    Iterable<String>? heldContents;
                     evidence.record(0);
                     for (var i = 0; i < events.length; i++) {
                       final position = 4 * (i + 1);
@@ -494,43 +891,20 @@ void main() {
                           await evidence.finishInitialRead(oldCount);
                         case 'L':
                           if (local) {
-                            final operation = Object();
                             dispatch = position - 2;
-                            evidence.accept(
-                              DiagnosticRevokeDispatch(operation, _local),
-                              dispatch,
-                            );
-                            evidence.accept(
-                              DiagnosticRevokeCompletion(
-                                operation,
-                                _local,
-                                request,
-                                DiagnosticRevokeOutcome.confirmed,
-                              ),
-                              position - 1,
-                            );
+                            await evidence.dispatchRevoke(dispatch);
+                            await evidence.receiveRevoke(position - 1);
                           }
                           if (prefix.length == 1) {
-                            evidence.accept(
-                              const DiagnosticDeviceActive(_independent),
-                              position - 1,
-                            );
+                            evidence.observeActive(_independent, position - 1);
                           }
                           heldPreview = position;
                         case 'E':
                           observation = position;
-                          evidence.accept(
-                            _directory(
-                              ++request,
-                              {
-                                _old: oldCount == 1,
-                                _local: local,
-                                _independent: revoked,
-                              },
-                              complete: complete,
-                              bound: compatible,
-                            ),
+                          await evidence.readDirectory(
+                            finalRows,
                             position,
+                            complete: complete,
                           );
                           if (revoked) {
                             expect(
@@ -545,65 +919,108 @@ void main() {
                               isFalse,
                               reason: reason,
                             );
+                            expect(
+                              await heldFile!.finish(),
+                              isNull,
+                              reason: reason,
+                            );
                             evidence.expectContents(observation, reason);
                           }
                           compatible &= complete;
                         default:
                           final full = event.startsWith('full');
-                          evidence.accept(
-                            _directory(
-                              ++request,
-                              {
-                                _old: oldCount == 1,
-                                _local: false,
-                                if (event.endsWith('Active'))
-                                  _independent: false,
-                              },
-                              complete: full,
-                              bound: compatible,
-                            ),
+                          await evidence.readDirectory(
+                            {
+                              if (oldCount == 1) _old: true,
+                              _local: false,
+                              if (event.endsWith('Active')) _independent: false,
+                            },
                             position,
+                            complete: full,
                           );
                           compatible &= full;
                       }
                       evidence.record(position);
                       if (event == 'L') {
-                        beforeRevoke = evidence.app.captureExport();
+                        final output = beforeRevoke = evidence.app
+                            .captureExport();
+                        final firstDirectory = 4 * (initial == 0 ? 2 : 1);
+                        final firstVisible =
+                            !local && oldCount > 0 && i < initial
+                            ? firstDirectory
+                            : dispatch;
+                        heldContents = evidence
+                            .expectedAfter(firstVisible)
+                            .toList();
+                        _expectContents(
+                          await share.deliver(output, reason: reason),
+                          heldContents,
+                          '$reason share before new evidence',
+                        );
+                        heldFile = await evidence.holdShare(share, output);
                       }
                     }
+                    if (local) await evidence.confirmRevoke(reason);
                     final cut = revoked ? observation : dispatch;
                     expect(reconciler.state.cut, cut, reason: reason);
                     expect(beforeRevoke!.isCurrent(), !revoked, reason: reason);
+                    final handedOff = await heldFile!.finish();
+                    if (revoked) {
+                      expect(handedOff, isNull, reason: reason);
+                    } else {
+                      _expectContents(
+                        handedOff!,
+                        heldContents!,
+                        '$reason unaffected share',
+                      );
+                    }
                     evidence.expectContents(cut, reason);
                     expect(
                       reconciler.state.frozenThrough,
                       isNull,
                       reason: reason,
                     );
+                    final expectedCount =
+                        oldCount + (local ? 1 : 0) + (revoked ? 1 : 0);
                     expect(
                       reconciler.state.settledCount,
-                      compatible
-                          ? oldCount + (local ? 1 : 0) + (revoked ? 1 : 0)
-                          : null,
+                      compatible ? expectedCount : null,
                       reason: reason,
                     );
-                    // The same directory must not advance the cut; a failed read
-                    // admits no fact at all between the two successful reads.
-                    evidence.accept(
-                      _directory(
-                        ++request,
-                        {
-                          _old: oldCount == 1,
-                          _local: local,
-                          _independent: revoked,
-                        },
-                        complete: complete,
-                        bound: compatible,
-                      ),
+                    await evidence.failDirectory();
+                    await evidence.readDirectory(
+                      finalRows,
                       4 * (events.length + 2),
+                      complete: complete,
                     );
                     expect(reconciler.state.cut, cut, reason: reason);
                     evidence.expectContents(cut, reason);
+                    final expectedContents = evidence
+                        .expectedAfter(cut)
+                        .toList();
+                    _expectContents(
+                      await share.deliver(
+                        evidence.app.captureExport(),
+                        reason: reason,
+                      ),
+                      expectedContents,
+                      '$reason regenerated payload',
+                    );
+                    await evidence.flush();
+                    evidence.expectDurable(
+                      compatible ? expectedCount : 0,
+                      cut,
+                      reason,
+                    );
+                    // An incomplete directory cannot authorize cross-start
+                    // comparison. The same-boot payload above still survives.
+                    await evidence.expectCold(
+                      beforeDirectory: compatible ? expectedContents : [],
+                      afterDirectory: compatible ? expectedContents : [],
+                      directory: finalRows,
+                      complete: complete,
+                      reason: reason,
+                    );
                   });
                   histories++;
                 }
@@ -614,6 +1031,6 @@ void main() {
       }
       expect(histories, 288);
     },
-    timeout: const Timeout(Duration(minutes: 3)),
+    timeout: const Timeout(Duration(minutes: 5)),
   );
 }

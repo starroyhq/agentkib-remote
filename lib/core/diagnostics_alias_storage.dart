@@ -339,10 +339,13 @@ class _DiagnosticAliasStorage {
   Future<bool> acknowledgeRevocations(int count, bool Function() isCurrent) =>
       _secure(() async {
         final secrets = _secrets, marker = aliases;
-        if (secrets == null || marker == null || !isCurrent() || !ready) {
+        if (secrets == null ||
+            marker == null ||
+            !isCurrent() ||
+            !canSaveAliases) {
           return false;
         }
-        if (count == revokedCount && guardClearedLogs) return true;
+        if (ready && count == revokedCount && guardClearedLogs) return true;
         final checkpoint =
             marker == _DiagnosticAliasTable.tombstone || marker == cleared
             ? marker

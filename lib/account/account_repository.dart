@@ -142,7 +142,13 @@ typedef DiagnosticRevocationObservation = ({
 
 enum DiagnosticLoginBoundary { retiring, acceptedLogin }
 
-enum DiagnosticStoredLogin { signedOut, continuous, retired, unverified }
+enum DiagnosticStoredLogin {
+  signedOut,
+  continuous,
+  retired,
+  unverified,
+  unreadable,
+}
 
 enum DiagnosticRetirement {
   dispatch,
@@ -171,7 +177,9 @@ class AccountRepository extends ChangeNotifier {
     required this.store,
     http.Client? client,
     RetireAccountDiagnostics? retireDiagnostics,
-  }) : _client = client ?? http.Client(),
+    void Function(DiagnosticStoredLogin)? observeStoredLogin,
+  }) : _observeStoredLogin = observeStoredLogin,
+       _client = client ?? http.Client(),
        _defaultRetireDiagnostics = retireDiagnostics {
     final suffix = config.development ? '-dev' : '';
     if (![
@@ -217,6 +225,8 @@ class AccountRepository extends ChangeNotifier {
   final _confirmedDeviceRevocations = <String>{};
   Future<bool>? Function(DiagnosticRevocationFact)? _observeDiagnosticFact;
   bool Function(String)? _isDiagnosticDeviceRetired;
+  final void Function(DiagnosticStoredLogin)? _observeStoredLogin;
+  int? _startupReadFailedAt;
   final RetireAccountDiagnostics? _defaultRetireDiagnostics;
   RetireAccountDiagnostics? _hostRetireDiagnostics;
   RetireAccountDiagnostics? get _retireDiagnostics =>
@@ -367,9 +377,22 @@ class AccountRepository extends ChangeNotifier {
     AppConfig config,
   ) async {
     try {
-      final saved = await store.read(_loginStorageKey(config));
-      if (saved == null) return DiagnosticStoredLogin.signedOut;
-      if (saved == _retiredLoginJournal) return DiagnosticStoredLogin.retired;
+      return _diagnosticLoginFromJournal(
+        await store.read(_loginStorageKey(config)),
+        config,
+      );
+    } catch (_) {
+      return DiagnosticStoredLogin.unreadable;
+    }
+  }
+
+  static DiagnosticStoredLogin _diagnosticLoginFromJournal(
+    String? saved,
+    AppConfig config,
+  ) {
+    if (saved == null) return DiagnosticStoredLogin.signedOut;
+    if (saved == _retiredLoginJournal) return DiagnosticStoredLogin.retired;
+    try {
       final data = _decode(saved);
       if (_supportsDiagnosticRevocationCounts(config) &&
           data[_diagnosticCheckpointBoundField] == true &&
@@ -381,9 +404,78 @@ class AccountRepository extends ChangeNotifier {
         return DiagnosticStoredLogin.continuous;
       }
     } catch (_) {
-      // A damaged or unavailable auth journal cannot prove continuity.
+      // A successfully read, damaged journal has no continuity proof.
     }
     return DiagnosticStoredLogin.unverified;
+  }
+
+  bool _canObserveStartupLogin(int session) =>
+      !_disposed &&
+      session == _sessionGeneration &&
+      !_retiringDiagnosticLogin &&
+      profile == null &&
+      _accessToken == null &&
+      _refreshToken == null;
+
+  // The account initializer and local diagnostic retry use the same lane and
+  // owner acquisition. A passive diagnostics read never owns the credential.
+  Future<({String? value, DiagnosticStoredLogin status})> _readStartupJournal(
+    int session,
+    int generation,
+  ) async {
+    final String? saved;
+    try {
+      saved = await store.read(_storageKey);
+    } catch (_) {
+      if (_canObserveStartupLogin(session)) {
+        _startupReadFailedAt = generation;
+        _observeStoredLogin?.call(DiagnosticStoredLogin.unreadable);
+      }
+      rethrow;
+    }
+    final status = _diagnosticLoginFromJournal(saved, config);
+    if (_canObserveStartupLogin(session)) {
+      if (_startupReadFailedAt == generation) {
+        _startupReadFailedAt = null;
+        if (generation == _generation &&
+            error == 'secure_storage_unavailable') {
+          error = null;
+          _changed();
+        }
+      }
+      if (status == DiagnosticStoredLogin.signedOut ||
+          status == DiagnosticStoredLogin.retired) {
+        _restoredLogin = true;
+      }
+      if (status == DiagnosticStoredLogin.retired) {
+        _storedLoginRetirement ??= _StoredLoginRetirement(needsMarker: false);
+      }
+      _observeStoredLogin?.call(status);
+      if (status == DiagnosticStoredLogin.retired) {
+        _resumeStoredLoginRetirement();
+      }
+    }
+    return (value: saved, status: status);
+  }
+
+  /// Reacquires a cold-start retirement after a transient credential read.
+  /// This only reads the local journal and has no path to account requests.
+  Future<DiagnosticStoredLogin> retryDiagnosticLoginRead() async {
+    final session = _sessionGeneration;
+    final generation = _generation;
+    try {
+      return await _storage(() async {
+        if (!_canObserveStartupLogin(session)) {
+          return DiagnosticStoredLogin.unreadable;
+        }
+        final read = await _readStartupJournal(session, generation);
+        return _canObserveStartupLogin(session)
+            ? read.status
+            : DiagnosticStoredLogin.unreadable;
+      });
+    } catch (_) {
+      return DiagnosticStoredLogin.unreadable;
+    }
   }
 
   static bool _validToken(Object? token) =>
@@ -474,20 +566,11 @@ class AccountRepository extends ChangeNotifier {
     _restoring = true;
     _changed();
     try {
-      final saved = await _storage(() async {
-        final saved = await store.read(_storageKey);
-        if (saved == _retiredLoginJournal &&
-            !_disposed &&
-            _storedLoginRetirement == null &&
-            profile == null &&
-            _accessToken == null &&
-            _refreshToken == null) {
-          _restoredLogin = true;
-          _storedLoginRetirement = _StoredLoginRetirement(needsMarker: false);
-          _resumeStoredLoginRetirement();
-        }
-        return saved;
-      });
+      final session = _sessionGeneration;
+      final read = await _storage(
+        () => _readStartupJournal(session, generation),
+      );
+      final saved = read.value;
       _checkIdentity(generation);
       if (saved == null) {
         _restoredLogin = true;

@@ -10,16 +10,37 @@ typedef DiagnosticRevocationState = ({
   bool mayBind,
 });
 
+class _RevokeOperation {
+  _RevokeOperation(this.token, this.position);
+
+  final Object token;
+  final int position;
+  DiagnosticRevokeOutcome? outcome;
+  int? unknownThroughRead;
+}
+
 class _DeviceEvidence {
   bool wasActive = false;
-  int? revokedAt;
-  bool knownNew = false;
+  int? firstDirectoryRevocation;
+  int? confirmedPosition;
   int? confirmedThroughRead;
-  bool seenRevokedInDirectory = false;
-  bool independentlyObserved = false;
-  int? unknownThroughRead;
-  Object? operation;
-  int? dispatchedAt;
+  bool knownNew = false;
+  _RevokeOperation? operation, unknownOperation, directoryCoverage;
+
+  int? get revokedAt {
+    final directory = firstDirectoryRevocation;
+    final receipt = confirmedPosition;
+    if (directory == null) return receipt;
+    final coverage = directoryCoverage;
+    final observed =
+        coverage == null || coverage.outcome == DiagnosticRevokeOutcome.refused
+        ? directory
+        : coverage.position;
+    return receipt == null ? observed : min(receipt, observed);
+  }
+
+  bool get independentlyObserved =>
+      firstDirectoryRevocation != null && firstDirectoryRevocation == revokedAt;
 }
 
 /// Owns one accepted login's evidence. Storage and networking supply facts;
@@ -32,6 +53,7 @@ class DiagnosticRevocationReconciler {
   bool _historyRead = false;
   bool _comparisonLost = false;
   bool _hadBoundRead = false;
+  bool _firstCompleteHasHistory = false;
   bool _isolate = false;
   int? _historicalCount;
   int _cut = -1;
@@ -46,7 +68,7 @@ class DiagnosticRevocationReconciler {
     return evidence != null &&
         (evidence.revokedAt != null ||
             evidence.operation != null ||
-            evidence.unknownThroughRead != null);
+            evidence.unknownOperation != null);
   }
 
   void clearThrough(int position) => _cut = max(_cut, position);
@@ -68,8 +90,7 @@ class DiagnosticRevocationReconciler {
         if (device.revokedAt == null) device.wasActive = true;
       case DiagnosticRevokeDispatch(:final deviceId, :final operation):
         final device = _device(deviceId);
-        device.operation = operation;
-        device.dispatchedAt = position;
+        device.operation = _RevokeOperation(operation, position);
         clearThrough(position);
       case DiagnosticRevokeCompletion(
         :final deviceId,
@@ -78,18 +99,23 @@ class DiagnosticRevocationReconciler {
         :final outcome,
       ):
         final device = _device(deviceId);
-        if (!identical(device.operation, operation)) return;
+        final active = device.operation;
+        if (active == null || !identical(active.token, operation)) return;
+        active.outcome = outcome;
         switch (outcome) {
           case DiagnosticRevokeOutcome.confirmed:
-            device.revokedAt ??= device.dispatchedAt;
+            device.confirmedPosition ??= active.position;
             device.confirmedThroughRead ??= readsStarted;
-            device.unknownThroughRead = null;
+            device.unknownOperation = null;
           case DiagnosticRevokeOutcome.unknown:
             if (device.revokedAt == null) {
-              device.unknownThroughRead = readsStarted;
+              active.unknownThroughRead = readsStarted;
+              device.unknownOperation = active;
             }
           case DiagnosticRevokeOutcome.refused:
-            if (device.unknownThroughRead == null) device.dispatchedAt = null;
+            // A matching directory observation keeps its original position
+            // even if it arrived while this now-refused dispatch was pending.
+            break;
         }
         device.operation = null;
     }
@@ -112,7 +138,7 @@ class DiagnosticRevocationReconciler {
           continue;
         }
         final receipt = entry.value.confirmedThroughRead;
-        if (!entry.value.seenRevokedInDirectory &&
+        if (entry.value.firstDirectoryRevocation == null &&
             receipt != null &&
             fact.request <= receipt) {
           coversReceipts = false;
@@ -127,32 +153,31 @@ class DiagnosticRevocationReconciler {
     for (final row in fact.rows.entries) {
       final device = _device(row.key);
       if (row.value) {
-        if (device.revokedAt == null) {
-          final coveredByDispatch =
-              device.operation != null || device.unknownThroughRead != null;
-          device.revokedAt = coveredByDispatch ? device.dispatchedAt : position;
-          device.independentlyObserved = !coveredByDispatch;
+        if (device.firstDirectoryRevocation == null) {
+          device.firstDirectoryRevocation = position;
+          // An earlier unknown operation remains an independent reason for
+          // coverage even if a second dispatch later comes back refused.
+          device.directoryCoverage =
+              device.unknownOperation ?? device.operation;
           device.knownNew =
               device.wasActive ||
               previous != null && !previous.contains(row.key);
         }
-        device.seenRevokedInDirectory = true;
-        device.unknownThroughRead = null;
+        device.unknownOperation = null;
       } else {
         final receipt = device.confirmedThroughRead;
         if (device.revokedAt == null ||
             receipt != null &&
                 fact.request <= receipt &&
-                !device.seenRevokedInDirectory) {
+                device.firstDirectoryRevocation == null) {
           device.wasActive = true;
         }
-        final unknown = device.unknownThroughRead;
+        final unknown = device.unknownOperation?.unknownThroughRead;
         if (complete &&
             !contradictsHistory &&
             unknown != null &&
             fact.request > unknown) {
-          device.unknownThroughRead = null;
-          if (device.operation == null) device.dispatchedAt = null;
+          device.unknownOperation = null;
         }
       }
     }
@@ -164,9 +189,12 @@ class DiagnosticRevocationReconciler {
 
     // Keep the original set as admitted, including when a local receipt makes
     // its count stale. It can still prove an unrelated revoke against h.
-    if (previous == null && !_comparisonLost) {
+    if (previous == null) {
+      // A partial page revokes permission to persist a cross-launch count.
+      // A later full view still proves which devices can be new this boot.
       _firstCompleteRevoked = Set.unmodifiable(revoked);
       _firstComplete = fact;
+      _firstCompleteHasHistory = _hadBoundRead;
       if (!fact.bound && fact.mayBind) _isolate = true;
     }
     if (_comparisonLost) return;
@@ -208,7 +236,10 @@ class DiagnosticRevocationReconciler {
     final first = _firstComplete;
     final historicalCount = _historicalCount;
     final firstRevoked = _firstCompleteRevoked;
-    if (first != null && firstRevoked != null && first.bound && _historyRead) {
+    if (first != null &&
+        firstRevoked != null &&
+        _firstCompleteHasHistory &&
+        _historyRead) {
       if (historicalCount == null) {
         _loseComparison(first);
       } else {

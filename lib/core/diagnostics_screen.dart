@@ -25,6 +25,37 @@ enum DiagnosticShareOutcome { completed, cancelled, unconfirmed }
 typedef DiagnosticShare =
     Future<DiagnosticShareOutcome> Function(String document, Rect origin);
 
+/// Writes the export, then revalidates its eligibility immediately before the
+/// native handoff. Files still owned by the app are always removed.
+Future<DiagnosticShareOutcome> shareDiagnosticFile(
+  String document,
+  Rect origin,
+  bool Function() current,
+) async {
+  final temporary = await getTemporaryDirectory();
+  if (!current()) return DiagnosticShareOutcome.cancelled;
+  final directory = await temporary.createTemp('agentkib-diagnostics-');
+  try {
+    if (!current()) return DiagnosticShareOutcome.cancelled;
+    final file = File('${directory.path}/agentkib-diagnostics.json');
+    await file.writeAsString(document, flush: true);
+    if (!current()) return DiagnosticShareOutcome.cancelled;
+    final result = await SharePlus.instance.share(
+      ShareParams(
+        files: [XFile(file.path, mimeType: 'application/json')],
+        sharePositionOrigin: origin,
+      ),
+    );
+    return switch (result.status) {
+      ShareResultStatus.success => DiagnosticShareOutcome.completed,
+      ShareResultStatus.dismissed => DiagnosticShareOutcome.cancelled,
+      ShareResultStatus.unavailable => DiagnosticShareOutcome.unconfirmed,
+    };
+  } finally {
+    await directory.delete(recursive: true);
+  }
+}
+
 final diagnosticHostRatesProvider =
     Provider<Future<List<HostRateDiagnostic>> Function()>(
       (ref) => () async {
@@ -156,42 +187,13 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
       output = captured;
       if (!current()) return;
       await (widget.share?.call(captured.document, origin) ??
-          _share(captured.document, origin, current));
+          shareDiagnosticFile(captured.document, origin, current));
     } catch (error) {
       if (!current()) return;
       log.recordError(error, source: DiagnosticErrorSource.export);
       setState(() => _exportFailed = true);
     } finally {
       if (mounted) setState(() => _exportGeneration = null);
-    }
-  }
-
-  Future<DiagnosticShareOutcome> _share(
-    String document,
-    Rect origin,
-    bool Function() current,
-  ) async {
-    final temporary = await getTemporaryDirectory();
-    if (!current()) return DiagnosticShareOutcome.cancelled;
-    final directory = await temporary.createTemp('agentkib-diagnostics-');
-    try {
-      if (!current()) return DiagnosticShareOutcome.cancelled;
-      final file = File('${directory.path}/agentkib-diagnostics.json');
-      await file.writeAsString(document, flush: true);
-      if (!current()) return DiagnosticShareOutcome.cancelled;
-      final result = await SharePlus.instance.share(
-        ShareParams(
-          files: [XFile(file.path, mimeType: 'application/json')],
-          sharePositionOrigin: origin,
-        ),
-      );
-      return switch (result.status) {
-        ShareResultStatus.success => DiagnosticShareOutcome.completed,
-        ShareResultStatus.dismissed => DiagnosticShareOutcome.cancelled,
-        ShareResultStatus.unavailable => DiagnosticShareOutcome.unconfirmed,
-      };
-    } finally {
-      await directory.delete(recursive: true);
     }
   }
 

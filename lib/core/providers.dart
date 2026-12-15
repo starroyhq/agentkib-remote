@@ -13,11 +13,18 @@ final secretStoreProvider = Provider<SecretStore>(
 );
 final accountProvider = ChangeNotifierProvider((ref) {
   final config = ref.watch(configProvider);
+  final diagnostics = ref.read(diagnosticsProvider);
   final repository = AccountRepository(
     config: config,
     store: ref.watch(secretStoreProvider),
     client: createDevelopmentHttpClient(development: config.development),
-    retireDiagnostics: ref.read(diagnosticsProvider).retireAccountDiagnostics,
+    retireDiagnostics: diagnostics.retireAccountDiagnostics,
+    observeStoredLogin: diagnostics.observeAccountStoredLogin,
+  );
+  ref.onDispose(
+    diagnostics.attachDiagnosticLoginReader(
+      repository.retryDiagnosticLoginRead,
+    ),
   );
   unawaited(repository.initialize());
   return repository;
