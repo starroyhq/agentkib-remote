@@ -328,20 +328,17 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                                               }
                                               final result = await perform(
                                                 context,
-                                                () => account.mutate(
-                                                  '/v1/account/devices/${Uri.encodeComponent(device.id)}',
-                                                  {},
-                                                  'DELETE',
+                                                () => account.revokeDevice(
+                                                  device.id,
                                                 ),
                                               );
+                                              final address =
+                                                  device.connectionUri?.origin;
                                               if (result != null &&
-                                                  identity.valid) {
+                                                  identity.valid &&
+                                                  address != null) {
                                                 await host
-                                                    .clearComputerSnapshot(
-                                                      device
-                                                          .connectionUri
-                                                          ?.origin,
-                                                    );
+                                                    .clearComputerSnapshot(address);
                                               }
                                               if (mounted && identity.valid) {
                                                 await _refresh();

@@ -122,18 +122,14 @@ class _AccountScreenState extends ConsumerState<AccountScreen>
         !identity.valid) {
       return;
     }
+    final host = ref.read(hostProvider);
     final result = await perform(
       context,
-      () => account.mutate(
-        '/v1/account/devices/${Uri.encodeComponent(device.id)}',
-        {},
-        'DELETE',
-      ),
+      () => account.revokeDevice(device.id),
     );
-    if (result != null && identity.valid) {
-      await ref
-          .read(hostProvider)
-          .clearComputerSnapshot(device.connectionUri?.origin);
+    final address = device.connectionUri?.origin;
+    if (result != null && identity.valid && address != null) {
+      await host.clearComputerSnapshot(address);
     }
     if (mounted && identity.valid) {
       setState(() {
@@ -1095,9 +1091,7 @@ class SecurityScreen extends ConsumerWidget {
       return;
     }
     await _sensitive(context, ref, (repository) async {
-      await repository.mutate('/v1/account', {}, 'DELETE');
-      identity.check();
-      await repository.forgetLocalLogin();
+      await repository.deleteAccount();
       if (context.mounted) Navigator.pop(context);
     });
   }

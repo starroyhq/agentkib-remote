@@ -3,6 +3,7 @@ package ai.agentkib.remote
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
+import io.flutter.plugin.common.MethodChannel
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.LinkProperties
@@ -14,6 +15,7 @@ import android.os.Looper
 class MainActivity : FlutterActivity() {
     private var networkChannel: EventChannel? = null
     private var monitor: RemoteNetworkMonitor? = null
+    private var diagnosticsStorageChannel: MethodChannel? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -22,6 +24,9 @@ class MainActivity : FlutterActivity() {
         networkChannel = EventChannel(
             flutterEngine.dartExecutor.binaryMessenger, "ai.agentkib.remote/network"
         ).also { it.setStreamHandler(handler) }
+        diagnosticsStorageChannel = registerDiagnosticSecretStorage(
+            applicationContext, flutterEngine.dartExecutor.binaryMessenger
+        )
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
@@ -29,6 +34,8 @@ class MainActivity : FlutterActivity() {
         networkChannel?.setStreamHandler(null)
         networkChannel = null
         monitor = null
+        diagnosticsStorageChannel?.setMethodCallHandler(null)
+        diagnosticsStorageChannel = null
         super.cleanUpFlutterEngine(flutterEngine)
     }
 }

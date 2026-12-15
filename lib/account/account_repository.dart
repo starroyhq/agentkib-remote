@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
+import 'package:agentkib_client/agentkib_client.dart' show HostConnection;
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -174,6 +175,9 @@ class AccountRepository extends ChangeNotifier {
   bool _restoredLogin = false;
   bool _retiringDiagnosticLogin = false;
   final _diagnosticBoundaries = StreamController<void>.broadcast(sync: true);
+  final _diagnosticRevocations = StreamController<void>.broadcast(sync: true);
+  final _dispatchedRevocations = <String>{};
+  final _observedRevocations = <String>{};
   int _operationTicket = 0;
   int? _authenticationGeneration;
   _LoginVerification? _loginVerification;
@@ -213,11 +217,23 @@ class AccountRepository extends ChangeNotifier {
         profile == null &&
         _refreshToken == null &&
         _accessToken == null,
-    accountId: _retiringDiagnosticLogin ? null : profile?.id,
-    sessionId: _retiringDiagnosticLogin ? null : _session?.$2,
+    accountId: _retiringDiagnosticLogin || uncertain ? null : profile?.id,
+    sessionId: _retiringDiagnosticLogin || uncertain ? null : _session?.$2,
   );
 
   Stream<void> get diagnosticLoginBoundaries => _diagnosticBoundaries.stream;
+
+  /// A dispatch retiring this installation's diagnostic associations, or the
+  /// first authoritative directory evidence of a revocation elsewhere.
+  Stream<void> get diagnosticDeviceRevocations => _diagnosticRevocations.stream;
+
+  bool isDiagnosticOriginRetired(Uri origin) {
+    if (_retiringDiagnosticLogin) return true;
+    if (!HostConnection.isOfficialRelayOrigin(origin)) return false;
+    final device = origin.host.split('.').first;
+    return _dispatchedRevocations.contains(device) ||
+        _observedRevocations.contains(device);
+  }
 
   void _advanceDiagnosticLogin() {
     if (_disposed) return;
@@ -651,6 +667,16 @@ class AccountRepository extends ChangeNotifier {
     if (read == _deviceRead && mutation == _deviceMutation) {
       _devices = result;
       hasDeviceDirectory = true;
+      var clearDiagnostics = false;
+      for (final device in result.where((device) => device.revoked)) {
+        final alreadyCleared = _dispatchedRevocations.remove(device.id);
+        if (_observedRevocations.add(device.id) && !alreadyCleared) {
+          clearDiagnostics = true;
+        }
+      }
+      if (clearDiagnostics && !_retiringDiagnosticLogin) {
+        _diagnosticRevocations.add(null);
+      }
       _changed();
     }
     return cachedDevices;
@@ -916,6 +942,54 @@ class AccountRepository extends ChangeNotifier {
     }
   });
 
+  /// Revokes an account computer after the caller has reauthenticated.
+  Future<Json> revokeDevice(String id) async {
+    if (uncertain) throw const AccountException('outcome_unconfirmed');
+    return _run(() async {
+      final generation = _generation;
+      var retired = false;
+      try {
+        return await _request(
+          'DELETE',
+          '/v1/account/devices/${Uri.encodeComponent(id)}',
+          beforeSend: () {
+            retired = !_observedRevocations.contains(id) &&
+                _dispatchedRevocations.add(id);
+            if (retired) _diagnosticRevocations.add(null);
+          },
+        );
+      } on AccountException catch (failure) {
+        if (retired && generation == _generation && !failure.uncertain) {
+          _dispatchedRevocations.remove(id);
+        }
+        rethrow;
+      }
+    });
+  }
+
+  /// Deletes the currently verified account and settles that login once.
+  Future<void> deleteAccount() async {
+    if (uncertain) throw const AccountException('outcome_unconfirmed');
+    return _run(() async {
+      final generation = _generation;
+      var sent = false;
+      try {
+        await _request('DELETE', '/v1/account', beforeSend: () {
+          sent = true;
+          _retireDiagnosticLogin();
+        });
+        _checkIdentity(generation);
+        await _clear(definite: true);
+      } finally {
+        // A failed deletion may leave the login usable. Its retired
+        // diagnostic generation stays retired even when new proof arrives.
+        if (sent && generation == _generation) {
+          _retiringDiagnosticLogin = false;
+        }
+      }
+    });
+  }
+
   /// After the account itself was deleted.
   Future<void> forgetLocalLogin() => _clear(definite: true);
 
@@ -1117,6 +1191,8 @@ class AccountRepository extends ChangeNotifier {
       _session = null;
       _restoredLogin = true;
       _retiringDiagnosticLogin = false;
+      _dispatchedRevocations.clear();
+      _observedRevocations.clear();
       _advanceDiagnosticLogin();
       _devices = const [];
       hasDeviceDirectory = false;
@@ -1140,6 +1216,7 @@ class AccountRepository extends ChangeNotifier {
     Map<String, String>? queryParameters,
     bool authenticated = true,
     bool afterUnauthorized = false,
+    VoidCallback? beforeSend,
   }) async {
     if (!RegExp(r'^/v1/(auth|account)(/|$)').hasMatch(path) ||
         path.contains('..') ||
@@ -1166,6 +1243,10 @@ class AccountRepository extends ChangeNotifier {
       request.body = jsonEncode(body);
     }
     http.Response response;
+    if (beforeSend != null) {
+      beforeSend();
+      _checkIdentity(generation);
+    }
     try {
       response = await (() async {
         final streamed = await _client.send(request);
@@ -1263,6 +1344,8 @@ class AccountRepository extends ChangeNotifier {
     ++_generation;
     ++_sessionGeneration;
     _retiringDiagnosticLogin = false;
+    _dispatchedRevocations.clear();
+    _observedRevocations.clear();
     _accessToken = null;
     _refreshToken = null;
     _refreshRecovery = false;
@@ -1315,6 +1398,7 @@ class AccountRepository extends ChangeNotifier {
     ++_generation;
     _client.close();
     unawaited(_diagnosticBoundaries.close());
+    unawaited(_diagnosticRevocations.close());
     unawaited(_endings.close());
     super.dispose();
   }

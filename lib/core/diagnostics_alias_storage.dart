@@ -123,10 +123,10 @@ class _DiagnosticAliasStorage {
     }
   }
 
-  Future<bool> writeAliases(String? value) =>
-      _secure(() => _writeAliases(value));
+  Future<bool> writeAliases(String? value, {required bool retiring}) =>
+      _secure(() => _writeAliases(value, retiring: retiring));
 
-  Future<bool> _writeAliases(String? value) async {
+  Future<bool> _writeAliases(String? value, {required bool retiring}) async {
     final secrets = _secrets;
     if (secrets == null) return true;
     if (value == null) {
@@ -137,8 +137,10 @@ class _DiagnosticAliasStorage {
       if (ready && (aliases == null || aliases == _aliasesRetired)) return true;
       return _removeAliases(secrets);
     }
-    if (ready && aliases == value) return true;
-    return _writeVerified(secrets, value);
+    if (ready && aliases == value && !retiring) return true;
+    // Ordinary checkpoints can be dropped after a crash. An invalidation
+    // cannot rely on an Android SharedPreferences cache readback.
+    return _writeVerified(secrets, value, durable: retiring);
   }
 
   /// This barrier does not wait for a preference write already in progress.
@@ -163,9 +165,17 @@ class _DiagnosticAliasStorage {
     return _writeVerified(secrets, checkpoint ?? cleared);
   });
 
-  Future<bool> _writeVerified(SecretStore secrets, String value) async {
+  Future<bool> _writeVerified(
+    SecretStore secrets,
+    String value, {
+    bool durable = true,
+  }) async {
     try {
-      await secrets.write(_key, value);
+      if (durable && secrets is PlatformSecretStore) {
+        await secrets.writeDurably(_key, value);
+      } else {
+        await secrets.write(_key, value);
+      }
       if (await secrets.read(_key) == value) {
         aliases = value;
         ready = true;
@@ -180,7 +190,11 @@ class _DiagnosticAliasStorage {
 
   Future<bool> _removeAliases(SecretStore secrets) async {
     try {
-      await secrets.delete(_key);
+      if (secrets is PlatformSecretStore) {
+        await secrets.deleteDurably(_key);
+      } else {
+        await secrets.delete(_key);
+      }
       if (await secrets.read(_key) == null) {
         aliases = null;
         ready = true;
@@ -202,13 +216,29 @@ class _DiagnosticAliasStorage {
     return saved;
   }
 
-  Future<bool> clear(SharedPreferences store) async {
+  // The secure lane can invalidate the old logs even if a preference write
+  // ahead of their physical removal has stopped making progress.
+  Future<bool> beginClear() => _secure(() async {
     final secrets = _secrets;
-    final marked =
-        secrets != null &&
-        await _secure(
-          () => _writeVerified(secrets, _DiagnosticAliasTable.tombstone),
-        );
+    if (secrets == null) return true;
+    final marked = await _writeVerified(
+      secrets,
+      _DiagnosticAliasTable.tombstone,
+    );
+    if (marked) {
+      guardClearedLogs = true;
+      _logsAccessible = false;
+    }
+    return marked;
+  });
+
+  Future<bool> finishClear(
+    SharedPreferences store,
+    Future<bool> fence,
+    bool Function() isCurrent,
+  ) async {
+    final marked = await fence;
+    if (!isCurrent()) return false;
     final removedEvents = await _writeLog(
       store,
       AppDiagnostics._storageKey,
@@ -232,20 +262,30 @@ class _DiagnosticAliasStorage {
     } catch (_) {
       // The preferences instance alone may only reflect its own cache.
     }
+    if (!isCurrent()) return false;
     // Leave the pending marker through a failed or interrupted log clear so
     // cold boot cannot restore those rows. New logs wait behind this barrier.
+    final secrets = _secrets;
     if (secrets == null) return logsCleared;
-    if (!logsCleared) {
-      if (!marked) {
-        await _secure(
-          () => _writeVerified(secrets, _DiagnosticAliasTable.tombstone),
-        );
+    return _secure(() async {
+      if (!isCurrent()) return false;
+      if (!logsCleared) {
+        if (!marked) {
+          final retired = await _writeVerified(
+            secrets,
+            _DiagnosticAliasTable.tombstone,
+          );
+          if (retired) {
+            guardClearedLogs = true;
+            _logsAccessible = false;
+          }
+        }
+        return false;
       }
-      return false;
-    }
-    final confirmed = await _secure(() => _writeVerified(secrets, cleared));
-    guardClearedLogs = confirmed || marked;
-    _logsAccessible = confirmed;
-    return confirmed;
+      final confirmed = await _writeVerified(secrets, cleared);
+      guardClearedLogs = confirmed || marked;
+      _logsAccessible = confirmed;
+      return confirmed;
+    });
   }
 }

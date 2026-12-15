@@ -228,6 +228,7 @@ class HostRepository extends ChangeNotifier {
     this.accountId,
     this.accountProof,
     this.diagnosticLogin,
+    this.diagnosticOriginRetired,
     this.requireOfficialAccount = false,
     AppDiagnostics? diagnostics,
     Map<String, HostRequestBackoff>? requestBackoffs,
@@ -244,6 +245,7 @@ class HostRepository extends ChangeNotifier {
   final String? Function()? accountId;
   final Future<DeviceLoginProof> Function(AccountLoginChallenge)? accountProof;
   final DiagnosticLoginState Function()? diagnosticLogin;
+  final bool Function(Uri origin)? diagnosticOriginRetired;
   final bool requireOfficialAccount;
 
   static bool isOfficialRelay(Uri origin) =>
@@ -285,7 +287,10 @@ class HostRepository extends ChangeNotifier {
     _access = value;
     if (value?.status == 'ended' && previous?.status != 'ended') {
       _diagnosticDevices.remove(current?.address);
-      if (clearDiagnostics) diagnostics.clear();
+      final origin = client?.connection.baseUri;
+      if (clearDiagnostics && !_isDiagnosticOriginRetired(origin)) {
+        diagnostics.clear();
+      }
     }
     final connected = client;
     if (connected != null) {
@@ -321,6 +326,9 @@ class HostRepository extends ChangeNotifier {
         accountId: accountId?.call(),
         sessionId: null,
       );
+
+  bool _isDiagnosticOriginRetired(Uri? origin) =>
+      origin != null && diagnosticOriginRetired?.call(origin) == true;
 
   _DiagnosticPairingBoundary _diagnosticBoundary({bool forPairing = false}) => (
     diagnostics: diagnostics.generation,
@@ -435,6 +443,7 @@ class HostRepository extends ChangeNotifier {
     }
 
     final route = connection.connection.baseUri;
+    if (_isDiagnosticOriginRetired(route)) return null;
     final currentLogin = _diagnosticLogin;
     final id = currentLogin.accountId, session = currentLogin.sessionId;
     final entry = saved
@@ -1960,7 +1969,9 @@ class HostRepository extends ChangeNotifier {
         isCurrent: eligible,
       );
     } finally {
-      if (eligible() && target.accessState?.status == 'ended') {
+      if (eligible() &&
+          target.accessState?.status == 'ended' &&
+          !_isDiagnosticOriginRetired(route.baseUri)) {
         diagnostics.clear();
       }
       try {
@@ -3127,10 +3138,9 @@ class HostRepository extends ChangeNotifier {
     }
   }
 
-  /// Account-side revocation clears diagnostics even without an address.
-  Future<void> clearComputerSnapshot(String? address) async {
-    diagnostics.clear();
-    if (address == null) return;
+  /// Retires the target's cached directory on receipt of an account revocation.
+  /// The account's dispatch boundary has already cleared the diagnostic log.
+  Future<void> clearComputerSnapshot(String address) async {
     final normalized = connection(address).baseUri.origin;
     if (current?.address == normalized) disconnect();
     await _snapshotStorage(() => _snapshots.remove(normalized));
@@ -3261,6 +3271,7 @@ final hostProvider = ChangeNotifierProvider((ref) {
     requestBackoffs: requestBackoffs,
     requireOfficialAccount: true,
     diagnosticLogin: () => account.diagnosticLogin,
+    diagnosticOriginRetired: account.isDiagnosticOriginRetired,
     accountId: () => account.profile?.id,
     accountProof: (challenge) => account.deviceLoginProof(
       deviceId: challenge.deviceId,
@@ -3306,6 +3317,9 @@ final hostProvider = ChangeNotifierProvider((ref) {
     accountBoundaryCleared = true;
     repository.diagnostics.clear();
   });
+  final diagnosticRevocations = account.diagnosticDeviceRevocations.listen((_) {
+    repository.diagnostics.clear();
+  });
   void accountChanged() {
     if (account.profile == null || adopted == account.identityGeneration) {
       return;
@@ -3337,6 +3351,7 @@ final hostProvider = ChangeNotifierProvider((ref) {
     account.removeListener(accountChanged);
     unawaited(endings.cancel());
     unawaited(diagnosticBoundaries.cancel());
+    unawaited(diagnosticRevocations.cancel());
   });
   return repository;
 });

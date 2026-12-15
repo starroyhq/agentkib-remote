@@ -88,15 +88,17 @@ void main() {
   );
 
   test(
-    'account revocation of an unselected computer clears diagnostics',
+    'settling an account revocation preserves diagnostics started after dispatch',
     () async {
       await repository.connect(_firstAddress);
       await repository.connect(_secondAddress);
-      diagnostics.recordLifecycle(_oldLifecycle);
+      diagnostics.recordLifecycle(_newLifecycle);
+      final generation = diagnostics.generation;
 
       await repository.clearComputerSnapshot(_firstAddress);
 
-      expect(diagnostics.length, 0);
+      expect(diagnostics.generation, generation);
+      expect(_lifecycleStates(diagnostics), [_newLifecycle.name]);
       expect(repository.current?.address, _secondAddress);
     },
   );

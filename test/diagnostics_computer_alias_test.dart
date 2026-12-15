@@ -50,6 +50,9 @@ class _PausedPreferences implements SharedPreferences {
   Future<bool> remove(String key) => store.remove(key);
 
   @override
+  Future<void> reload() => store.reload();
+
+  @override
   Future<bool> setString(String key, String value) async {
     if (paused && !writeStarted.isCompleted) {
       writeStarted.complete();
@@ -720,4 +723,118 @@ void main() {
     expect(saved, contains(_localNumbers(current).last));
     expect(_rows(current.exportJson()), hasLength(72));
   });
+
+  test('a cold same-address replacement retires A before B then A', () async {
+    final a = host('primary', 'phone-a');
+    final replacement = host('primary', 'phone-b');
+    final other = host('peer', 'other-phone');
+
+    for (final current in [a, replacement, a]) {
+      final process = log();
+      await process.initialize();
+      route(process, other, verify(process, other));
+      route(process, current, verify(process, current), true);
+      await pumpEventQueue();
+      final routes = _rows(
+        process.exportJson(),
+      ).where((row) => row['kind'] == 'route');
+      final primary = routes.where((row) => row['state'] == 'lan');
+      final peer = routes.where((row) => row['state'] == 'public');
+      expect(
+        primary.map((row) => row['computer']).toSet(),
+        hasLength(primary.length),
+      );
+      expect(peer.map((row) => row['computer']).toSet(), hasLength(1));
+      now = now.add(const Duration(minutes: 10));
+      closeLog(process);
+    }
+  });
+
+  test(
+    'clear fences the two logs while an older preference write is stalled',
+    () async {
+      final a = host('mac-a'), storage = _PausedPreferences(preferences);
+      final current = AppDiagnostics(
+        now: () => now,
+        loadStore: () async => storage,
+        secretStore: secrets,
+      );
+      addTearDown(current.dispose);
+      await current.initialize();
+      final scope = verify(current, a);
+      failure(current, a, scope);
+      await pumpEventQueue();
+      expect(secrets.values[_tableKey], contains('"groups"'));
+
+      storage.paused = true;
+      route(current, a, scope, true);
+      await storage.writeStarted.future;
+      final persisted = {
+        _eventsKey: preferences.getString(_eventsKey)!,
+        _failuresKey: preferences.getString(_failuresKey)!,
+      };
+      late _Secrets afterCrash;
+      try {
+        current.clear();
+        await pumpEventQueue();
+        expect(secrets.values[_tableKey], '{"version":1,"clearing":true}');
+        expect(current.clearInProgress, isTrue);
+        expect(storage.resume.isCompleted, isFalse);
+        afterCrash = _Secrets()..values.addAll(secrets.values);
+      } finally {
+        storage.resume.complete();
+      }
+      await pumpEventQueue();
+
+      SharedPreferences.setMockInitialValues(persisted);
+      preferences = await SharedPreferences.getInstance();
+      secrets = afterCrash;
+      final restarted = log();
+      await restarted.initialize();
+      expect(restarted.hasEvents, isFalse);
+      expect(_rows(restarted.exportJson()), isEmpty);
+      await pumpEventQueue();
+      expect(secrets.values[_tableKey], _cleared);
+    },
+  );
+
+  testWidgets(
+    'waiting for a stalled clear allows a retry without an old completion',
+    (tester) async {
+      final a = host('mac-a'), storage = _PausedPreferences(preferences);
+      final current = AppDiagnostics(
+        now: () => now,
+        loadStore: () async => storage,
+        secretStore: secrets,
+      );
+      addTearDown(current.dispose);
+      current.addListener(() {});
+      await current.initialize();
+      final scope = verify(current, a);
+      route(current, a, scope);
+      await tester.pump();
+      storage.paused = true;
+      route(current, a, scope, true);
+      await tester.pump();
+      expect(storage.writeStarted.isCompleted, isTrue);
+      try {
+        current.clear();
+        await tester.pump(const Duration(seconds: 5));
+        expect(current.clearInProgress, isFalse);
+        expect(current.clearFailed, isTrue);
+        expect(current.canClear, isTrue);
+        expect(secrets.values[_tableKey], '{"version":1,"clearing":true}');
+        current.clear();
+        expect(current.clearInProgress, isTrue);
+        current.recordLifecycle(DiagnosticLifecycleState.resumed);
+      } finally {
+        storage.resume.complete();
+      }
+      await tester.pump();
+      expect(current.clearInProgress, isFalse);
+      expect(current.clearFailed, isFalse);
+      expect(_rows(current.exportJson()).single['state'], 'resumed');
+      expect(preferences.getString(_eventsKey), contains('resumed'));
+    },
+  );
 }

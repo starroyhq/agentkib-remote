@@ -338,7 +338,11 @@ final class DiagnosticCapabilities {
   };
 }
 
-typedef DiagnosticExport = ({String document, bool Function() isCurrent});
+typedef DiagnosticExport = ({
+  String document,
+  bool Function() isCurrent,
+  Duration? Function() timeUntilExpiry,
+});
 
 /// Available only from access verified on the connection that owns the event.
 class DiagnosticComputerScope {
@@ -378,6 +382,7 @@ class AppDiagnostics extends ChangeNotifier {
   static const _storageKey = 'diagnostics.events.v1';
   static const _sendFailureStorageKey = 'diagnostics.sendFailures.v1';
   static const _maxStoredLength = 256 * 1024;
+  static const _clearWarningDelay = Duration(seconds: 5);
   final DiagnosticBuildInfo buildInfo;
   final DateTime Function() _now;
   final Future<SharedPreferences> Function()? _loadStore;
@@ -394,8 +399,10 @@ class AppDiagnostics extends ChangeNotifier {
   List<int> _salt = _newSalt();
   SharedPreferences? _store;
   Future<void>? _initialization, _saving;
-  Timer? _sendFailureExpiry, _aliasExpiry;
+  Future<bool>? _clearFence;
+  Timer? _sendFailureExpiry, _aliasExpiry, _clearWarning;
   DateTime? _aliasExpiryAt, _lastAliasTime;
+  Stopwatch? _clearWait;
   bool _storageDirty = false;
   bool _aliasRestoreComplete = false;
   bool _clearRequested = false;
@@ -416,9 +423,12 @@ class AppDiagnostics extends ChangeNotifier {
       hasEvents ||
       _aliases.groups.isNotEmpty ||
       _aliasStorage.mayContainAliases ||
-      _clearFailed;
-  bool get clearInProgress => _clearInProgress;
-  bool get clearFailed => _clearFailed;
+      clearFailed;
+  bool get clearInProgress => _clearInProgress && !_clearWaitExpired;
+  bool get clearFailed => _clearFailed || _clearWaitExpired;
+  bool get _clearWaitExpired =>
+      _clearInProgress &&
+      (_clearWait?.elapsed ?? Duration.zero) >= _clearWarningDelay;
 
   static List<int> _newSalt() {
     final random = Random.secure();
@@ -510,7 +520,8 @@ class AppDiagnostics extends ChangeNotifier {
         ));
     final now = _now().toUtc();
     if (_canGroupComputers && _pruneAliases(now)) {
-      if (_markVerified(identity)) _notifyAfterBuild();
+      final matched = _markVerified(identity, now);
+      if (!matched && previous != identity) _retireUnverifiedPairings(now);
       if (attemptId != null) {
         final attempt = _alias('attempt', ['$attemptId']);
         if (_linkableStarts.containsKey(attempt)) {
@@ -527,7 +538,10 @@ class AppDiagnostics extends ChangeNotifier {
     _computerScopes[client]?._active = false;
   }
 
-  void invalidateComputer(String origin) {
+  void invalidateComputer(String origin) =>
+      unawaited(_invalidateComputer(origin));
+
+  Future<void> _invalidateComputer(String origin) async {
     if (_disposed) return;
     _pairingFences[origin] = (_pairingFences[origin] ?? 0) + 1;
     _pairingGeneration++;
@@ -538,38 +552,55 @@ class AppDiagnostics extends ChangeNotifier {
     _aliases.groups.removeWhere(
       (group) => group.verified == null || group.verified!.origin == origin,
     );
-    _pairingErasurePending = true;
-    _aliasesPruned(_now().toUtc());
+    final erased = _persistPairingRetirement(_now().toUtc());
     // Also change the retained log so a leftover table cannot match the old
     // checksum when a replacement pairing has the same identity fields.
     recordConnection(
       hostKey: origin,
       state: DiagnosticConnectionState.accessChanged,
     );
+    await erased;
   }
 
   /// A pairing POST may succeed even when the following access read fails.
   /// Fence the old binding first, including a bounded local write attempt.
-  Future<void> invalidateBeforePairing(String origin) async {
-    invalidateComputer(origin);
-    if (_loadStore == null || !_aliasStorage.mayContainAliases) return;
-    await _aliasStorage
-        .retireBeforePairing(_now().toUtc())
-        .timeout(const Duration(seconds: 2), onTimeout: () => false);
+  Future<void> invalidateBeforePairing(String origin) => _invalidateComputer(
+    origin,
+  ).timeout(const Duration(seconds: 2), onTimeout: () {});
+
+  Future<void> _persistPairingRetirement(DateTime now) async {
+    _pairingErasurePending = true;
+    _aliasesPruned(now);
+    if (_loadStore != null && _aliasStorage.mayContainAliases) {
+      await _aliasStorage.retireBeforePairing(now);
+    }
   }
 
-  bool _markVerified(_DiagnosticPairingIdentity identity) {
+  void _retireUnverifiedPairings(DateTime now) {
+    final count = _aliases.groups.length;
+    // Without a matching full proof, an unverified row could belong to the
+    // superseded pairing. Retire it without indexing addresses on disk.
+    _aliases.groups.removeWhere((group) => group.verified == null);
+    if (_aliases.groups.length != count) {
+      unawaited(_persistPairingRetirement(now));
+    }
+  }
+
+  bool _markVerified(_DiagnosticPairingIdentity identity, DateTime now) {
     final matches = _aliases.groups
         .where((group) => group.matches(identity))
         .toList();
     if (matches.length > 1) {
       _aliases.groups.removeWhere(matches.contains);
-      _aliasesPruned(_now().toUtc());
+      unawaited(_persistPairingRetirement(now));
       return false;
     }
     final group = matches.singleOrNull;
-    if (group == null || group.verified == identity) return false;
-    group.verified = identity;
+    if (group == null) return false;
+    if (group.verified != identity) {
+      group.verified = identity;
+      _notifyAfterBuild();
+    }
     return true;
   }
 
@@ -821,9 +852,11 @@ class AppDiagnostics extends ChangeNotifier {
                 ),
               ) ??
               _DiagnosticAliasTable();
+          var unmatched = false;
           for (final identity in _confirmedComputers.values) {
-            _markVerified(identity);
+            if (!_markVerified(identity, now)) unmatched = true;
           }
+          if (unmatched) _retireUnverifiedPairings(now);
         }
         _pruneAliases(now);
         _scheduleSendFailureExpiry(now);
@@ -835,6 +868,7 @@ class AppDiagnostics extends ChangeNotifier {
       // A missing store or damaged diagnostic file cannot block startup.
       _aliasRestoreComplete = true;
       if (_clearInProgress) {
+        _stopClearWarning();
         _clearInProgress = false;
         _clearFailed = true;
         _notifyAfterBuild();
@@ -898,8 +932,14 @@ class AppDiagnostics extends ChangeNotifier {
       final generation = _generation;
       if (_clearRequested) {
         _clearRequested = false;
-        final cleared = await _aliasStorage.clear(store);
+        final cleared = await _aliasStorage.finishClear(
+          store,
+          _clearFence!,
+          () => !_disposed && generation == _generation,
+        );
         if (_disposed || generation != _generation) continue;
+        _stopClearWarning();
+        _clearFence = null;
         _clearInProgress = false;
         _clearFailed = !cleared;
         _notifyAfterBuild();
@@ -960,6 +1000,7 @@ class AppDiagnostics extends ChangeNotifier {
     if (!_aliasStorage.ready && !_pairingErasurePending) return;
     var aliasesSaved = await _aliasStorage.writeAliases(
       logsSaved ? aliases : null,
+      retiring: _pairingErasurePending,
     );
     if (_disposed || generation != _generation || exportEpoch != _exportEpoch) {
       return;
@@ -968,6 +1009,7 @@ class AppDiagnostics extends ChangeNotifier {
       if (!aliasesSaved) {
         aliasesSaved = await _aliasStorage.writeAliases(
           logsSaved ? emptyTable : null,
+          retiring: true,
         );
         if (_disposed ||
             generation != _generation ||
@@ -1106,6 +1148,50 @@ class AppDiagnostics extends ChangeNotifier {
     scheduleMicrotask(() {
       _notificationQueued = false;
       if (!_disposed) notifyListeners();
+    });
+  }
+
+  @override
+  void addListener(VoidCallback listener) {
+    super.addListener(listener);
+    _watchClearProgress();
+  }
+
+  @override
+  void removeListener(VoidCallback listener) {
+    super.removeListener(listener);
+    if (!hasListeners) {
+      _clearWarning?.cancel();
+      _clearWarning = null;
+    }
+  }
+
+  void _stopClearWarning() {
+    _clearWarning?.cancel();
+    _clearWarning = null;
+    _clearWait?.stop();
+    _clearWait = null;
+  }
+
+  void _watchClearProgress() {
+    final clock = _clearWait;
+    if (!hasListeners ||
+        !_clearInProgress ||
+        clock == null ||
+        _clearWarning != null) {
+      return;
+    }
+    final remaining = _clearWarningDelay - clock.elapsed;
+    if (remaining <= Duration.zero) return;
+    final generation = _generation;
+    _clearWarning = Timer(remaining, () {
+      _clearWarning = null;
+      if (_disposed || generation != _generation || !_clearInProgress) return;
+      // Storage I/O stays serialized after the UI gives up waiting. A caller
+      // that opens the diagnostic page later also sees the missed deadline.
+      _clearInProgress = false;
+      _clearFailed = true;
+      _notifyAfterBuild();
     });
   }
 
@@ -1444,6 +1530,12 @@ class AppDiagnostics extends ChangeNotifier {
     _salt = _newSalt();
     _clearFailed = false;
     _clearRequested = _clearInProgress = _loadStore != null;
+    _stopClearWarning();
+    if (_clearRequested) {
+      _clearFence = _aliasStorage.beginClear();
+      _clearWait = Stopwatch()..start();
+      _watchClearProgress();
+    }
     if (_clearRequested && _store == null) {
       if (_aliasRestoreComplete) {
         _aliasRestoreComplete = false;
@@ -1462,6 +1554,7 @@ class AppDiagnostics extends ChangeNotifier {
     _sendFailures.clear();
     _sendFailureExpiry?.cancel();
     _aliasExpiry?.cancel();
+    _stopClearWarning();
     _aliases.groups.clear();
     _linkableStarts.clear();
     _confirmedComputers.clear();
@@ -1511,7 +1604,9 @@ class AppDiagnostics extends ChangeNotifier {
     final failures = _sendFailures.encoded;
     final occupied = _occupiedComputers();
     final replacements = <Object, String>{};
-    DateTime? validUntil;
+    // The deadline belongs to this copy, even if its oldest failure is later
+    // evicted from the live buffer.
+    DateTime? validUntil = _sendFailures.nextExpiry;
     Map<String, Object?> renumber(Map<String, Object?> event) {
       final alias = event['computer'];
       if (alias is! String) return event;
@@ -1552,15 +1647,16 @@ class AppDiagnostics extends ChangeNotifier {
             },
         ],
     });
+    final expiry = validUntil;
     return (
       document: document,
+      timeUntilExpiry: () => expiry?.difference(_now().toUtc()),
       isCurrent: () {
         if (_disposed || generation != _generation || epoch != _exportEpoch) {
           return false;
         }
         final current = _now().toUtc();
         if (!_pruneAliases(current) || epoch != _exportEpoch) return false;
-        final expiry = validUntil;
         return !current.isBefore(now) &&
             (expiry == null || current.isBefore(expiry));
       },

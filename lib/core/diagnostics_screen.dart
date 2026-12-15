@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:agentkib_client/agentkib_client.dart';
@@ -652,11 +653,40 @@ class _DiagnosticsScreenState extends ConsumerState<DiagnosticsScreen> {
 }
 
 /// Preview of the local log. Host statistics are only read when exporting.
-class _DiagnosticsJson extends StatelessWidget {
+class _DiagnosticsJson extends StatefulWidget {
   const _DiagnosticsJson(this.log, this.generation, this.output);
   final AppDiagnostics log;
   final int generation;
   final DiagnosticExport output;
+
+  @override
+  State<_DiagnosticsJson> createState() => _DiagnosticsJsonState();
+}
+
+class _DiagnosticsJsonState extends State<_DiagnosticsJson> {
+  Timer? _expiry;
+
+  @override
+  void initState() {
+    super.initState();
+    _scheduleExpiryCheck();
+  }
+
+  void _scheduleExpiryCheck() {
+    if (!widget.output.isCurrent()) return;
+    final remaining = widget.output.timeUntilExpiry();
+    if (remaining == null) return;
+    _expiry = Timer(remaining, () {
+      setState(() {});
+      _scheduleExpiryCheck();
+    });
+  }
+
+  @override
+  void dispose() {
+    _expiry?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -669,9 +699,11 @@ class _DiagnosticsJson extends StatelessWidget {
         subtitle: context.strings.diagnosticHint,
       ),
       body: ListenableBuilder(
-        listenable: log,
+        listenable: widget.log,
         builder: (context, _) {
-          final current = generation == log.generation && output.isCurrent();
+          final current =
+              widget.generation == widget.log.generation &&
+              widget.output.isCurrent();
           final topClearance = MediaQuery.paddingOf(context).top;
           return AppScrollEdgeEffect(
             top: topClearance,
@@ -691,7 +723,7 @@ class _DiagnosticsJson extends StatelessWidget {
                   ),
                   child: current
                       ? SelectableText(
-                          output.document,
+                          widget.output.document,
                           key: const Key('diagnostics-json'),
                           style: appMono.copyWith(
                             fontSize: 12,
