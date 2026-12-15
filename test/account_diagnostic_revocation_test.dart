@@ -23,6 +23,8 @@ const _tableKey = 'diagnostics.computerAliases.v1';
 final _origin = Uri.https('$_deviceId.control.remote.agentkib.com');
 const _phase = DiagnosticLifecycleState.paused;
 
+enum _DirectoryReadStart { beforeDispatch, whileInFlight, afterResponse }
+
 Json _directory({bool revoked = false, bool online = true}) => {
   'devices': [
     {
@@ -50,6 +52,7 @@ Json _coldDirectory({required bool revokedWhileStopped}) => {
 class _Server {
   Json directory = _directory();
   Future<http.Response>? nextDirectory;
+  Future<http.Response> Function(String path)? nextDelete;
   final deleteDispatched = Completer<String>();
   final deleteReply = Completer<http.Response>();
 
@@ -58,6 +61,10 @@ class _Server {
     final path = request.url.path;
     if (path == '/v1/auth/logout') return fixture.response({'ok': true});
     if (request.method == 'DELETE') {
+      if (nextDelete case final respondToDelete?) {
+        nextDelete = null;
+        return respondToDelete(path);
+      }
       deleteDispatched.complete(path);
       return deleteReply.future;
     }
@@ -243,6 +250,221 @@ void main() {
       expect(diagnostics.length, 1);
     },
   );
+
+  for (final (name, readStart, directory) in [
+    (
+      'a read started before dispatch',
+      _DirectoryReadStart.beforeDispatch,
+      _directory(),
+    ),
+    (
+      'a read started before the DELETE returned',
+      _DirectoryReadStart.whileInFlight,
+      _directory(),
+    ),
+    (
+      'a directory without the target',
+      _DirectoryReadStart.afterResponse,
+      {'devices': <Json>[]},
+    ),
+    (
+      'a row without an explicit revocation state',
+      _DirectoryReadStart.afterResponse,
+      {
+        'devices': [
+          {'deviceId': _deviceId, 'online': true, 'controlHost': _origin.host},
+        ],
+      },
+    ),
+    (
+      'conflicting rows including a confirmed revocation',
+      _DirectoryReadStart.afterResponse,
+      {
+        'devices': [
+          {'deviceId': _deviceId, 'revoked': false},
+          {'deviceId': _deviceId, 'revoked': true},
+        ],
+      },
+    ),
+  ]) {
+    test('$name does not settle an unknown DELETE as active', () async {
+      final (:account, :diagnostics, :server, host: _) = await _mountAccount();
+      final directoryReply = Completer<http.Response>();
+      Future<List<AccountDevice>> startRead() {
+        server.nextDirectory = directoryReply.future;
+        return account.devices();
+      }
+
+      Future<List<AccountDevice>>? reading;
+      if (readStart == _DirectoryReadStart.beforeDispatch) {
+        reading = startRead();
+        await pumpEventQueue();
+        expect(server.nextDirectory, isNull);
+      }
+
+      final revoking = account.revokeDevice(_deviceId);
+      final unknown = expectLater(revoking, throwsA(isA<AccountException>()));
+      expect(
+        await server.deleteDispatched.future,
+        '/v1/account/devices/$_deviceId',
+      );
+      if (readStart == _DirectoryReadStart.whileInFlight) {
+        reading = startRead();
+        await pumpEventQueue();
+        expect(server.nextDirectory, isNull);
+      }
+      server.deleteReply.complete(
+        fixture.response({'error': 'unavailable'}, 503),
+      );
+      await unknown;
+      expect(account.uncertain, isTrue);
+      _recordSendFailure(diagnostics);
+      final afterDispatch = diagnostics.captureExport();
+      final generation = diagnostics.generation;
+
+      reading ??= startRead();
+      directoryReply.complete(fixture.response(directory));
+      await reading;
+      expect(account.isDiagnosticOriginRetired(_origin), isTrue);
+      server.directory = _directory(revoked: true);
+      await account.devices();
+
+      expect(account.cachedDevices.single.revoked, isTrue);
+      expect(afterDispatch.isCurrent(), isTrue);
+      expect(diagnostics.generation, generation);
+      expect(diagnostics.exportJson(), contains('sendFailureEvents'));
+    });
+  }
+
+  test(
+    'a refused second DELETE cannot restore the older dispatch settled by the directory',
+    () async {
+      final (:account, :diagnostics, :server, host: _) = await _mountAccount();
+      const path = '/v1/account/devices/$_deviceId';
+      final first = account.revokeDevice(_deviceId);
+      final unknown = expectLater(first, throwsA(isA<AccountException>()));
+      expect(await server.deleteDispatched.future, path);
+      server.deleteReply.complete(
+        fixture.response({'error': 'unavailable'}, 503),
+      );
+      await unknown;
+      await account.refresh();
+
+      final activeReply = Completer<http.Response>();
+      server.nextDirectory = activeReply.future;
+      final reading = account.devices();
+      await pumpEventQueue();
+      expect(server.nextDirectory, isNull);
+
+      final secondDispatched = Completer<String>();
+      final secondReply = Completer<http.Response>();
+      server.nextDelete = (path) {
+        secondDispatched.complete(path);
+        return secondReply.future;
+      };
+      final second = account.revokeDevice(_deviceId);
+      final refused = expectLater(second, throwsA(isA<AccountException>()));
+      expect(await secondDispatched.future, path);
+      _recordSendFailure(diagnostics);
+      final beforeExternalRevoke = diagnostics.captureExport();
+      final generation = diagnostics.generation;
+
+      activeReply.complete(fixture.response(_directory()));
+      await reading;
+      expect(account.isDiagnosticOriginRetired(_origin), isTrue);
+      secondReply.complete(fixture.response({'error': 'refused'}, 403));
+      await refused;
+      final retiredAfterRefusal = account.isDiagnosticOriginRetired(_origin);
+      expect(beforeExternalRevoke.isCurrent(), isTrue);
+
+      server.directory = _directory(revoked: true);
+      await account.devices();
+      expect(beforeExternalRevoke.isCurrent(), isFalse);
+      expect(diagnostics.generation, generation + 1);
+      expect(retiredAfterRefusal, isFalse);
+      expect(diagnostics.hasEvents, isFalse);
+    },
+  );
+
+  for (final (readBeforeDeletion, newRevocation) in [
+    (true, true),
+    (false, true),
+    (false, false),
+  ]) {
+    test(
+      'directory while account deletion awaits reply '
+      '(started before deletion: $readBeforeDeletion, new revocation: $newRevocation)',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final secrets = fixture.MemorySecretStore();
+        final server = _Server()
+          ..directory = _coldDirectory(revokedWhileStopped: false);
+        final (
+          :account,
+          :diagnostics,
+          host: _,
+          server: _,
+        ) = await _mountAccount(
+          retainedStorage: secrets,
+          retainedServer: server,
+        );
+        expect(jsonDecode(secrets.values[_tableKey]!)['revokedCount'], 1);
+        final directoryReply = Completer<http.Response>();
+        server.nextDirectory = directoryReply.future;
+        Future<List<AccountDevice>>? reading;
+        if (readBeforeDeletion) {
+          reading = account.devices();
+          await pumpEventQueue();
+          expect(server.nextDirectory, isNull);
+        }
+
+        _recordSendFailure(diagnostics);
+        final beforeDelete = diagnostics.captureExport();
+        final deleting = account.deleteAccount();
+        final refused = expectLater(deleting, throwsA(isA<AccountException>()));
+        expect(await server.deleteDispatched.future, '/v1/account');
+        expect(beforeDelete.isCurrent(), isFalse);
+        expect(diagnostics.hasEvents, isFalse);
+        final dispatchedGeneration = diagnostics.generation;
+        _recordSendFailure(diagnostics);
+        final afterDispatch = diagnostics.captureExport();
+        expect(afterDispatch.document, contains('sendFailureEvents'));
+
+        reading ??= account.devices();
+        server.directory = _coldDirectory(revokedWhileStopped: newRevocation);
+        directoryReply.complete(fixture.response(server.directory));
+        await reading;
+        expect(account.cachedDevices.last.revoked, newRevocation);
+        expect(account.busy, isTrue);
+        final snapshotValidBeforeReply = afterDispatch.isCurrent();
+        final hadFailuresBeforeReply = diagnostics.exportJson().contains(
+          'sendFailureEvents',
+        );
+        diagnostics.recordLifecycle(_phase);
+        final afterDirectory = diagnostics.captureExport();
+
+        server.deleteReply.complete(
+          fixture.response({'error': 'refused'}, 403),
+        );
+        await refused;
+        await account.devices();
+        await pumpEventQueue();
+        expect(account.diagnosticLogin.sessionId, _session);
+        expect(snapshotValidBeforeReply, !newRevocation);
+        expect(hadFailuresBeforeReply, !newRevocation);
+        expect(afterDirectory.isCurrent(), isTrue);
+        expect(
+          diagnostics.generation,
+          dispatchedGeneration + (newRevocation ? 1 : 0),
+        );
+        expect(diagnostics.length, newRevocation ? 1 : 2);
+        expect(
+          jsonDecode(secrets.values[_tableKey]!)['revokedCount'],
+          newRevocation ? 2 : 1,
+        );
+      },
+    );
+  }
 
   for (final revokedWhileStopped in [false, true]) {
     test(

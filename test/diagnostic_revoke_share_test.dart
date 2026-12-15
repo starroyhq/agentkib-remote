@@ -26,9 +26,13 @@ void main() {
     (403, 200),
     (503, 200),
     (503, 403),
+    (403, null),
+    (503, null),
   ]) {
     testWidgets(
-      'revoke $firstStatus → $secondStatus stops the previous share',
+      secondStatus == null
+          ? 'independent revocation after $firstStatus stops the previous share'
+          : 'revoke $firstStatus → $secondStatus stops the previous share',
       (tester) async {
         final secrets = fixture.MemorySecretStore();
         late Completer<void> secondDispatch;
@@ -107,7 +111,10 @@ void main() {
             throwsA(isA<AccountException>()),
           );
           expect(account.uncertain, firstStatus == 503);
-          await account.refresh(includeDevices: true);
+          // The refused retry control leaves the original unknown dispatch
+          // pending. A fresh directory confirming the target is active would
+          // instead settle it before the next revocation.
+          await account.refresh(includeDevices: secondStatus != 403);
           expect(account.uncertain, isFalse);
           expect(account.cachedDevices.single.revoked, isFalse);
           expect(account.cachedDevices.single.online, isTrue);
@@ -157,31 +164,38 @@ void main() {
         });
         expect(stale.isCurrent(), isTrue);
 
-        late bool staleAtDispatch;
+        late bool staleAtRevocation;
         late DiagnosticExport fresh;
         await tester.runAsync(() async {
-          final revoke = account.revokeDevice(_deviceId);
-          await secondDispatch.future.timeout(const Duration(seconds: 3));
-          staleAtDispatch = stale.isCurrent();
-          log.recordLifecycle(DiagnosticLifecycleState.resumed);
-          fresh = log.captureExport();
-          if (secondStatus == 200) {
-            // The directory can confirm before the DELETE's response arrives.
+          if (secondStatus == null) {
             revoked = true;
             await account.devices();
-            secondResponse.complete(fixture.response({'ok': true}));
-            await revoke;
+            staleAtRevocation = stale.isCurrent();
+            log.recordLifecycle(DiagnosticLifecycleState.resumed);
+            fresh = log.captureExport();
           } else {
-            // The retry can fail without settling the earlier unknown result.
-            final denied = expectLater(
-              revoke,
-              throwsA(isA<AccountException>()),
-            );
-            secondResponse.complete(
-              fixture.response({'error': 'forbidden'}, secondStatus),
-            );
-            await denied;
-            revoked = true;
+            final revoke = account.revokeDevice(_deviceId);
+            await secondDispatch.future.timeout(const Duration(seconds: 3));
+            staleAtRevocation = stale.isCurrent();
+            log.recordLifecycle(DiagnosticLifecycleState.resumed);
+            fresh = log.captureExport();
+            if (secondStatus == 200) {
+              // The directory can confirm while the DELETE is still in flight.
+              revoked = true;
+              await account.devices();
+              secondResponse.complete(fixture.response({'ok': true}));
+              await revoke;
+            } else {
+              final denied = expectLater(
+                revoke,
+                throwsA(isA<AccountException>()),
+              );
+              secondResponse.complete(
+                fixture.response({'error': 'forbidden'}, secondStatus),
+              );
+              await denied;
+              revoked = true;
+            }
           }
           await account.devices();
           expect(account.cachedDevices.single.revoked, isTrue);
@@ -190,10 +204,10 @@ void main() {
         });
         await tester.pumpAndSettle();
         await tester.pumpWidget(const SizedBox.shrink());
-        expect(dispatched, 2);
+        expect(dispatched, secondStatus == null ? 1 : 2);
         expect(handedToSystem, isEmpty);
         expect(directory.listSync(), isEmpty);
-        expect(staleAtDispatch, isFalse);
+        expect(staleAtRevocation, isFalse);
         expect(stale.isCurrent(), isFalse);
         expect(fresh.isCurrent(), isTrue);
         expect(fresh.document, isNot(contains('sendFailureEvents')));

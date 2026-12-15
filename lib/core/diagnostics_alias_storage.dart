@@ -17,10 +17,14 @@ class _DiagnosticAliasStorage {
   bool intactLogs = false;
   bool guardClearedLogs = false;
   bool _logsAccessible = false;
+  bool _checkpointWriteUnconfirmed = false;
   int _pendingSecureOperations = 0;
   Future<void> _secureTail = Future.value();
 
   bool get logsAccessible => _secrets == null || _logsAccessible;
+  // A fresh ordinary save can retry a failed metadata-only write. Grouping
+  // still requires a verified secure value.
+  bool get canSaveAliases => ready || _checkpointWriteUnconfirmed;
   bool get mayContainAliases =>
       _secrets != null &&
       (_pendingSecureOperations != 0 ||
@@ -33,6 +37,9 @@ class _DiagnosticAliasStorage {
 
   static String revocationField(int count) =>
       count == 0 ? '' : ',"revokedCount":$count';
+
+  Future<String?> _readCheckpoint(SecretStore secrets) =>
+      secrets.read(_key).timeout(const Duration(seconds: 2));
 
   // The relay keeps all revoked devices in this account's complete directory.
   // Its cumulative count acknowledges a clear without saving device IDs.
@@ -82,11 +89,10 @@ class _DiagnosticAliasStorage {
     if (secrets == null) return;
     await _secure(() async {
       try {
-        final (saved, count) = _splitCheckpoint(
-          await secrets.read(_key).timeout(const Duration(seconds: 2)),
-        );
+        final (saved, count) = _splitCheckpoint(await _readCheckpoint(secrets));
         aliases = saved;
         ready = true;
+        _checkpointWriteUnconfirmed = false;
         // An unreadable or unrecognized value could be a damaged clear fence.
         // Only a known unguarded table or a verified checkpoint can open the
         // previous preference logs.
@@ -229,6 +235,9 @@ class _DiagnosticAliasStorage {
     final encoded = revokedCount == 0
         ? value
         : '${value.substring(0, value.length - 1)}${revocationField(revokedCount)}}';
+    if (utf8.encode(encoded).length > _DiagnosticAliasTable.maxBytes) {
+      return false;
+    }
     try {
       if (durable && secrets is PlatformSecretStore) {
         await secrets.writeDurably(_key, encoded);
@@ -239,6 +248,7 @@ class _DiagnosticAliasStorage {
         aliases = value;
         this.revokedCount = revokedCount;
         ready = true;
+        _checkpointWriteUnconfirmed = false;
         return true;
       }
     } catch (_) {
@@ -259,6 +269,7 @@ class _DiagnosticAliasStorage {
         aliases = null;
         revokedCount = 0;
         ready = true;
+        _checkpointWriteUnconfirmed = false;
         return true;
       }
     } catch (_) {
@@ -283,13 +294,20 @@ class _DiagnosticAliasStorage {
 
   // The secure lane can invalidate the old logs even if a preference write
   // ahead of their physical removal has stopped making progress.
-  Future<bool> beginClear({required int? revokedCount}) => _secure(() async {
+  Future<bool> beginClear({
+    required int? Function() readRevokedCount,
+    required bool Function() isCurrent,
+  }) => _secure(() async {
+    if (!isCurrent()) return false;
     final secrets = _secrets;
     if (secrets == null) return true;
+    final count = readRevokedCount() ?? await _countBeforeClear(secrets);
+    // A newer clear may belong to a login that has already reset this count.
+    if (!isCurrent()) return false;
     final marked = await _writeVerified(
       secrets,
       _DiagnosticAliasTable.tombstone,
-      revokedCount: revokedCount ?? this.revokedCount,
+      revokedCount: readRevokedCount() ?? count,
     );
     if (marked) {
       guardClearedLogs = true;
@@ -298,19 +316,45 @@ class _DiagnosticAliasStorage {
     return marked;
   });
 
-  /// A directory can confirm a local revoke while preference cleanup is
-  /// blocked. Acknowledge it on the secure lane without reopening those logs.
-  Future<void> acknowledgeDuringClear(int count, bool Function() isCurrent) =>
+  Future<int> _countBeforeClear(SecretStore secrets) async {
+    if (ready) return revokedCount;
+    try {
+      // An early manual clear can precede preference restoration. Carry over
+      // only the secure checkpoint count, never its groups or log access.
+      final (_, count) = _splitCheckpoint(await _readCheckpoint(secrets));
+      return count;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  /// A directory can settle a local revoke while ordinary writes are blocked.
+  /// Keep the last confirmed digest rather than hashing an in-flight pair.
+  Future<void> acknowledgeRevocations(int count, bool Function() isCurrent) =>
       _secure(() async {
         final secrets = _secrets, marker = aliases;
         if (secrets == null ||
+            marker == null ||
             !isCurrent() ||
             !ready ||
             count == revokedCount) {
           return;
         }
-        if (marker == _DiagnosticAliasTable.tombstone || marker == cleared) {
-          await _writeVerified(secrets, marker!, revokedCount: count);
+        final checkpoint =
+            marker == _DiagnosticAliasTable.tombstone || marker == cleared
+            ? marker
+            : _logsAccessible
+            ? _DiagnosticAliasTable.fitClearFence(
+                marker,
+                revocationField(count).length,
+              )
+            : null;
+        if (checkpoint != null) {
+          _checkpointWriteUnconfirmed = !await _writeVerified(
+            secrets,
+            checkpoint,
+            revokedCount: count,
+          );
         }
       });
 

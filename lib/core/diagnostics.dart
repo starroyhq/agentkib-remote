@@ -930,7 +930,7 @@ class AppDiagnostics extends ChangeNotifier {
   void _persistRevocationCheckpoint(int count) {
     final generation = _generation;
     unawaited(
-      _aliasStorage.acknowledgeDuringClear(
+      _aliasStorage.acknowledgeRevocations(
         count,
         () => !_disposed && generation == _generation && count == _revokedCount,
       ),
@@ -1069,7 +1069,7 @@ class AppDiagnostics extends ChangeNotifier {
     }
     _pruneAliases(_now().toUtc());
     if (exportEpoch != _exportEpoch) return;
-    if (!_aliasStorage.ready && !_pairingErasurePending) return;
+    if (!_aliasStorage.canSaveAliases && !_pairingErasurePending) return;
     var aliasesSaved = await _aliasStorage.writeAliases(
       logsSaved ? aliases : null,
       retiring: _pairingErasurePending,
@@ -1616,7 +1616,13 @@ class AppDiagnostics extends ChangeNotifier {
     _salt = _newSalt();
     _clearFailed = false;
     if (_loadStore != null) {
-      _queueStorageClear(_aliasStorage.beginClear(revokedCount: _revokedCount));
+      final generation = _generation;
+      _queueStorageClear(
+        _aliasStorage.beginClear(
+          readRevokedCount: () => _revokedCount,
+          isCurrent: () => generation == _generation,
+        ),
+      );
     }
     if (_pendingStorageClear != null && _store == null) {
       if (_aliasRestoreComplete) {

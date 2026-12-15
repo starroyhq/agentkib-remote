@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/core/diagnostics.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -34,9 +35,10 @@ class _Secrets extends MemorySecrets {
 }
 
 class _PausedPreferences implements SharedPreferences {
-  _PausedPreferences(this.store);
+  _PausedPreferences(this.store, {this.pauseKey});
 
   final SharedPreferences store;
+  final String? pauseKey;
   final writeStarted = Completer<void>(), resume = Completer<void>();
   bool paused = false;
 
@@ -54,7 +56,9 @@ class _PausedPreferences implements SharedPreferences {
 
   @override
   Future<bool> setString(String key, String value) async {
-    if (paused && !writeStarted.isCompleted) {
+    if (paused &&
+        (pauseKey == null || pauseKey == key) &&
+        !writeStarted.isCompleted) {
       writeStarted.complete();
       await resume.future;
     }
@@ -1027,4 +1031,348 @@ void main() {
       expect(restarted.clearFailed, isFalse);
     },
   );
+
+  for (final (partialWrite, rejectCheckpoint) in [
+    (false, false),
+    (true, false),
+    (false, true),
+  ]) {
+    test(
+      'a confirmed revoke advances the saved checkpoint behind later log '
+      'writes (partial log: $partialWrite, rejected write: $rejectCheckpoint)',
+      () async {
+        final storage = _PausedPreferences(
+          preferences,
+          pauseKey: partialWrite ? _failuresKey : null,
+        );
+        final savedHost = host('mac-after-clear');
+        final current = AppDiagnostics(
+          now: () => now,
+          loadStore: () async => storage,
+          secretStore: secrets,
+        );
+        addTearDown(current.dispose);
+        await current.initialize();
+        current.observeRevocations((
+          revokedCount: 1,
+          firstDirectory: true,
+          needsClear: true,
+        ));
+        await pumpEventQueue();
+        current.clear(); // A second local revoke has been dispatched.
+        await pumpEventQueue();
+        final scope = verify(current, savedHost);
+        failure(current, savedHost, scope);
+        await pumpEventQueue();
+        final previous = jsonDecode(secrets.values[_tableKey]!) as Map;
+        expect(previous['afterClear'], isTrue);
+        expect(previous['revokedCount'], 1);
+        final preview = current.captureExport();
+        final previousEvents = preferences.getString(_eventsKey);
+
+        storage.paused = true;
+        if (partialWrite) {
+          failure(current, savedHost, scope);
+        } else {
+          route(current, savedHost, scope);
+        }
+        await storage.writeStarted.future;
+        late _Secrets afterCrash;
+        final persisted = {
+          _eventsKey: preferences.getString(_eventsKey)!,
+          _failuresKey: preferences.getString(_failuresKey)!,
+        };
+        var refused = false;
+        secrets.beforeWrite = (key, value) async {
+          if (rejectCheckpoint && !refused && key == _tableKey) {
+            refused = true;
+            throw StateError('unconfirmed checkpoint write');
+          }
+        };
+        try {
+          expect(persisted[_eventsKey] == previousEvents, !partialWrite);
+          current.observeRevocations((
+            revokedCount: 2,
+            firstDirectory: false,
+            needsClear: false,
+          ));
+          await pumpEventQueue();
+          expect(preview.isCurrent(), isTrue);
+          expect(storage.resume.isCompleted, isFalse);
+          afterCrash = _Secrets()..values.addAll(secrets.values);
+        } finally {
+          storage.resume.complete();
+        }
+        await pumpEventQueue();
+
+        expect(refused, rejectCheckpoint);
+        if (rejectCheckpoint) {
+          expect(jsonDecode(afterCrash.values[_tableKey]!), previous);
+          final latest = jsonDecode(secrets.values[_tableKey]!) as Map;
+          expect(latest['revokedCount'], 2);
+          expect(latest['continuity'], isNot(previous['continuity']));
+          return;
+        }
+        expect(jsonDecode(afterCrash.values[_tableKey]!), {
+          ...previous,
+          'revokedCount': 2,
+        });
+        SharedPreferences.setMockInitialValues(persisted);
+        preferences = await SharedPreferences.getInstance();
+        secrets = afterCrash;
+        final restarted = log();
+        await restarted.initialize();
+        final restored = restarted.captureExport();
+        if (partialWrite) {
+          expect(restarted.hasEvents, isFalse);
+          return;
+        }
+        expect(_rows(restored.document, 'sendFailureEvents'), hasLength(1));
+
+        restarted.observeRevocations((
+          revokedCount: 2,
+          firstDirectory: true,
+          needsClear: true,
+        ));
+        await pumpEventQueue();
+        expect(restored.isCurrent(), isTrue);
+        expect(
+          _rows(restarted.exportJson(), 'sendFailureEvents'),
+          hasLength(1),
+        );
+      },
+    );
+  }
+
+  test('a larger revocation count only evicts the oldest whole group', () async {
+    const maxBytes = 16 * 1024;
+    String member(int index) =>
+        'computer-${index.toRadixString(16).padLeft(16, '0')}';
+    final events = jsonEncode([
+      for (var index = 0; index < 60; index++)
+        {
+          'at': now.toIso8601String(),
+          'kind': 'route',
+          'computer': member(index),
+          'state': ConnectionRouteState.public.name,
+        },
+    ]);
+    final start = now.subtract(const Duration(hours: 1));
+    Map<String, Object> group(int index) {
+      // One longer timestamp pair brings the prior checkpoint to exactly 16 KiB.
+      final startedAt = start.add(Duration(microseconds: index == 1 ? 1 : 0));
+      return {
+        'startedAt': startedAt.toIso8601String(),
+        'expiresAt': startedAt.add(const Duration(days: 1)).toIso8601String(),
+        'nonce': index.toRadixString(16).padLeft(64, '0'),
+        'scope': '1' * 64,
+        'members': [member(index)],
+      };
+    }
+
+    final groups = List.generate(60, group);
+    final previous = {
+      'version': 1,
+      'afterClear': true,
+      'checkedAt': now.toIso8601String(),
+      'continuity': sha256
+          .convert(utf8.encode(jsonEncode([events, null])))
+          .toString(),
+      'groups': groups,
+      'revokedCount': 9,
+    };
+    final oldCheckpoint = jsonEncode(previous);
+    expect(utf8.encode(oldCheckpoint).length, maxBytes);
+    secrets.values[_tableKey] = oldCheckpoint;
+    SharedPreferences.setMockInitialValues({_eventsKey: events});
+    preferences = await SharedPreferences.getInstance();
+
+    final storage = _PausedPreferences(preferences);
+    final current = AppDiagnostics(
+      now: () => now,
+      loadStore: () async => storage,
+      secretStore: secrets,
+    );
+    addTearDown(current.dispose);
+    await current.initialize();
+    await pumpEventQueue();
+    expect(current.length, 60);
+    expect(secrets.values[_tableKey], oldCheckpoint);
+    storage.paused = true;
+    current.recordLifecycle(DiagnosticLifecycleState.paused);
+    await storage.writeStarted.future;
+    try {
+      current.observeRevocations((
+        revokedCount: 10,
+        firstDirectory: false,
+        needsClear: false,
+      ));
+      await pumpEventQueue();
+      final saved = secrets.values[_tableKey]!;
+      expect(utf8.encode(saved).length, lessThanOrEqualTo(maxBytes));
+      expect(jsonDecode(saved), {
+        ...previous,
+        'groups': groups.skip(1).toList(),
+        'revokedCount': 10,
+      });
+      expect(current.length, 61);
+    } finally {
+      storage.resume.complete();
+    }
+    await pumpEventQueue();
+  });
+
+  test(
+    'a clear before the initial preference read preserves the directory checkpoint',
+    () async {
+      final first = log(), a = host('mac-before-clear');
+      await first.initialize();
+      first.observeRevocations((
+        revokedCount: 1,
+        firstDirectory: true,
+        needsClear: true,
+      ));
+      await pumpEventQueue();
+      failure(first, a, verify(first, a));
+      await pumpEventQueue();
+      expect(jsonDecode(secrets.values[_tableKey]!)['revokedCount'], 1);
+      expect(preferences.getString(_failuresKey), isNotNull);
+      closeLog(first);
+
+      final released = Completer<SharedPreferences>();
+      final current = AppDiagnostics(
+        now: () => now,
+        loadStore: () => released.future,
+        secretStore: secrets,
+      );
+      addTearDown(current.dispose);
+      final restored = current.initialize();
+      try {
+        current.clear();
+        await pumpEventQueue();
+        expect(current.clearInProgress, isTrue);
+        expect(jsonDecode(secrets.values[_tableKey]!), {
+          'version': 1,
+          'clearing': true,
+          'revokedCount': 1,
+        });
+      } finally {
+        released.complete(preferences);
+      }
+      current.recordError(StateError('synthetic startup error'));
+      final preview = current.captureExport();
+      await restored;
+      await pumpEventQueue();
+      expect(current.clearFailed, isFalse);
+
+      current.observeRevocations((
+        revokedCount: 1,
+        firstDirectory: true,
+        needsClear: true,
+      ));
+      await pumpEventQueue();
+      expect(preview.isCurrent(), isTrue);
+      expect(_rows(current.exportJson()).single['kind'], 'error');
+      expect(current.exportJson(), isNot(contains('sendFailureEvents')));
+    },
+  );
+
+  test(
+    'an early login boundary writes zero without borrowing the old count',
+    () async {
+      secrets.values[_tableKey] =
+          '{"version":1,"cleared":true,"revokedCount":1}';
+      final oldestRead = Completer<String?>();
+      // If the new login's clear tries to recover the old count, it cannot
+      // complete until that read is released.
+      secrets.beforeRead = (key) async {
+        final value = secrets.values[key];
+        if (value?.contains('"revokedCount"') == true) return oldestRead.future;
+        return value;
+      };
+      final preferencesReady = Completer<SharedPreferences>();
+      final current = AppDiagnostics(
+        now: () => now,
+        loadStore: () => preferencesReady.future,
+        secretStore: secrets,
+      );
+      addTearDown(current.dispose);
+      final restored = current.initialize();
+      try {
+        current.resetRevocationCheckpoint();
+        current.clear();
+        await pumpEventQueue();
+        expect(jsonDecode(secrets.values[_tableKey]!), {
+          'version': 1,
+          'clearing': true,
+        });
+      } finally {
+        oldestRead.complete(null);
+        preferencesReady.complete(preferences);
+      }
+      await restored;
+      await pumpEventQueue();
+      expect(current.clearFailed, isFalse);
+      expect(secrets.values[_tableKey], _cleared);
+    },
+  );
+
+  for (final loginReplaced in [false, true]) {
+    test(
+      'an early clear respects the login boundary (replacement: $loginReplaced)',
+      () async {
+        const oldCheckpoint = '{"version":1,"cleared":true,"revokedCount":1}';
+        secrets.values[_tableKey] = oldCheckpoint;
+        final firstRead = Completer<void>(), finishRead = Completer<String?>();
+        secrets.beforeRead = (key) async {
+          if (key == _tableKey && !firstRead.isCompleted) {
+            firstRead.complete();
+            return finishRead.future;
+          }
+          return secrets.values[key];
+        };
+        final writes = <String>[];
+        secrets.beforeWrite = (key, value) async {
+          if (key == _tableKey) writes.add(value);
+        };
+        final preferencesReady = Completer<SharedPreferences>();
+        final current = AppDiagnostics(
+          now: () => now,
+          loadStore: () => preferencesReady.future,
+          secretStore: secrets,
+        );
+        addTearDown(current.dispose);
+        final restored = current.initialize();
+        try {
+          current.clear();
+          await firstRead.future;
+          current.recordError(StateError('synthetic error after dispatch'));
+          final snapshot = current.captureExport();
+          final generation = current.generation;
+          current.resetRevocationCheckpoint();
+          if (loginReplaced) current.clear();
+          finishRead.complete(oldCheckpoint);
+          await pumpEventQueue();
+
+          expect(writes, ['{"version":1,"clearing":true}']);
+          expect(current.clearInProgress, isTrue);
+          expect(current.generation, generation + (loginReplaced ? 1 : 0));
+          expect(snapshot.isCurrent(), !loginReplaced);
+        } finally {
+          preferencesReady.complete(preferences);
+        }
+        await restored;
+        await pumpEventQueue();
+        expect(current.clearFailed, isFalse);
+        if (loginReplaced) {
+          expect(secrets.values[_tableKey], _cleared);
+        } else {
+          final checkpoint = jsonDecode(secrets.values[_tableKey]!) as Map;
+          expect(checkpoint['afterClear'], isTrue);
+          expect(checkpoint.containsKey('revokedCount'), isFalse);
+          expect(_rows(current.exportJson()).single['kind'], 'error');
+        }
+      },
+    );
+  }
 }

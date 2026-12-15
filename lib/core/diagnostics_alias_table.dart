@@ -102,19 +102,39 @@ class _DiagnosticAliasTable {
   static bool isUnfencedTable(String value) =>
       !hasClearFence(value) && isTable(value);
 
-  static bool isTable(String value) {
-    if (value.length > maxBytes) return false;
+  static bool isTable(String value) => _readTable(value) != null;
+
+  static ({DateTime checkedAt, String continuity, _DiagnosticAliasTable table})?
+  _readTable(String value) {
+    if (value.length > maxBytes) return null;
     try {
       final data = jsonDecode(value);
-      if (data is! Map<String, Object?>) return false;
+      if (data is! Map<String, Object?>) return null;
       final at = _utcTime(data['checkedAt']);
       final checksum = data['continuity'];
-      return at != null &&
-          checksum is String &&
-          decode(value, now: at, continuity: checksum) != null;
+      if (at == null || checksum is! String) return null;
+      final table = decode(value, now: at, continuity: checksum);
+      return table == null
+          ? null
+          : (checkedAt: at, continuity: checksum, table: table);
     } on FormatException {
-      return false;
+      return null;
     }
+  }
+
+  /// Keeps the original clock and log digest when a larger checkpoint field
+  /// requires evicting an older group.
+  static String? fitClearFence(String value, int reservedBytes) {
+    if (!hasClearFence(value)) return null;
+    final saved = _readTable(value);
+    if (saved == null) return null;
+    if (utf8.encode(value).length + reservedBytes <= maxBytes) return value;
+    return saved.table.encode(
+      now: saved.checkedAt,
+      continuity: saved.continuity,
+      afterClear: true,
+      reservedBytes: reservedBytes,
+    );
   }
 
   static bool matchesClearFence(String value, String continuity) {

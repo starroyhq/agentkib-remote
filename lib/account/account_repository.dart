@@ -186,7 +186,10 @@ class AccountRepository extends ChangeNotifier {
       StreamController<DiagnosticLoginBoundary>.broadcast(sync: true);
   final _diagnosticRevocations =
       StreamController<DiagnosticRevocationObservation?>.broadcast(sync: true);
-  final _dispatchedRevocations = <String>{};
+  String? _deviceRevocationInFlight;
+  // Completed local dispatches awaiting the directory. Null is a successful
+  // response. A number is the last read started before an unknown outcome.
+  final _dispatchedRevocations = <String, int?>{};
   final _observedRevocations = <String>{};
   int _operationTicket = 0;
   int? _authenticationGeneration;
@@ -243,7 +246,8 @@ class AccountRepository extends ChangeNotifier {
     if (_retiringDiagnosticLogin) return true;
     if (!HostConnection.isOfficialRelayOrigin(origin)) return false;
     final device = origin.host.split('.').first;
-    return _dispatchedRevocations.contains(device) ||
+    return _deviceRevocationInFlight == device ||
+        _dispatchedRevocations.containsKey(device) ||
         _observedRevocations.contains(device);
   }
 
@@ -670,10 +674,8 @@ class AccountRepository extends ChangeNotifier {
   Future<List<AccountDevice>> devices() async {
     final generation = _generation;
     final read = ++_deviceRead, mutation = _deviceMutation;
-    final result = (await _list(
-      '/v1/account/devices',
-      'devices',
-    )).map(AccountDevice.fromJson).toList();
+    final rows = await _list('/v1/account/devices', 'devices');
+    final result = rows.map(AccountDevice.fromJson).toList();
     _checkIdentity(generation);
     // A directory read started before a rename must not restore the old label.
     if (read == _deviceRead && mutation == _deviceMutation) {
@@ -683,13 +685,25 @@ class AccountRepository extends ChangeNotifier {
       final previouslyObserved = _observedRevocations.length;
       var clearDiagnostics = false;
       for (final device in result.where((device) => device.revoked)) {
-        final alreadyCleared = _dispatchedRevocations.remove(device.id);
+        final alreadyCleared =
+            _deviceRevocationInFlight == device.id ||
+            _dispatchedRevocations.containsKey(device.id);
+        _dispatchedRevocations.remove(device.id);
         if (_observedRevocations.add(device.id) && !alreadyCleared) {
           clearDiagnostics = true;
         }
       }
+      for (final row in rows.where((row) => row['revoked'] == false)) {
+        final id = row['deviceId'];
+        final readAtOutcome = _dispatchedRevocations[id];
+        if (readAtOutcome != null && read > readAtOutcome) {
+          _dispatchedRevocations.remove(id);
+        }
+      }
       final count = _observedRevocations.length;
-      if (count != previouslyObserved && !_retiringDiagnosticLogin) {
+      // A directory read can prove an independent revocation while deletion
+      // of this account is still pending. The read is bound to its login.
+      if (count != previouslyObserved) {
         _diagnosticRevocations.add((
           revokedCount: count,
           firstDirectory: firstDirectory,
@@ -967,9 +981,9 @@ class AccountRepository extends ChangeNotifier {
     return _run(() async {
       final generation = _generation;
       var dispatched = false;
-      var addedPendingConfirmation = false;
+      var succeeded = false, outcomeUnknown = false;
       try {
-        return await _request(
+        final reply = await _request(
           'DELETE',
           '/v1/account/devices/${Uri.encodeComponent(id)}',
           beforeSend: () {
@@ -977,18 +991,28 @@ class AccountRepository extends ChangeNotifier {
             dispatched = true;
             // A new confirmed dispatch retires the current diagnostics even
             // if the previous request's result was unknown for this device.
-            // The directory uses this marker to settle without retiring twice.
-            addedPendingConfirmation = _dispatchedRevocations.add(id);
+            _deviceRevocationInFlight = id;
             _diagnosticRevocations.add(null);
           },
         );
+        succeeded = true;
+        return reply;
       } on AccountException catch (failure) {
-        if (addedPendingConfirmation &&
-            generation == _generation &&
-            !failure.uncertain) {
-          _dispatchedRevocations.remove(id);
-        }
+        outcomeUnknown = failure.uncertain;
         rethrow;
+      } finally {
+        if (dispatched && generation == _generation) {
+          _deviceRevocationInFlight = null;
+          if (!_observedRevocations.contains(id)) {
+            if (succeeded) {
+              _dispatchedRevocations[id] = null;
+            } else if (outcomeUnknown &&
+                (!_dispatchedRevocations.containsKey(id) ||
+                    _dispatchedRevocations[id] != null)) {
+              _dispatchedRevocations[id] = _deviceRead;
+            }
+          }
+        }
       }
     });
   }
@@ -1217,6 +1241,7 @@ class AccountRepository extends ChangeNotifier {
       _session = null;
       _restoredLogin = true;
       _retiringDiagnosticLogin = false;
+      _deviceRevocationInFlight = null;
       _dispatchedRevocations.clear();
       _observedRevocations.clear();
       _advanceDiagnosticLogin(DiagnosticLoginBoundary.acceptedLogin);
@@ -1370,6 +1395,7 @@ class AccountRepository extends ChangeNotifier {
     ++_generation;
     ++_sessionGeneration;
     _retiringDiagnosticLogin = false;
+    _deviceRevocationInFlight = null;
     _dispatchedRevocations.clear();
     _observedRevocations.clear();
     _accessToken = null;
