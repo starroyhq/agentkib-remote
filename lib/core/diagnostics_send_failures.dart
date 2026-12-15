@@ -5,7 +5,7 @@ typedef _DiagnosticSendFailure = ({
   String json,
   int bytes,
   String? computer,
-  bool restored,
+  int position,
 });
 
 class _DiagnosticSendFailures {
@@ -31,25 +31,38 @@ class _DiagnosticSendFailures {
     _ => false,
   };
 
-  String? get encoded =>
-      isEmpty ? null : '[${_entries.map((entry) => entry.json).join(',')}]';
+  String? get encoded => encodedAfter(null);
 
-  DateTime? get nextExpiry {
+  Iterable<_DiagnosticSendFailure> _entriesAfter(int? position) =>
+      position == null
+      ? _entries
+      : _entries.where((entry) => entry.position > position);
+
+  String? encodedAfter(int? position) {
+    final entries = _entriesAfter(position);
+    return entries.isEmpty
+        ? null
+        : '[${entries.map((entry) => entry.json).join(',')}]';
+  }
+
+  DateTime? get nextExpiry => expiryAfter(null);
+
+  DateTime? expiryAfter(int? position) {
     DateTime? oldest;
-    for (final entry in _entries) {
+    for (final entry in _entriesAfter(position)) {
       if (oldest == null || entry.at.isBefore(oldest)) oldest = entry.at;
     }
     return oldest?.add(_retention);
   }
 
-  void add(Map<String, Object> event, DateTime at, {bool restored = false}) {
+  void add(Map<String, Object> event, DateTime at, {required int position}) {
     final json = jsonEncode(event);
     _append((
       at: at,
       json: json,
       bytes: utf8.encode(json).length + 1,
       computer: event['computer'] as String?,
-      restored: restored,
+      position: position,
     ));
   }
 
@@ -67,7 +80,7 @@ class _DiagnosticSendFailures {
     clear();
     for (final event in stored.where(includes)) {
       final at = DateTime.parse(event['at'] as String);
-      if (_withinRetention(at, now)) add(event, at, restored: true);
+      if (_withinRetention(at, now)) add(event, at, position: 0);
     }
     for (final entry in early) {
       if (_withinRetention(entry.at, now)) _append(entry);
@@ -84,14 +97,22 @@ class _DiagnosticSendFailures {
     return count != _entries.length;
   }
 
-  bool discardRestored() {
+  int? oldestPositionAfter(int? position) {
+    int? oldest;
+    for (final entry in _entriesAfter(position)) {
+      oldest = min(oldest ?? entry.position, entry.position);
+    }
+    return oldest;
+  }
+
+  bool discardThrough(int position) {
     final count = _entries.length;
     _entries.removeWhere((entry) {
-      if (!entry.restored) return false;
+      if (entry.position > position) return false;
       _bytes -= entry.bytes;
       return true;
     });
-    return _entries.length != count;
+    return count != _entries.length;
   }
 
   bool _withinRetention(DateTime at, DateTime now) =>

@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/providers.dart';
 import '../core/secret_store.dart';
 import '../core/development_transport.dart';
+import '../core/diagnostic_revocation_facts.dart';
 import '../core/diagnostics.dart';
 import '../core/network_monitor.dart';
 import '../account/account_repository.dart';
@@ -158,6 +159,7 @@ typedef _DiagnosticAccessEvidence = ({
   int epoch,
   _DiagnosticPairingBoundary boundary,
   String device,
+  AccountLoginChallenge? challenge,
   _HostAccessAttempt? attempt,
 });
 
@@ -431,6 +433,7 @@ class HostRepository extends ChangeNotifier {
       epoch: epoch,
       boundary: changed ? _diagnosticBoundary() : before,
       device: device,
+      challenge: identity?.accountLogin,
       attempt: changed ? null : attempt,
     );
     return _verifyDiagnosticAccess();
@@ -441,7 +444,8 @@ class HostRepository extends ChangeNotifier {
   }) {
     final evidence = _diagnosticAccess;
     if (evidence == null) return null;
-    final (:connection, :epoch, :boundary, :device, :attempt) = evidence;
+    final (:connection, :epoch, :boundary, :device, :challenge, :attempt) =
+        evidence;
     if (!_sameDiagnosticBoundary(connection, epoch, boundary) ||
         _approvedDiagnosticDevice(connection.accessState) != device) {
       return null;
@@ -470,7 +474,7 @@ class HostRepository extends ChangeNotifier {
         entry?.login != null && entry!.login!.accountId != login.accountId) {
       return null;
     }
-    return diagnostics.verifyComputer(
+    final scope = diagnostics.verifyComputer(
       connection,
       deviceId: device,
       login: login == null
@@ -482,6 +486,30 @@ class HostRepository extends ChangeNotifier {
           ? attempt!.id
           : null,
     );
+    if (scope != null &&
+        login != null &&
+        id == login.accountId &&
+        session == login.sessionId &&
+        challenge != null &&
+        challenge.bound &&
+        challenge.accountId == id &&
+        isOfficialRelay(route) &&
+        route.host == '${challenge.deviceId}.control.remote.agentkib.com') {
+      // The physical pairing ID above is not the account directory ID. Only
+      // the approved connection's matching, bound relay challenge proves the
+      // latter was active on this installation during the current login.
+      final currentChallenge = connection.accessState?.accountLogin;
+      if (currentChallenge != null &&
+          currentChallenge.bound &&
+          currentChallenge.accountId == id &&
+          currentChallenge.deviceId == challenge.deviceId &&
+          currentChallenge.hostChallenge == challenge.hostChallenge) {
+        diagnostics.applyAccountRevocation(
+          DiagnosticDeviceActive(challenge.deviceId),
+        );
+      }
+    }
+    return scope;
   }
 
   ConversationCatalog? _catalog;
@@ -3336,16 +3364,9 @@ final hostProvider = ChangeNotifierProvider((ref) {
       );
     }
   });
-  final diagnosticRevocations = account.diagnosticDeviceRevocations.listen((
-    observation,
-  ) {
-    if (observation != null) {
-      repository.diagnostics.observeRevocations(observation);
-    }
-  });
   account.setDiagnosticRevocationHandlers(
-    observeDirectory: repository.diagnostics.reconcileAccountDirectory,
-    settle: repository.diagnostics.settleAccountRevocation,
+    observeFact: repository.diagnostics.applyAccountRevocation,
+    isRetired: repository.diagnostics.isAccountDeviceRetired,
     retireDiagnostics: repository.diagnostics.retireAccountDiagnostics,
   );
   void accountChanged() {
@@ -3380,7 +3401,6 @@ final hostProvider = ChangeNotifierProvider((ref) {
     account.setDiagnosticRevocationHandlers();
     unawaited(endings.cancel());
     unawaited(diagnosticBoundaries.cancel());
-    unawaited(diagnosticRevocations.cancel());
   });
   return repository;
 });

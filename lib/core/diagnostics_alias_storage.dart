@@ -368,6 +368,7 @@ class _DiagnosticAliasStorage {
     Future<bool> fence,
     bool Function() isCurrent, {
     required int? Function() readRevokedCount,
+    void Function()? onIsolationConfirmed,
   }) async {
     final marked = await fence;
     if (!isCurrent()) return false;
@@ -412,6 +413,7 @@ class _DiagnosticAliasStorage {
           if (retired) {
             guardClearedLogs = true;
             _logsAccessible = false;
+            if (isCurrent()) onIsolationConfirmed?.call();
           }
         }
         return false;
