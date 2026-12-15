@@ -99,8 +99,11 @@ class _DiagnosticAliasTable {
   static bool hasClearFence(String value) =>
       value.startsWith(_clearFencePrefix);
 
-  static bool isUnfencedTable(String value) {
-    if (hasClearFence(value) || value.length > maxBytes) return false;
+  static bool isUnfencedTable(String value) =>
+      !hasClearFence(value) && isTable(value);
+
+  static bool isTable(String value) {
+    if (value.length > maxBytes) return false;
     try {
       final data = jsonDecode(value);
       if (data is! Map<String, Object?>) return false;
@@ -240,6 +243,7 @@ class _DiagnosticAliasTable {
     required DateTime now,
     required String continuity,
     bool afterClear = false,
+    int reservedBytes = 0,
   }) {
     if (!_acceptTime(now) || !_isDigest(continuity)) return null;
     groups.removeWhere(
@@ -262,7 +266,7 @@ class _DiagnosticAliasTable {
         'continuity': continuity,
         'groups': groups.map((group) => group._toJson()).toList(),
       });
-      if (utf8.encode(raw).length <= maxBytes) return raw;
+      if (utf8.encode(raw).length <= maxBytes - reservedBytes) return raw;
       var oldest = 0;
       for (var i = 1; i < groups.length; i++) {
         if (groups[i].startedAt.isBefore(groups[oldest].startedAt)) oldest = i;

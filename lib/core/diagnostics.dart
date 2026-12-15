@@ -399,13 +399,14 @@ class AppDiagnostics extends ChangeNotifier {
   List<int> _salt = _newSalt();
   SharedPreferences? _store;
   Future<void>? _initialization, _saving;
-  Future<bool>? _clearFence;
+  Future<bool>? _pendingStorageClear;
+  int? _revokedCount;
+  ({int firstCount, int latestCount, int generation})? _startupRevocations;
   Timer? _sendFailureExpiry, _aliasExpiry, _clearWarning;
   DateTime? _aliasExpiryAt, _lastAliasTime;
   Stopwatch? _clearWait;
   bool _storageDirty = false;
   bool _aliasRestoreComplete = false;
-  bool _clearRequested = false;
   bool _clearInProgress = false;
   bool _clearFailed = false;
   bool _pairingErasurePending = false;
@@ -814,13 +815,13 @@ class AppDiagnostics extends ChangeNotifier {
       await _aliasStorage.read(store);
       if (_disposed) return;
       _store = store;
+      _resolveStartupRevocations();
       if (_generation == 0 &&
           _aliasStorage.aliases == _DiagnosticAliasTable.tombstone) {
-        // A previous process stopped between retiring the table and deleting
-        // the logs. Resume that clear before accepting any stored records.
-        clear();
-      }
-      if (_generation == 0 && _aliasStorage.logsAccessible) {
+        // The durable marker belongs to the previous process. Finish deleting
+        // its stored logs without retiring the events collected on this boot.
+        _queueStorageClear(Future.value(true));
+      } else if (_generation == 0 && _aliasStorage.logsAccessible) {
         final stored = _readStoredEvents(store, _storageKey, _maxStoredLength);
         final restored = stored
             .skip(max(0, stored.length - capacity))
@@ -859,13 +860,14 @@ class AppDiagnostics extends ChangeNotifier {
           if (unmatched) _retireUnverifiedPairings(now);
         }
         _pruneAliases(now);
-        _scheduleSendFailureExpiry(now);
         if (restored.isNotEmpty || !_sendFailures.isEmpty) _notifyAfterBuild();
       }
+      _scheduleSendFailureExpiry(_now().toUtc());
       _aliasRestoreComplete = true;
       _scheduleSave();
     } catch (_) {
       // A missing store or damaged diagnostic file cannot block startup.
+      _resolveStartupRevocations();
       _aliasRestoreComplete = true;
       if (_clearInProgress) {
         _stopClearWarning();
@@ -874,6 +876,66 @@ class AppDiagnostics extends ChangeNotifier {
         _notifyAfterBuild();
       }
     }
+  }
+
+  void observeRevocations(DiagnosticRevocationObservation observation) {
+    if (_disposed) return;
+    final count = observation.revokedCount;
+    if (_loadStore != null && !_aliasRestoreComplete && _revokedCount == null) {
+      if (observation.firstDirectory && observation.needsClear) {
+        _startupRevocations = (
+          firstCount: count,
+          latestCount: count,
+          generation: _generation,
+        );
+        unawaited(initialize());
+        return;
+      }
+      if (_startupRevocations case final pending?
+          when !observation.needsClear) {
+        _startupRevocations = (
+          firstCount: pending.firstCount,
+          latestCount: count,
+          generation: pending.generation,
+        );
+        return;
+      }
+    }
+    _startupRevocations = null;
+    final previouslyAcknowledged = _revokedCount ?? 0;
+    _revokedCount = count;
+    if (observation.needsClear &&
+        (!observation.firstDirectory || count != previouslyAcknowledged)) {
+      clear();
+    } else {
+      _persistRevocationCheckpoint(count);
+    }
+  }
+
+  void _resolveStartupRevocations() {
+    if (_disposed) return;
+    final knownCount = _revokedCount ??= _aliasStorage.revokedCount;
+    if (_startupRevocations case final pending?) {
+      _startupRevocations = null;
+      _revokedCount = pending.latestCount;
+      if (pending.firstCount != knownCount &&
+          pending.generation == _generation) {
+        clear();
+      } else {
+        _persistRevocationCheckpoint(pending.latestCount);
+      }
+    }
+  }
+
+  void _persistRevocationCheckpoint(int count) {
+    final generation = _generation;
+    unawaited(
+      _aliasStorage.acknowledgeDuringClear(
+        count,
+        () => !_disposed && generation == _generation && count == _revokedCount,
+      ),
+    );
+    _scheduleSave();
   }
 
   List<Object?> _readStoredEvents(
@@ -922,28 +984,30 @@ class AppDiagnostics extends ChangeNotifier {
     if (_disposed || store == null || _saving != null) return;
     _saving = Future<void>.microtask(() => _save(store)).whenComplete(() {
       _saving = null;
-      if (_clearRequested || _storageDirty && !_clearFailed) _scheduleSave();
+      if (_pendingStorageClear != null || _storageDirty && !_clearFailed) {
+        _scheduleSave();
+      }
     });
   }
 
   Future<void> _save(SharedPreferences store) async {
-    while (!_disposed && (_storageDirty || _clearRequested)) {
+    while (!_disposed && (_storageDirty || _pendingStorageClear != null)) {
       _storageDirty = false;
       final generation = _generation;
-      if (_clearRequested) {
-        _clearRequested = false;
+      if (_pendingStorageClear case final fence?) {
+        _pendingStorageClear = null;
         final cleared = await _aliasStorage.finishClear(
           store,
-          _clearFence!,
+          fence,
           () => !_disposed && generation == _generation,
+          readRevokedCount: () => _revokedCount,
         );
         if (_disposed || generation != _generation) continue;
         _stopClearWarning();
-        _clearFence = null;
         _clearInProgress = false;
         _clearFailed = !cleared;
         _notifyAfterBuild();
-        // Write anything that arrived after the in-memory clear.
+        // Persist the events collected after the clear boundary.
         if (cleared) _storageDirty = true;
         continue;
       }
@@ -971,6 +1035,10 @@ class AppDiagnostics extends ChangeNotifier {
     final failures = _sendFailures.encoded;
     final count = _aliases.groups.length;
     final guarded = _aliasStorage.guardClearedLogs;
+    final revokedCount = _revokedCount ?? 0;
+    final reservedBytes = _DiagnosticAliasStorage.revocationField(
+      revokedCount,
+    ).length;
     final continuity = count == 0 && !guarded
         ? null
         : _DiagnosticAliasStorage.continuity(events, failures);
@@ -987,12 +1055,16 @@ class AppDiagnostics extends ChangeNotifier {
                 now: now,
                 continuity: continuity!,
                 afterClear: guarded,
+                reservedBytes: reservedBytes,
               ) ??
               emptyTable;
     if (count != _aliases.groups.length) _aliasesPruned(now);
     final exportEpoch = _exportEpoch;
     final logsSaved = await _aliasStorage.writeLogs(store, events, failures);
-    if (_disposed || generation != _generation || exportEpoch != _exportEpoch) {
+    if (_disposed ||
+        generation != _generation ||
+        exportEpoch != _exportEpoch ||
+        revokedCount != _revokedCount) {
       return;
     }
     _pruneAliases(_now().toUtc());
@@ -1001,8 +1073,12 @@ class AppDiagnostics extends ChangeNotifier {
     var aliasesSaved = await _aliasStorage.writeAliases(
       logsSaved ? aliases : null,
       retiring: _pairingErasurePending,
+      revokedCount: revokedCount,
     );
-    if (_disposed || generation != _generation || exportEpoch != _exportEpoch) {
+    if (_disposed ||
+        generation != _generation ||
+        exportEpoch != _exportEpoch ||
+        revokedCount != _revokedCount) {
       return;
     }
     if (_pairingErasurePending) {
@@ -1010,10 +1086,12 @@ class AppDiagnostics extends ChangeNotifier {
         aliasesSaved = await _aliasStorage.writeAliases(
           logsSaved ? emptyTable : null,
           retiring: true,
+          revokedCount: revokedCount,
         );
         if (_disposed ||
             generation != _generation ||
-            exportEpoch != _exportEpoch) {
+            exportEpoch != _exportEpoch ||
+            revokedCount != _revokedCount) {
           return;
         }
         _discardAliasGroups();
@@ -1508,7 +1586,15 @@ class AppDiagnostics extends ChangeNotifier {
     return DiagnosticErrorCategory.unknown;
   }
 
-  /// Clears the account scope and prevents correlating identifiers across it.
+  /// Account deletion intent retires diagnostics at dispatch. Its directory
+  /// checkpoint is retired only when this installation's login actually ends.
+  void resetRevocationCheckpoint() {
+    _revokedCount = 0;
+    _startupRevocations = null;
+    _persistRevocationCheckpoint(0);
+  }
+
+  /// Clears diagnostics and prevents correlating identifiers across scopes.
   void clear() {
     if (_disposed) return;
     _generation++;
@@ -1529,14 +1615,10 @@ class AppDiagnostics extends ChangeNotifier {
     _pairingErasurePending = false;
     _salt = _newSalt();
     _clearFailed = false;
-    _clearRequested = _clearInProgress = _loadStore != null;
-    _stopClearWarning();
-    if (_clearRequested) {
-      _clearFence = _aliasStorage.beginClear();
-      _clearWait = Stopwatch()..start();
-      _watchClearProgress();
+    if (_loadStore != null) {
+      _queueStorageClear(_aliasStorage.beginClear(revokedCount: _revokedCount));
     }
-    if (_clearRequested && _store == null) {
+    if (_pendingStorageClear != null && _store == null) {
       if (_aliasRestoreComplete) {
         _aliasRestoreComplete = false;
         _initialization = null;
@@ -1545,6 +1627,15 @@ class AppDiagnostics extends ChangeNotifier {
     }
     _notifyAfterBuild();
     _scheduleSave();
+  }
+
+  void _queueStorageClear(Future<bool> fence) {
+    _pendingStorageClear = fence;
+    _clearInProgress = true;
+    _stopClearWarning();
+    _clearWait = Stopwatch()..start();
+    _watchClearProgress();
+    _notifyAfterBuild();
   }
 
   @override

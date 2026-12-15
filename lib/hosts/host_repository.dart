@@ -3313,12 +3313,23 @@ final hostProvider = ChangeNotifierProvider((ref) {
   // end of the login ends them (the computers stay listed).
   int? adopted;
   var accountBoundaryCleared = false;
-  final diagnosticBoundaries = account.diagnosticLoginBoundaries.listen((_) {
+  final diagnosticBoundaries = account.diagnosticLoginBoundaries.listen((
+    boundary,
+  ) {
     accountBoundaryCleared = true;
+    if (boundary == DiagnosticLoginBoundary.acceptedLogin) {
+      repository.diagnostics.resetRevocationCheckpoint();
+    }
     repository.diagnostics.clear();
   });
-  final diagnosticRevocations = account.diagnosticDeviceRevocations.listen((_) {
-    repository.diagnostics.clear();
+  final diagnosticRevocations = account.diagnosticDeviceRevocations.listen((
+    observation,
+  ) {
+    if (observation == null) {
+      repository.diagnostics.clear();
+    } else {
+      repository.diagnostics.observeRevocations(observation);
+    }
   });
   void accountChanged() {
     if (account.profile == null || adopted == account.identityGeneration) {
@@ -3338,13 +3349,14 @@ final hostProvider = ChangeNotifierProvider((ref) {
     );
   }
 
-  final endings = account.loginEndings.listen(
-    (definite) => unawaited(
+  final endings = account.loginEndings.listen((definite) {
+    repository.diagnostics.resetRevocationCheckpoint();
+    unawaited(
       repository
           .endLogin(definite: definite, clearDiagnostics: false)
           .catchError((Object _) {}),
-    ),
-  );
+    );
+  });
   account.addListener(accountChanged);
   accountChanged();
   ref.onDispose(() {

@@ -133,6 +133,14 @@ typedef DiagnosticLoginState = ({
   String? sessionId,
 });
 
+typedef DiagnosticRevocationObservation = ({
+  int revokedCount,
+  bool firstDirectory,
+  bool needsClear,
+});
+
+enum DiagnosticLoginBoundary { retiring, acceptedLogin }
+
 class AccountRepository extends ChangeNotifier {
   AccountRepository({
     required this.config,
@@ -174,8 +182,10 @@ class AccountRepository extends ChangeNotifier {
   int _diagnosticLoginGeneration = 0;
   bool _restoredLogin = false;
   bool _retiringDiagnosticLogin = false;
-  final _diagnosticBoundaries = StreamController<void>.broadcast(sync: true);
-  final _diagnosticRevocations = StreamController<void>.broadcast(sync: true);
+  final _diagnosticBoundaries =
+      StreamController<DiagnosticLoginBoundary>.broadcast(sync: true);
+  final _diagnosticRevocations =
+      StreamController<DiagnosticRevocationObservation?>.broadcast(sync: true);
   final _dispatchedRevocations = <String>{};
   final _observedRevocations = <String>{};
   int _operationTicket = 0;
@@ -221,11 +231,13 @@ class AccountRepository extends ChangeNotifier {
     sessionId: _retiringDiagnosticLogin || uncertain ? null : _session?.$2,
   );
 
-  Stream<void> get diagnosticLoginBoundaries => _diagnosticBoundaries.stream;
+  Stream<DiagnosticLoginBoundary> get diagnosticLoginBoundaries =>
+      _diagnosticBoundaries.stream;
 
-  /// A dispatch retiring this installation's diagnostic associations, or the
-  /// first authoritative directory evidence of a revocation elsewhere.
-  Stream<void> get diagnosticDeviceRevocations => _diagnosticRevocations.stream;
+  /// Null marks a local dispatch. Observations come from a current, authorized
+  /// directory, including confirmations of revocations already retired here.
+  Stream<DiagnosticRevocationObservation?> get diagnosticDeviceRevocations =>
+      _diagnosticRevocations.stream;
 
   bool isDiagnosticOriginRetired(Uri origin) {
     if (_retiringDiagnosticLogin) return true;
@@ -235,16 +247,16 @@ class AccountRepository extends ChangeNotifier {
         _observedRevocations.contains(device);
   }
 
-  void _advanceDiagnosticLogin() {
+  void _advanceDiagnosticLogin(DiagnosticLoginBoundary boundary) {
     if (_disposed) return;
     ++_diagnosticLoginGeneration;
-    _diagnosticBoundaries.add(null);
+    _diagnosticBoundaries.add(boundary);
   }
 
   void _retireDiagnosticLogin() {
     if (_retiringDiagnosticLogin) return;
     _retiringDiagnosticLogin = true;
-    _advanceDiagnosticLogin();
+    _advanceDiagnosticLogin(DiagnosticLoginBoundary.retiring);
   }
 
   /// One event each time this phone's login ends: `true` when it definitely
@@ -666,7 +678,9 @@ class AccountRepository extends ChangeNotifier {
     // A directory read started before a rename must not restore the old label.
     if (read == _deviceRead && mutation == _deviceMutation) {
       _devices = result;
+      final firstDirectory = !hasDeviceDirectory;
       hasDeviceDirectory = true;
+      final previouslyObserved = _observedRevocations.length;
       var clearDiagnostics = false;
       for (final device in result.where((device) => device.revoked)) {
         final alreadyCleared = _dispatchedRevocations.remove(device.id);
@@ -674,8 +688,13 @@ class AccountRepository extends ChangeNotifier {
           clearDiagnostics = true;
         }
       }
-      if (clearDiagnostics && !_retiringDiagnosticLogin) {
-        _diagnosticRevocations.add(null);
+      final count = _observedRevocations.length;
+      if (count != previouslyObserved && !_retiringDiagnosticLogin) {
+        _diagnosticRevocations.add((
+          revokedCount: count,
+          firstDirectory: firstDirectory,
+          needsClear: clearDiagnostics,
+        ));
       }
       _changed();
     }
@@ -947,19 +966,26 @@ class AccountRepository extends ChangeNotifier {
     if (uncertain) throw const AccountException('outcome_unconfirmed');
     return _run(() async {
       final generation = _generation;
-      var retired = false;
+      var dispatched = false;
+      var addedPendingConfirmation = false;
       try {
         return await _request(
           'DELETE',
           '/v1/account/devices/${Uri.encodeComponent(id)}',
           beforeSend: () {
-            retired = !_observedRevocations.contains(id) &&
-                _dispatchedRevocations.add(id);
-            if (retired) _diagnosticRevocations.add(null);
+            if (dispatched) return;
+            dispatched = true;
+            // A new confirmed dispatch retires the current diagnostics even
+            // if the previous request's result was unknown for this device.
+            // The directory uses this marker to settle without retiring twice.
+            addedPendingConfirmation = _dispatchedRevocations.add(id);
+            _diagnosticRevocations.add(null);
           },
         );
       } on AccountException catch (failure) {
-        if (retired && generation == _generation && !failure.uncertain) {
+        if (addedPendingConfirmation &&
+            generation == _generation &&
+            !failure.uncertain) {
           _dispatchedRevocations.remove(id);
         }
         rethrow;
@@ -1193,7 +1219,7 @@ class AccountRepository extends ChangeNotifier {
       _retiringDiagnosticLogin = false;
       _dispatchedRevocations.clear();
       _observedRevocations.clear();
-      _advanceDiagnosticLogin();
+      _advanceDiagnosticLogin(DiagnosticLoginBoundary.acceptedLogin);
       _devices = const [];
       hasDeviceDirectory = false;
       ++_deviceRead;

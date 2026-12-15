@@ -798,6 +798,114 @@ void main() {
     },
   );
 
+  test(
+    'resuming a durable clear keeps startup events and current pairing proof',
+    () async {
+      final old = log(), oldHost = host('mac-old');
+      await old.initialize();
+      failure(old, oldHost, verify(old, oldHost));
+      await pumpEventQueue();
+      expect(preferences.getString(_eventsKey), isNotNull);
+      expect(preferences.getString(_failuresKey), isNotNull);
+      closeLog(old);
+
+      secrets.values[_tableKey] = '{"version":1,"clearing":true}';
+      now = now.add(const Duration(minutes: 1));
+      final markerRead = Completer<void>(), releaseRead = Completer<void>();
+      secrets.beforeRead = (key) async {
+        if (key == _tableKey && !markerRead.isCompleted) {
+          markerRead.complete();
+          await releaseRead.future;
+        }
+        return secrets.values[key];
+      };
+
+      final current = log(), currentHost = host('mac-current');
+      final restored = current.initialize();
+      await markerRead.future;
+      current.recordError(StateError('synthetic startup error'));
+      current.recordLifecycle(DiagnosticLifecycleState.resumed);
+      final scope = verify(current, currentHost);
+      failure(current, currentHost, scope);
+      final preview = current.captureExport();
+      final generation = current.generation;
+      releaseRead.complete();
+      await restored;
+      await pumpEventQueue();
+
+      expect(current.generation, generation);
+      expect(current.computerScope(currentHost), same(scope));
+      expect(preview.isCurrent(), isTrue);
+      expect(current.clearFailed, isFalse);
+      final document = current.exportJson();
+      final events = _rows(document);
+      expect(events.map((row) => row['kind']), [
+        'error',
+        'lifecycle',
+        'receipt',
+      ]);
+      expect(
+        events.map((row) => row['at']),
+        everyElement(now.toIso8601String()),
+      );
+      final failures = _rows(document, 'sendFailureEvents');
+      expect(failures, [events.last]);
+      expect(jsonDecode(preferences.getString(_eventsKey)!), hasLength(3));
+      expect(jsonDecode(preferences.getString(_failuresKey)!), hasLength(1));
+      expect(secrets.values[_tableKey], contains('"afterClear":true'));
+      closeLog(current);
+
+      final reopened = log();
+      await reopened.initialize();
+      expect(_rows(reopened.exportJson()).map((row) => row['kind']), [
+        'error',
+        'lifecycle',
+        'receipt',
+      ]);
+      expect(_rows(reopened.exportJson(), 'sendFailureEvents'), hasLength(1));
+    },
+  );
+
+  test(
+    'explicit clear supersedes a resumed storage clear while it is finishing',
+    () async {
+      secrets.values[_tableKey] = '{"version":1,"clearing":true}';
+      final markerWrite = Completer<void>(), releaseWrite = Completer<void>();
+      secrets.beforeWrite = (key, value) async {
+        if (key == _tableKey && value == _cleared && !markerWrite.isCompleted) {
+          markerWrite.complete();
+          await releaseWrite.future;
+        }
+      };
+
+      final current = log();
+      current.recordLifecycle(DiagnosticLifecycleState.paused);
+      final oldPreview = current.captureExport();
+      final generation = current.generation;
+      await current.initialize();
+      await markerWrite.future;
+      try {
+        expect(oldPreview.isCurrent(), isTrue);
+        expect(current.length, 1);
+        current.clear();
+        expect(current.generation, generation + 1);
+        expect(oldPreview.isCurrent(), isFalse);
+        current.recordLifecycle(DiagnosticLifecycleState.resumed);
+      } finally {
+        releaseWrite.complete();
+      }
+      final newPreview = current.captureExport();
+      await pumpEventQueue();
+
+      expect(current.clearInProgress, isFalse);
+      expect(current.clearFailed, isFalse);
+      expect(newPreview.isCurrent(), isTrue);
+      expect(_rows(current.exportJson()).single['state'], 'resumed');
+      final persisted = jsonDecode(preferences.getString(_eventsKey)!) as List;
+      expect((persisted.single as Map)['state'], 'resumed');
+    },
+  );
+
   testWidgets(
     'waiting for a stalled clear allows a retry without an old completion',
     (tester) async {
@@ -835,6 +943,88 @@ void main() {
       expect(current.clearFailed, isFalse);
       expect(_rows(current.exportJson()).single['state'], 'resumed');
       expect(preferences.getString(_eventsKey), contains('resumed'));
+    },
+  );
+
+  test(
+    'a revoke confirmed behind a stalled log write preserves the next boot',
+    () async {
+      final storage = _PausedPreferences(preferences), a = host('mac-a');
+      final current = AppDiagnostics(
+        now: () => now,
+        loadStore: () async => storage,
+        secretStore: secrets,
+      );
+      addTearDown(current.dispose);
+      await current.initialize();
+      current.observeRevocations((
+        revokedCount: 1,
+        firstDirectory: true,
+        needsClear: true,
+      ));
+      await pumpEventQueue();
+      final scope = verify(current, a);
+      failure(current, a, scope);
+      await pumpEventQueue();
+      final persisted = {
+        _eventsKey: preferences.getString(_eventsKey)!,
+        _failuresKey: preferences.getString(_failuresKey)!,
+      };
+
+      storage.paused = true;
+      route(current, a, scope);
+      await storage.writeStarted.future;
+      late _Secrets afterCrash;
+      try {
+        current.clear(); // The authorized local revoke has been dispatched.
+        await pumpEventQueue();
+        expect(jsonDecode(secrets.values[_tableKey]!), {
+          'version': 1,
+          'clearing': true,
+          'revokedCount': 1,
+        });
+        current.observeRevocations((
+          revokedCount: 2,
+          firstDirectory: false,
+          needsClear: false,
+        ));
+        await pumpEventQueue();
+        expect(current.clearInProgress, isTrue);
+        expect(storage.resume.isCompleted, isFalse);
+        afterCrash = _Secrets()..values.addAll(secrets.values);
+      } finally {
+        storage.resume.complete();
+      }
+      await pumpEventQueue();
+
+      SharedPreferences.setMockInitialValues(persisted);
+      preferences = await SharedPreferences.getInstance();
+      secrets = afterCrash;
+      final markerRead = Completer<void>(), releaseRead = Completer<void>();
+      secrets.beforeRead = (key) async {
+        if (key == _tableKey && !markerRead.isCompleted) {
+          markerRead.complete();
+          await releaseRead.future;
+        }
+        return secrets.values[key];
+      };
+      final restarted = log(), restored = restarted.initialize();
+      await markerRead.future;
+      restarted.recordError(StateError('synthetic startup error'));
+      final earlyPreview = restarted.captureExport();
+      restarted.observeRevocations((
+        revokedCount: 2,
+        firstDirectory: true,
+        needsClear: true,
+      ));
+      releaseRead.complete();
+      await restored;
+      await pumpEventQueue();
+
+      expect(earlyPreview.isCurrent(), isTrue);
+      expect(_rows(restarted.exportJson()).single['kind'], 'error');
+      expect(restarted.exportJson(), isNot(contains('sendFailureEvents')));
+      expect(restarted.clearFailed, isFalse);
     },
   );
 }

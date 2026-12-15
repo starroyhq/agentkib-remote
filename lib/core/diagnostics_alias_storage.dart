@@ -9,8 +9,10 @@ class _DiagnosticAliasStorage {
   static const cleared = '{"version":1,"cleared":true}';
   static const _aliasesRetired = '{"version":1,"retired":true}';
   static const _key = _DiagnosticAliasTable.storageKey;
+  static final _revocationSuffix = RegExp(r',"revokedCount":([1-9][0-9]*)}$');
   final SecretStore? _secrets;
   String? events, failures, aliases;
+  int revokedCount = 0;
   bool ready = false;
   bool intactLogs = false;
   bool guardClearedLogs = false;
@@ -28,6 +30,29 @@ class _DiagnosticAliasStorage {
 
   static String continuity(String? events, String? failures) =>
       sha256.convert(utf8.encode(jsonEncode([events, failures]))).toString();
+
+  static String revocationField(int count) =>
+      count == 0 ? '' : ',"revokedCount":$count';
+
+  // The relay keeps all revoked devices in this account's complete directory.
+  // Its cumulative count acknowledges a clear without saving device IDs.
+  static (String?, int) _splitCheckpoint(String? value) {
+    if (value == null || value.length > _DiagnosticAliasTable.maxBytes) {
+      return (value, 0);
+    }
+    final suffix = _revocationSuffix.firstMatch(value);
+    if (suffix == null) return (value, 0);
+    final count = int.tryParse(suffix.group(1)!);
+    if (count == null || count < 1) return (value, 0);
+    final checkpoint = '${value.substring(0, suffix.start)}}';
+    if (checkpoint == _DiagnosticAliasTable.tombstone ||
+        checkpoint == cleared ||
+        _DiagnosticAliasTable.hasClearFence(checkpoint) &&
+            _DiagnosticAliasTable.isTable(checkpoint)) {
+      return (checkpoint, count);
+    }
+    return (value, 0);
+  }
 
   Future<T> _secure<T>(Future<T> Function() operation) {
     _pendingSecureOperations++;
@@ -57,9 +82,11 @@ class _DiagnosticAliasStorage {
     if (secrets == null) return;
     await _secure(() async {
       try {
-        aliases = await secrets.read(_key).timeout(const Duration(seconds: 2));
+        final (saved, count) = _splitCheckpoint(
+          await secrets.read(_key).timeout(const Duration(seconds: 2)),
+        );
+        aliases = saved;
         ready = true;
-        final saved = aliases;
         // An unreadable or unrecognized value could be a damaged clear fence.
         // Only a known unguarded table or a verified checkpoint can open the
         // previous preference logs.
@@ -76,6 +103,14 @@ class _DiagnosticAliasStorage {
                   saved,
                   continuity(events, failures),
                 );
+        // A verified clear marker can acknowledge the directory even when a
+        // partial preference write cannot be restored.
+        revokedCount =
+            _logsAccessible ||
+                saved == _DiagnosticAliasTable.tombstone ||
+                saved == cleared
+            ? count
+            : 0;
       } catch (_) {
         // An inaccessible secure store is not evidence of pairing continuity.
       }
@@ -123,24 +158,40 @@ class _DiagnosticAliasStorage {
     }
   }
 
-  Future<bool> writeAliases(String? value, {required bool retiring}) =>
-      _secure(() => _writeAliases(value, retiring: retiring));
+  Future<bool> writeAliases(
+    String? value, {
+    required bool retiring,
+    required int revokedCount,
+  }) => _secure(
+    () => _writeAliases(value, retiring: retiring, revokedCount: revokedCount),
+  );
 
-  Future<bool> _writeAliases(String? value, {required bool retiring}) async {
+  Future<bool> _writeAliases(
+    String? value, {
+    required bool retiring,
+    required int revokedCount,
+  }) async {
     final secrets = _secrets;
     if (secrets == null) return true;
+    final count = guardClearedLogs ? revokedCount : 0;
     if (value == null) {
       if (guardClearedLogs) {
-        return (ready && aliases == cleared) ||
-            await _writeVerified(secrets, cleared);
+        return (ready && aliases == cleared && this.revokedCount == count) ||
+            await _writeVerified(secrets, cleared, revokedCount: count);
       }
       if (ready && (aliases == null || aliases == _aliasesRetired)) return true;
       return _removeAliases(secrets);
     }
-    if (ready && aliases == value && !retiring) return true;
+    final countChanged = this.revokedCount != count;
+    if (ready && aliases == value && !countChanged && !retiring) return true;
     // Ordinary checkpoints can be dropped after a crash. An invalidation
     // cannot rely on an Android SharedPreferences cache readback.
-    return _writeVerified(secrets, value, durable: retiring);
+    return _writeVerified(
+      secrets,
+      value,
+      durable: retiring || countChanged,
+      revokedCount: count,
+    );
   }
 
   /// This barrier does not wait for a preference write already in progress.
@@ -162,22 +213,31 @@ class _DiagnosticAliasStorage {
       continuity: continuity(events, failures),
       afterClear: true,
     );
-    return _writeVerified(secrets, checkpoint ?? cleared);
+    return _writeVerified(
+      secrets,
+      checkpoint ?? cleared,
+      revokedCount: revokedCount,
+    );
   });
 
   Future<bool> _writeVerified(
     SecretStore secrets,
     String value, {
     bool durable = true,
+    int revokedCount = 0,
   }) async {
+    final encoded = revokedCount == 0
+        ? value
+        : '${value.substring(0, value.length - 1)}${revocationField(revokedCount)}}';
     try {
       if (durable && secrets is PlatformSecretStore) {
-        await secrets.writeDurably(_key, value);
+        await secrets.writeDurably(_key, encoded);
       } else {
-        await secrets.write(_key, value);
+        await secrets.write(_key, encoded);
       }
-      if (await secrets.read(_key) == value) {
+      if (await secrets.read(_key) == encoded) {
         aliases = value;
+        this.revokedCount = revokedCount;
         ready = true;
         return true;
       }
@@ -197,6 +257,7 @@ class _DiagnosticAliasStorage {
       }
       if (await secrets.read(_key) == null) {
         aliases = null;
+        revokedCount = 0;
         ready = true;
         return true;
       }
@@ -211,19 +272,24 @@ class _DiagnosticAliasStorage {
   Future<bool> _quarantine() async {
     final secrets = _secrets;
     if (secrets == null) return true;
-    final saved = await _writeVerified(secrets, cleared);
+    final saved = await _writeVerified(
+      secrets,
+      cleared,
+      revokedCount: revokedCount,
+    );
     if (saved) guardClearedLogs = true;
     return saved;
   }
 
   // The secure lane can invalidate the old logs even if a preference write
   // ahead of their physical removal has stopped making progress.
-  Future<bool> beginClear() => _secure(() async {
+  Future<bool> beginClear({required int? revokedCount}) => _secure(() async {
     final secrets = _secrets;
     if (secrets == null) return true;
     final marked = await _writeVerified(
       secrets,
       _DiagnosticAliasTable.tombstone,
+      revokedCount: revokedCount ?? this.revokedCount,
     );
     if (marked) {
       guardClearedLogs = true;
@@ -232,11 +298,28 @@ class _DiagnosticAliasStorage {
     return marked;
   });
 
+  /// A directory can confirm a local revoke while preference cleanup is
+  /// blocked. Acknowledge it on the secure lane without reopening those logs.
+  Future<void> acknowledgeDuringClear(int count, bool Function() isCurrent) =>
+      _secure(() async {
+        final secrets = _secrets, marker = aliases;
+        if (secrets == null ||
+            !isCurrent() ||
+            !ready ||
+            count == revokedCount) {
+          return;
+        }
+        if (marker == _DiagnosticAliasTable.tombstone || marker == cleared) {
+          await _writeVerified(secrets, marker!, revokedCount: count);
+        }
+      });
+
   Future<bool> finishClear(
     SharedPreferences store,
     Future<bool> fence,
-    bool Function() isCurrent,
-  ) async {
+    bool Function() isCurrent, {
+    required int? Function() readRevokedCount,
+  }) async {
     final marked = await fence;
     if (!isCurrent()) return false;
     final removedEvents = await _writeLog(
@@ -269,11 +352,13 @@ class _DiagnosticAliasStorage {
     if (secrets == null) return logsCleared;
     return _secure(() async {
       if (!isCurrent()) return false;
+      final count = readRevokedCount() ?? revokedCount;
       if (!logsCleared) {
         if (!marked) {
           final retired = await _writeVerified(
             secrets,
             _DiagnosticAliasTable.tombstone,
+            revokedCount: count,
           );
           if (retired) {
             guardClearedLogs = true;
@@ -282,7 +367,11 @@ class _DiagnosticAliasStorage {
         }
         return false;
       }
-      final confirmed = await _writeVerified(secrets, cleared);
+      final confirmed = await _writeVerified(
+        secrets,
+        cleared,
+        revokedCount: count,
+      );
       guardClearedLogs = confirmed || marked;
       _logsAccessible = confirmed;
       return confirmed;

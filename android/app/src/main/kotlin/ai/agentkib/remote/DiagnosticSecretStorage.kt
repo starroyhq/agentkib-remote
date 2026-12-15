@@ -1,6 +1,7 @@
 package ai.agentkib.remote
 
 import android.content.Context
+import android.os.Build
 import android.system.Os
 import android.system.OsConstants
 import com.it_nomads.fluttersecurestorage.FlutterSecureStorageConfig
@@ -59,7 +60,12 @@ private fun commitAndSync(context: Context, names: List<String>): Boolean {
 }
 
 private fun sync(file: File) {
-    val fd = Os.open(file.path, OsConstants.O_RDONLY or OsConstants.O_CLOEXEC, 0)
+    val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+        OsConstants.O_RDONLY or OsConstants.O_CLOEXEC
+    } else {
+        OsConstants.O_RDONLY
+    }
+    val fd = Os.open(file.path, flags, 0)
     try {
         Os.fsync(fd)
     } finally {
