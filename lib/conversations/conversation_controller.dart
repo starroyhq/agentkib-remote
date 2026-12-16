@@ -1072,7 +1072,15 @@ class ConversationController extends ChangeNotifier {
   }
 
   String? get nextCursor => history.nextCursor;
-  Object? error;
+  Object? _error;
+  bool _errorFromHistoryReload = false;
+
+  Object? get error => _error;
+  set error(Object? value) {
+    _error = value;
+    _errorFromHistoryReload = false;
+  }
+
   ApiException? relaySendFailure;
   bool loading = false,
       loadingMore = false,
@@ -1083,6 +1091,10 @@ class ConversationController extends ChangeNotifier {
   bool _resumeRequested = false, _resumeRetryPending = false;
   bool _resumePreserveLive = false;
   Future<void>? _resumeFlight;
+  Access? _resumeStreamAccess;
+  bool _resumeNeedsRead = false;
+  Object? _refocusFailure;
+  int? _retryAfterCatalogRead;
   int _resumeEpoch = 0;
   bool _streamWasReady = false;
   bool _recoveryRefresh = false, _controlRefresh = false;
@@ -1432,27 +1444,92 @@ class ConversationController extends ChangeNotifier {
       !host.isSessionExcluded(session.id);
   void reportResumeFailure(Object failure) {
     if (!valid) return;
+    if (_resumeStreamAccess != null) {
+      // A transient access check must not replace an operation's own error.
+      if (error != null && !identical(error, _refocusFailure)) return;
+      _refocusFailure = failure;
+    }
     error = failure;
     _changed();
   }
 
+  bool get _canKeepStream =>
+      watch &&
+      host.isForeground &&
+      _subscription != null &&
+      _controlsInitialized &&
+      !connectionRestoring;
+
   /// Kept separate from suspension: an off-page draft must never reopen SSE,
   /// while a visible page awaiting network recovery should resume itself.
-  Future<void> resume({bool preserveLive = false}) {
+  Future<void> resume({bool preserveLive = false, bool fromLifecycle = false}) {
     if (!valid) return Future<void>.value();
-    if (_resumeFlight != null) return _resumeFlight!;
+    final flight = _resumeFlight;
+    if (flight != null) {
+      if (!fromLifecycle && _resumeStreamAccess != null) {
+        // Promote the read without losing the original grant on a failed check.
+        _resumeNeedsRead = true;
+        host.requireCatalogOnCurrentRefresh();
+      }
+      return flight;
+    }
+    _retryAfterCatalogRead = null;
     _resumeRequested = true;
     _resumePreserveLive = preserveLive;
+    _resumeNeedsRead |= !fromLifecycle;
     final epoch = ++_resumeEpoch;
+    // Keep the stream's original grant across a failed access check. A later
+    // catalog retry may already have installed a different grant on the host.
+    if (_canKeepStream) {
+      _resumeStreamAccess ??= host.access;
+    } else {
+      _resumeStreamAccess = null;
+    }
     bool current() => valid && epoch == _resumeEpoch && host.isForeground;
     final operation = () async {
       try {
-        await host.resume();
+        await host.resume(forceRefresh: _resumeNeedsRead);
         if (!current()) return;
+        final previous = _resumeStreamAccess;
+        final needsRead = _resumeNeedsRead;
+        _resumeNeedsRead = false;
+        _resumeStreamAccess = null;
+        final cleared =
+            _refocusFailure != null && identical(error, _refocusFailure);
+        if (cleared) error = null;
+        _refocusFailure = null;
+        final retryHistory =
+            needsRead &&
+            !preserveLive &&
+            loadHistory &&
+            historyWarnings.isNotEmpty;
+        if (previous != null &&
+            (!needsRead || retryHistory) &&
+            _canKeepStream &&
+            sameJson(previous.json, host.access?.json)) {
+          // Keep the healthy stream and its cursor. A requested history read
+          // survives a failed check and runs once, alongside receipt checks.
+          _resumeRequested = false;
+          _receiptRecoveryRefresh |=
+              _hasUnsettledControls || attachments.isNotEmpty;
+          if (cleared) {
+            _changed();
+          } else {
+            _scheduleConnectedRefresh();
+          }
+          if (retryHistory) await _refreshHistory();
+          return;
+        }
         await initialize(preserveLive: preserveLive);
         if (current() && error == null) _resumeRequested = false;
       } catch (e) {
-        if (current()) reportResumeFailure(e);
+        if (current()) {
+          // A later directory retry can succeed without a route change.
+          if (_suspended || _resumeStreamAccess != null) {
+            _retryAfterCatalogRead = host.catalogReadsStarted;
+          }
+          reportResumeFailure(e);
+        }
       }
     }();
     _resumeFlight = operation;
@@ -1466,9 +1543,28 @@ class ConversationController extends ChangeNotifier {
           current() &&
           _resumeRequested &&
           client.routeState != ConnectionRouteState.recovering) {
-        unawaited(resume(preserveLive: preserveLive));
+        _retryResume();
       }
     });
+  }
+
+  void _retryResume() {
+    unawaited(
+      resume(
+        preserveLive: _resumePreserveLive,
+        fromLifecycle: _resumeStreamAccess != null,
+      ),
+    );
+  }
+
+  void _cancelResume() {
+    ++_resumeEpoch;
+    _resumeRequested = _resumeRetryPending = false;
+    _resumeFlight = null;
+    _resumeStreamAccess = null;
+    _resumeNeedsRead = false;
+    _refocusFailure = null;
+    _retryAfterCatalogRead = null;
   }
 
   void invalidate() {
@@ -1961,10 +2057,7 @@ class ConversationController extends ChangeNotifier {
     _historyProofScope = null;
     _cancelNativeHandoffs();
     _cancelConnectedRefresh();
-    _resumeRequested = false;
-    _resumeRetryPending = false;
-    _resumeFlight = null;
-    ++_resumeEpoch;
+    _cancelResume();
     ++_loadEpoch;
     ++_referenceEpoch;
     ++_capabilityEpoch;
@@ -2043,11 +2136,21 @@ class ConversationController extends ChangeNotifier {
       invalidAttachmentIds.clear();
       _pendingAttachmentValidationIds.clear();
     }
-    if (valid && _resumeRequested && recovered && host.isForeground) {
+    // Only a newer full read counts. A cached catalog or access notification
+    // cannot resume the page. Join the host's in-flight refresh below.
+    final failedRead = _retryAfterCatalogRead;
+    final catalogRecovered =
+        failedRead != null &&
+        (host.catalogRequestOrder ?? 0) > failedRead &&
+        !host.catalogIsStale;
+    if (valid &&
+        _resumeRequested &&
+        (recovered || catalogRecovered) &&
+        host.isForeground) {
       if (_resumeFlight != null) {
         _resumeRetryPending = true;
       } else {
-        unawaited(resume(preserveLive: _resumePreserveLive));
+        _retryResume();
       }
     } else if (valid && watch && recovered && _streamWasReady) {
       _recoveryRefresh = true;
@@ -2550,6 +2653,9 @@ class ConversationController extends ChangeNotifier {
     )) {
       return false;
     }
+    if (_errorFromHistoryReload && history.isLatestPageRead(latestRead)) {
+      error = null;
+    }
     _confirmDraftHistory(page, latestRead);
     return true;
   }
@@ -2583,9 +2689,13 @@ class ConversationController extends ChangeNotifier {
         );
         _changed();
       } catch (e) {
-        if (_current(epoch) && request == _historyReloadEpoch) {
+        if (_current(epoch) &&
+            request == _historyReloadEpoch &&
+            history.generation == pageEpoch &&
+            history.isLatestPageRead(latestRead)) {
           _recordConnectionFailure(e, DiagnosticRequest.history);
           error = e;
+          _errorFromHistoryReload = true;
           _changed();
         }
       }
@@ -2601,10 +2711,7 @@ class ConversationController extends ChangeNotifier {
     _cancelNativeHandoffs();
     _historyProofScope = null;
     _cancelConnectedRefresh();
-    _resumeRequested = false;
-    _resumeRetryPending = false;
-    _resumeFlight = null;
-    ++_resumeEpoch;
+    _cancelResume();
     host.diagnostics.recordConnection(
       hostKey: client.connection.baseUri.origin,
       sessionKey: session.id,
@@ -3793,6 +3900,7 @@ class ConversationController extends ChangeNotifier {
     if (!valid || _suspended || _reconciling || resolvingReferences) return;
     final epoch = _loadEpoch;
     final previousError = error;
+    final hadUnsettledControls = _hasUnsettledControls;
     _reconciling = true;
     _changed();
     try {
@@ -3821,7 +3929,10 @@ class ConversationController extends ChangeNotifier {
                 )
               : visibleFailure.error;
         }
-        if (_current(epoch) &&
+        // Rechecking only the draft's attachments cannot resolve an unrelated
+        // operation error.
+        if (hadUnsettledControls &&
+            _current(epoch) &&
             _controlsInitialized &&
             !_hasUnsettledControls &&
             identical(error, previousError)) {

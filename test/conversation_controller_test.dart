@@ -976,6 +976,88 @@ void main() {
     );
   }
 
+  test('retry reads history even while the live stream is healthy', () async {
+    client.page = ConversationEventPage.fromJson({
+      'events': [
+        {'id': 'cached', 'kind': 'agent-message', 'content': 'Cached'},
+      ],
+      'warnings': ['dsh-history-unavailable'],
+    });
+    await ready();
+    expect(controller.connected, isTrue);
+    expect(controller.historyWarnings, ['dsh-history-unavailable']);
+    client.page = eventPage('Recovered');
+    await controller.resume();
+    expect(client.eventReads, 2);
+    expect(controller.historyWarnings, isEmpty);
+    expect(controller.items.last.content, 'Recovered');
+  });
+
+  test('refocus attachment recheck preserves a separate draft error', () async {
+    await ready();
+    controller.attachments = client.visibleAttachments = [uploaded()];
+    final other = StateError('separate draft error');
+    controller.recordDraftFailure(other);
+    client.failNextAccess = true;
+    await controller.resume(fromLifecycle: true);
+    expect(controller.error, same(other));
+    await host.refresh(background: true);
+    await settle();
+    await settle();
+    expect(controller.attachments.single.id, 'upload');
+    expect(controller.error, same(other));
+    expect(client.sends, 0);
+  });
+
+  for (final failAccess in [false, true]) {
+    test(
+      'brief refocus reconciles after the first receipt read (503: $failAccess)',
+      () async {
+        await ready();
+        const id = 'pending-on-refocus';
+        client.onSend = () async => throw const ApiException(
+          'network_unknown',
+          controlOutcome: 'unknown',
+          requestId: id,
+        );
+        await expectLater(
+          controller.send('once'),
+          throwsA(isA<ApiException>()),
+        );
+        controller.updateDraft('another draft');
+        // Drain the send's own not-found check before making the result visible.
+        await settle();
+        await settle();
+        expect(client.receiptReads, [id]);
+        expect(controller.hasUncertainSend, isTrue);
+        client.receiptValue = ControlReceipt.fromJson({
+          'found': true,
+          'requestId': id,
+          'sessionId': 'session-test',
+          'operation': 'send',
+          'status': 'accepted',
+        });
+        if (failAccess) {
+          client.failNextAccess = true;
+          await controller.resume(fromLifecycle: true);
+          expect(client.receiptReads, [id]);
+          expect(controller.hasUncertainSend, isTrue);
+          await host.refresh(background: true);
+        } else {
+          await controller.resume(fromLifecycle: true);
+        }
+        await settle();
+        await settle();
+        expect(client.receiptReads, [id, id]);
+        expect(client.watches, 1);
+        expect(client.eventReads, 1);
+        expect(client.sends, 1);
+        expect(controller.hasUncertainSend, isFalse);
+        expect(controller.draftText, 'another draft');
+      },
+    );
+  }
+
   test('reconnect keeps a missing or foreign receipt unresolved', () async {
     await ready();
     const requestId = 'uncertain-send';
@@ -2048,6 +2130,15 @@ class _IndependentlyWritableConversation extends ConversationController {
 
 class ReviewClient extends FakeHostClient {
   ReviewClient(super.connection);
+  bool failNextAccess = false;
+
+  @override
+  Future<Access> access() async {
+    if (!failNextAccess) return super.access();
+    failNextAccess = false;
+    throw const ApiException('request_failed', statusCode: 503);
+  }
+
   Map<String, bool>? attachmentKinds;
   final admissionSends = <ControlContext>[];
   Future<ControlResult> Function(ControlContext, void Function(String))?

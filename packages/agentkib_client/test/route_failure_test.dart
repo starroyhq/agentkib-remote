@@ -35,6 +35,85 @@ class _PrivateError {
 }
 
 void main() {
+  group('foreground route after HTTP rate limiting', () {
+    late AgentKibClient client;
+    final requests = <(String, Duration)>[];
+    final clock = Stopwatch();
+    var refuseProbe = false;
+
+    setUp(() async {
+      requests.clear();
+      clock.reset();
+      refuseProbe = false;
+      http.Client transport() => MockClient((request) async {
+        final path = endpoint(request);
+        requests.add((path, clock.elapsed));
+        if (path == 'catalog' || refuseProbe) {
+          refuseProbe = false;
+          return response(
+            {'error': 'rate_limited'},
+            status: 429,
+            headers: {'retry-after': '1'},
+          );
+        }
+        return response(fixture('access'));
+      });
+      client = AgentKibClient(
+        connection: HostConnection.https(_control),
+        httpClient: transport(),
+        publicHttpClientFactory: transport,
+        enableDirectConnections: true,
+        directRefreshInterval: const Duration(hours: 1),
+        requestTimeout: const Duration(seconds: 4),
+      );
+      addTearDown(client.close);
+      await client.connect();
+      requests.clear();
+      clock.start();
+      await expectLater(client.catalog(), throwsA(apiError('rate_limited')));
+      expect(client.requestBackoffRemaining, greaterThan(Duration.zero));
+      client.setForeground(false);
+      client.setForeground(true);
+    });
+
+    test(
+      'wakes once without another route event, respecting Retry-After',
+      () async {
+        await client.networkChanged();
+        expect(client.routeState, ConnectionRouteState.recovering);
+        expect(requests.map((r) => r.$1), ['catalog']);
+        expect((await client.accessWhenAvailable()).approved, isTrue);
+        expect(client.routeState, ConnectionRouteState.public);
+        expect(requests.map((r) => r.$1), ['catalog', 'access']);
+        expect(
+          requests.last.$2,
+          greaterThanOrEqualTo(const Duration(seconds: 1)),
+        );
+      },
+    );
+
+    test('a new 429 on the recovery probe postpones the same wake', () async {
+      refuseProbe = true;
+      expect((await client.accessWhenAvailable()).approved, isTrue);
+      expect(requests.map((r) => r.$1), ['catalog', 'access', 'access']);
+      expect(
+        requests[2].$2 - requests[1].$2,
+        greaterThanOrEqualTo(const Duration(seconds: 1)),
+      );
+    });
+
+    test('going back to the background cancels the wake', () async {
+      client.setForeground(false);
+      await Future<void>.delayed(
+        client.requestBackoffRemaining + const Duration(milliseconds: 100),
+      );
+      expect(requests.map((r) => r.$1), ['catalog']);
+      client.setForeground(true);
+      expect((await client.accessWhenAvailable()).approved, isTrue);
+      expect(requests.map((r) => r.$1), ['catalog', 'access']);
+    });
+  });
+
   const private = 'https://192.168.1.10/private?token=secret';
   for (final entry in <Object, ConnectionRouteFailureCategory>{
     const HandshakeException(private): ConnectionRouteFailureCategory.tls,
@@ -105,6 +184,7 @@ void main() {
       '$finish does not turn an abandoned probe into a route failure',
       () async {
         final delayed = Completer<http.Response>();
+        final dispatched = Completer<void>();
         final failures = <ConnectionRouteFailure>[];
         var probes = 0;
         final client = AgentKibClient(
@@ -113,17 +193,18 @@ void main() {
           enableDirectConnections: true,
           directHttpClientFactory: (_, _) {
             final initial = probes++ == 0;
-            return MockClient(
-              (_) =>
-                  initial ? delayed.future : Future.value(response(_access())),
-            );
+            return MockClient((_) async {
+              if (!initial) return response(_access());
+              dispatched.complete();
+              return delayed.future;
+            });
           },
         );
         addTearDown(client.close);
         final subscription = client.routeFailures.listen(failures.add);
         addTearDown(subscription.cancel);
         await client.connect();
-        await _until(() => probes > 0);
+        await dispatched.future.timeout(const Duration(seconds: 1));
         switch (finish) {
           case 'background':
             client.setForeground(false);

@@ -94,14 +94,15 @@ class HostRequestBackoff {
     return time.isNegative ? Duration.zero : time;
   }
 
-  Duration _waitForStart(Queue<Duration> starts) {
+  Duration _waitForStart(Queue<Duration> starts, {int count = 1}) {
     final now = _clock.elapsed;
     while (starts.isNotEmpty && now - starts.first >= _burstWindow) {
       starts.removeFirst();
     }
-    return starts.length < _startsPerWindow
+    final missing = starts.length + count - _startsPerWindow;
+    return missing <= 0
         ? Duration.zero
-        : starts.first + _burstWindow - now;
+        : starts.elementAt(missing - 1) + _burstWindow - now;
   }
 
   void _pause(Duration delay) {
@@ -231,14 +232,12 @@ class AgentKibClient {
   Stream<StreamAttemptDetails> get streamAttempts => _streamAttempts.stream;
   bool _foreground = true;
   Completer<void> _foregroundSignal = Completer<void>();
-  Timer? _directTimer, _networkTimer, _networkConfirmation;
-  Completer<void>? _networkEvent;
-  Future<void>? _networkProbeFlight;
-  bool _networkWakeRecovery = false;
+  Timer? _routeTimer;
+  bool _routeWorkQueued = false;
+  _RouteWork? _routeWork;
+  ({Duration at, bool wakeRecovery, Completer<void> result})? _networkNotice;
   int _accessReads = 0, _accessVersion = 0;
   int _routeEpoch = 0, _probeEpoch = 0;
-  int _recoveryEpoch = -1;
-  Future<void>? _directFlight, _recoveryFlight;
   final Set<http.Client> _probes = {};
   final _preparingStreams = <_SessionWatcher, Completer<void>>{};
   final _preparedStreams = <_SessionWatcher, _PreparedSessionStream>{};
@@ -331,6 +330,7 @@ class AgentKibClient {
     if (_closed) return;
     _routeState = state;
     _routeChanges.add(state);
+    _wakeRouteWork();
   }
 
   void _publishRouteFailure(
@@ -389,7 +389,14 @@ class AgentKibClient {
 
   void _cancelProbes() {
     _probeEpoch++;
-    _directFlight = null;
+    if (_routeWork case final work?) {
+      work.recovery = null;
+      work.candidates = null;
+      work.candidatesPending = false;
+      work.candidatesWaitForStreams = false;
+      work.candidateWaiter?.complete();
+      work.candidateWaiter = null;
+    }
     for (final probe in _probes.toList()) {
       probe.close();
     }
@@ -405,11 +412,8 @@ class AgentKibClient {
     _foreground = value;
     if (_routed == null) return;
     if (!value) {
-      _directTimer?.cancel();
-      _directTimer = null;
-      _cancelNetworkEvent();
+      _cancelRouteWork();
       _cancelProbes();
-      _recoveryFlight = null;
       _routeEpoch++;
       _publishRoute(ConnectionRouteState.recovering);
       _restartStreams();
@@ -418,7 +422,7 @@ class AgentKibClient {
       _foregroundSignal = Completer<void>();
     } else {
       if (!_foregroundSignal.isCompleted) _foregroundSignal.complete();
-      unawaited(_recoverRoute());
+      _requestRecovery();
     }
   }
 
@@ -472,88 +476,332 @@ class AgentKibClient {
     }
   }
 
-  void _cancelNetworkEvent() {
-    _networkTimer?.cancel();
-    _networkTimer = null;
-    _networkConfirmation?.cancel();
-    _networkConfirmation = null;
-    _networkProbeFlight = null;
-    _networkWakeRecovery = false;
-    final completion = _networkEvent;
-    _networkEvent = null;
-    if (completion != null && !completion.isCompleted) completion.complete();
+  bool get _canRunRouteWork => !_closed && _foreground && _routed != null;
+
+  Duration get _routeTime => _hostBackoff._clock.elapsed;
+
+  bool _ownsRouteWork(_RouteWork work) =>
+      _canRunRouteWork &&
+      identical(_routeWork, work) &&
+      work.epoch == _routeEpoch &&
+      work.generation == _identityGeneration;
+
+  _RouteWork _currentRouteWork() {
+    final work = _routeWork;
+    if (work != null && _ownsRouteWork(work)) return work;
+    work?.candidateWaiter?.complete();
+    return _routeWork = _RouteWork(_routeEpoch, _identityGeneration);
+  }
+
+  void _cancelRouteWork() {
+    _routeTimer?.cancel();
+    _routeTimer = null;
+    _networkNotice?.result.complete();
+    _networkNotice = null;
+    _routeWork?.candidateWaiter?.complete();
+    _routeWork = null;
   }
 
   Future<void> networkChanged() => _scheduleNetworkCheck(wakeRecovery: true);
 
   Future<void> _scheduleNetworkCheck({bool wakeRecovery = false}) {
-    if (_closed || _routed == null || !_foreground) return Future.value();
-    _networkTimer?.cancel();
-    _networkWakeRecovery = _networkWakeRecovery || wakeRecovery;
-    final completion = _networkEvent ??= Completer<void>();
-    _networkTimer = Timer(const Duration(milliseconds: 250), () async {
-      _networkTimer = null;
-      _networkEvent = null;
-      final retryOffline =
-          _networkWakeRecovery &&
-          _routeState == ConnectionRouteState.recovering;
-      _networkWakeRecovery = false;
-      try {
-        if (retryOffline && _routed!.candidate == null) {
-          // A real network change may make cached LAN candidates reachable
-          // again. Keep healthy routes' cooldowns and the shared rate limit.
-          _cooldowns.clear();
-          final recovery = _recoverRoute();
-          await _probeCandidates();
-          if (_routeState == ConnectionRouteState.recovering) await recovery;
-        } else {
-          await _checkNetwork();
-        }
-      } finally {
-        if (!completion.isCompleted) completion.complete();
-      }
-    });
-    return completion.future;
+    if (!_canRunRouteWork || _access?.approved != true) return Future.value();
+    final previous = _networkNotice;
+    final result = previous?.result ?? Completer<void>();
+    _networkNotice = (
+      at: _routeTime + const Duration(milliseconds: 250),
+      wakeRecovery: wakeRecovery || previous?.wakeRecovery == true,
+      result: result,
+    );
+    _wakeRouteWork();
+    return result.future;
   }
 
-  Future<void> _checkNetwork({bool confirming = false}) {
-    if (_networkProbeFlight case final current?) return current;
-    final operation = _checkNetworkOnce(confirming: confirming);
-    _networkProbeFlight = operation;
-    return operation.whenComplete(() {
-      if (identical(_networkProbeFlight, operation)) _networkProbeFlight = null;
-    });
-  }
-
-  Future<void> _checkNetworkOnce({required bool confirming}) async {
-    if (_closed ||
-        !_foreground ||
-        _routed == null ||
-        _hostBackoff.remaining > Duration.zero ||
-        (_recoveryFlight != null &&
-            _routeState != ConnectionRouteState.recovering) ||
-        _access?.approved != true) {
+  void _requestRecovery({bool forceOld = true}) {
+    if (!_canRunRouteWork ||
+        (_access?.approved != true && _probeStartWait() > Duration.zero)) {
       return;
     }
-    _networkConfirmation?.cancel();
-    _networkConfirmation = null;
-    final epoch = _routeEpoch;
-    final generation = _identityGeneration;
+    final work = _currentRouteWork();
+    final recovery = work.recovery ??= _RouteRecovery(forceOld: forceOld);
+    // A transport failure must replace the pool even if a verification had
+    // already queued a recovery that could otherwise keep it.
+    if (forceOld) recovery.forceOld = true;
+    _wakeRouteWork();
+  }
+
+  void _scheduleRouteRefresh() {
+    if (!_canRunRouteWork || _access?.approved != true) return;
+    _currentRouteWork().refreshAt = _routeTime + directRefreshInterval;
+    _wakeRouteWork();
+  }
+
+  Future<void> _requestCandidates() {
+    if (!_canScanCandidates) return Future.value();
+    final work = _currentRouteWork();
+    if (work.candidates case final operation?) return operation;
+    work.candidatesPending = true;
+    _wakeRouteWork();
+    if (_handoverWait(work.candidatesWaitForStreams) > Duration.zero) {
+      return Future.value();
+    }
+    return (work.candidateWaiter ??= Completer<void>()).future;
+  }
+
+  void _wakeRouteWork() {
+    if (!_canRunRouteWork || _routeWorkQueued) return;
+    _routeWorkQueued = true;
+    scheduleMicrotask(() {
+      _routeWorkQueued = false;
+      _reconcileRouteWork();
+    });
+  }
+
+  // Notices and HTTP completions record work. This is the only place that
+  // combines its due time, shared budgets and independent in-flight probes.
+  void _reconcileRouteWork() {
+    _routeTimer?.cancel();
+    _routeTimer = null;
+    if (!_canRunRouteWork) return;
+    final work = _currentRouteWork();
+    final now = _routeTime;
+    final notice = _networkNotice;
+    final noticeReady = notice != null && notice.at <= now;
+    var wakeRecovery = false;
+    if (noticeReady) {
+      _networkNotice = null;
+      wakeRecovery =
+          notice.wakeRecovery &&
+          _routed!.candidate == null &&
+          (_routeState == ConnectionRouteState.recovering ||
+              work.recovery != null);
+      if (wakeRecovery) {
+        _cooldowns.clear();
+        work.recovery ??= _RouteRecovery();
+        if (work.candidates == null) work.candidatesPending = true;
+      } else if (_access?.approved == true &&
+          (work.recovery == null ||
+              notice.wakeRecovery && _routed!.candidate != null)) {
+        work.verification ??= _RouteVerification(now);
+      }
+    }
+
+    if (work.refreshAt case final at? when at <= now) {
+      work.refreshAt = null;
+      if (_access?.approved == true &&
+          work.recovery == null &&
+          work.verification == null) {
+        if (_routeState == ConnectionRouteState.recovering) {
+          work.recovery = _RouteRecovery();
+        } else {
+          work.verification = _RouteVerification(now);
+        }
+      }
+    }
+
+    Duration? next;
+    void consider(Duration at) {
+      if (next == null || at < next!) next = at;
+    }
+
+    // Both lanes can proceed whenever their own slot and shared budget allow.
+    final recovery = work.recovery;
+    final recoveryPending =
+        recovery != null &&
+        recovery.pending &&
+        recovery.operation == null &&
+        (!recovery.waitForHandoverSlot || _preparingStreams.isEmpty);
+    if (recoveryPending &&
+        recovery.scanOnStart &&
+        _handoverWait(recovery.waitForStreams) == Duration.zero) {
+      if (work.candidates == null) work.candidatesPending = true;
+      recovery.scanOnStart = false;
+    }
+    if (work.candidatesPending && work.candidates == null) {
+      final wait = _handoverWait(work.candidatesWaitForStreams);
+      if (!_canScanCandidates) {
+        work.candidatesPending = false;
+        work.candidatesWaitForStreams = false;
+        work.candidateWaiter?.complete();
+        work.candidateWaiter = null;
+      } else if (wait == Duration.zero) {
+        _startCandidates(work);
+      } else {
+        work.candidateWaiter?.complete();
+        work.candidateWaiter = null;
+        if (recovery != null ||
+            _routeState == ConnectionRouteState.recovering) {
+          consider(_routeTime + wait);
+        } else {
+          // On a healthy route this is opportunistic discovery. Keep its
+          // existing periodic cadence instead of adding another retry.
+          work.candidatesPending = false;
+          work.candidatesWaitForStreams = false;
+        }
+      }
+    }
+
+    final verification = work.verification;
+    if ((recovery == null || _routed!.candidate != null) &&
+        verification != null &&
+        verification.pending &&
+        verification.operation == null &&
+        _access?.approved == true) {
+      final allowedAt = _routeTime + _probeStartWait();
+      final at = verification.at > allowedAt ? verification.at : allowedAt;
+      if (at <= _routeTime) {
+        _startVerification(work, verification);
+      } else {
+        consider(at);
+      }
+    }
+
+    if (recoveryPending) {
+      final wait = _handoverWait(recovery.waitForStreams);
+      if (wait == Duration.zero) {
+        _startRecovery(work, recovery);
+      } else {
+        consider(_routeTime + wait);
+      }
+    }
+
+    if (noticeReady) {
+      final operation = work.verification?.operation ?? recovery?.operation;
+      unawaited(
+        _completeNetworkNotice(
+          notice.result,
+          operation,
+          wakeRecovery ? work.candidates : null,
+        ),
+      );
+    }
+    if (_networkNotice case final pending?) consider(pending.at);
+    if (work.refreshAt case final at?) consider(at);
+    if (next case final at?) {
+      final remaining = at - _routeTime;
+      // Recheck the gates at wake-up, rounding up submillisecond deadlines.
+      _routeTimer = Timer(
+        remaining <= Duration.zero
+            ? Duration.zero
+            : Duration(milliseconds: (remaining.inMicroseconds + 999) ~/ 1000),
+        _wakeRouteWork,
+      );
+    }
+  }
+
+  Future<void> _completeNetworkNotice(
+    Completer<void> result,
+    Future<void>? operation,
+    Future<void>? candidates,
+  ) async {
+    try {
+      await candidates;
+      if (candidates == null ||
+          _routeState == ConnectionRouteState.recovering) {
+        await operation;
+      }
+      result.complete();
+    } catch (error, stack) {
+      result.completeError(error, stack);
+    }
+  }
+
+  Duration _handoverWait(bool waitForStreams) {
+    final probes = _probeStartWait();
+    if (!waitForStreams) return probes;
+    // Handover can prepare a directory and a session stream together.
+    final streams = _streamStartWait(
+      count: min(2, _activeRouteWatchers().length),
+    );
+    return streams > probes ? streams : probes;
+  }
+
+  void _startVerification(_RouteWork work, _RouteVerification verification) {
+    verification.pending = false;
+    work.refreshAt = null;
+    final operation = _checkNetworkOnce(work, verification);
+    verification.operation = operation;
+    unawaited(
+      operation.whenComplete(() {
+        verification.operation = null;
+        if (!_ownsRouteWork(work) ||
+            !identical(work.verification, verification)) {
+          return;
+        }
+        if (!verification.pending) work.verification = null;
+        work.refreshAt ??= _routeTime + directRefreshInterval;
+        _wakeRouteWork();
+      }),
+    );
+  }
+
+  void _startRecovery(_RouteWork work, _RouteRecovery recovery) {
+    recovery.pending = false;
+    recovery.waitForStreams = false;
+    recovery.waitForHandoverSlot = false;
+    work.refreshAt = null;
+    final operation = _verifyPublicRecovery(work, recovery);
+    recovery.operation = operation;
+    unawaited(
+      operation.whenComplete(() {
+        recovery.operation = null;
+        if (!_ownsRouteWork(work) || !identical(work.recovery, recovery)) {
+          return;
+        }
+        if (!recovery.pending) work.recovery = null;
+        work.refreshAt ??= _routeTime + directRefreshInterval;
+        _wakeRouteWork();
+      }),
+    );
+  }
+
+  void _startCandidates(_RouteWork work) {
+    work.candidatesPending = false;
+    work.candidatesWaitForStreams = false;
+    final operation = _probeCandidates(work);
+    work.candidates = operation;
+    work.candidateWaiter?.complete(operation);
+    work.candidateWaiter = null;
+    unawaited(
+      operation.whenComplete(() {
+        if (!_ownsRouteWork(work) || !identical(work.candidates, operation)) {
+          return;
+        }
+        work.candidates = null;
+        _wakeRouteWork();
+      }),
+    );
+  }
+
+  Future<void> _checkNetworkOnce(
+    _RouteWork work,
+    _RouteVerification verification,
+  ) async {
     final read = ++_accessReads;
     final candidate = _routed!.candidate;
+    final version = _accessVersion;
     http.Client? probe;
-    bool current() =>
-        !_closed &&
-        _foreground &&
-        epoch == _routeEpoch &&
-        generation == _identityGeneration &&
-        read == _accessReads;
+    bool ownsVerification() =>
+        _ownsRouteWork(work) &&
+        identical(work.verification, verification) &&
+        version == _accessVersion;
+    bool current() => ownsVerification() && read == _accessReads;
+    var deferredForBudget = false;
     try {
       probe = candidate == null
           ? _routed!.publicFactory()
           : _directFactory!(candidate, false);
       _probes.add(probe);
-      final result = await _readAccessProbe(probe);
+      final result = await _readAccessProbe(
+        probe,
+        onBudgetWait: () {
+          deferredForBudget = true;
+          // A newer read can supersede a response without settling work.
+          // Only a successful authorization or an actual owner change retires
+          // this verification's budget wait.
+          if (ownsVerification()) verification.pending = true;
+        },
+      );
       if (!current()) return;
       await _receiveCookies(
         result.response,
@@ -564,19 +812,18 @@ class AgentKibClient {
       // A healthy path keeps both SSE and in-flight finite requests untouched.
       if (!_closed &&
           _foreground &&
-          epoch == _routeEpoch &&
+          work.epoch == _routeEpoch &&
           _routeState == ConnectionRouteState.recovering) {
-        _recoveryFlight = null;
         _publishRoute(
           candidate == null
               ? ConnectionRouteState.public
               : ConnectionRouteState.lan,
         );
       }
-      await _probeCandidates();
+      await _requestCandidates();
     } catch (error) {
       if (!current()) return;
-      if (_isBudgetWait(error)) return;
+      if (deferredForBudget || _isBudgetWait(error)) return;
       _publishRouteFailure(
         candidate == null
             ? ConnectionRouteState.public
@@ -586,17 +833,16 @@ class AgentKibClient {
       );
       if (error is ApiException && error.code == _errors['accessEnded']!) {
         await _endAccess();
-      } else if (confirming) {
+      } else if (verification.confirming) {
         if (candidate != null) {
           _cooldowns[candidate.key] = _now().add(directFailureCooldown);
         }
-        await _recoverRoute(forceOld: false);
+        _requestRecovery(forceOld: false);
       } else {
-        // A single side-channel failure leaves the current transport alone.
-        _networkConfirmation = Timer(const Duration(milliseconds: 500), () {
-          _networkConfirmation = null;
-          if (current()) unawaited(_checkNetwork(confirming: true));
-        });
+        // Only an actual failed verification can advance to confirmation.
+        verification.confirming = true;
+        verification.at = _routeTime + const Duration(milliseconds: 500);
+        verification.pending = true;
       }
     } finally {
       _probes.remove(probe);
@@ -627,172 +873,149 @@ class AgentKibClient {
     if (candidate != null) {
       _cooldowns[candidate.key] = _now().add(directFailureCooldown);
     }
-    unawaited(_recoverRoute());
+    _requestRecovery();
   }
 
-  Future<void> _recoverRoute({bool forceOld = true}) {
-    if (_closed ||
-        !_foreground ||
-        _routed == null ||
-        _hostBackoff.remaining > Duration.zero) {
-      return Future.value();
-    }
-    // LAN may win while the public verification is still in flight. A later
-    // failure on that LAN needs a new recovery, independent of the old read.
-    if (_recoveryFlight != null && _recoveryEpoch == _routeEpoch) {
-      return _recoveryFlight!;
-    }
-    final epoch = _routeEpoch;
-    final generation = _identityGeneration;
+  Future<void> _verifyPublicRecovery(
+    _RouteWork work,
+    _RouteRecovery recovery,
+  ) async {
     final version = _accessVersion;
-    _recoveryEpoch = epoch;
     bool current() =>
-        !_closed &&
-        _foreground &&
-        epoch == _routeEpoch &&
-        generation == _identityGeneration &&
+        _ownsRouteWork(work) &&
+        identical(work.recovery, recovery) &&
         version == _accessVersion;
-    final operation = () async {
-      http.Client? probe;
-      var transferred = false;
-      try {
-        await _restore();
+    http.Client? probe;
+    var transferred = false;
+    var deferredForBudget = false;
+    try {
+      await _restore();
+      if (!current()) return;
+      probe = _routed!.publicFactory();
+      _probes.add(probe);
+      final result = await _readAccessProbe(
+        probe,
+        onBudgetWait: () {
+          deferredForBudget = true;
+          if (current() && _access?.approved == true) {
+            recovery.pending = true;
+          }
+        },
+      );
+      if (!current()) return;
+      final next = result.access;
+      final previous = _access;
+      if (!{'unpaired', 'pending', 'approved', 'ended'}.contains(next.status)) {
+        throw const ApiException('invalid_response');
+      }
+      if (next.status == 'ended') {
+        await _applyAccess(next);
+        return;
+      }
+      if (previous?.approved == true &&
+          next.approved &&
+          previous?.device?.id != next.device?.id) {
+        _publishRouteFailure(
+          ConnectionRouteState.public,
+          ConnectionRouteFailureStage.recovery,
+          ConnectionRouteFailureCategory.identityMismatch,
+        );
+        return;
+      }
+      Future<void> receiveCookies() => _receiveCookies(
+        result.response,
+        connection.endpoint(_routes['access']!),
+      );
+      Future<void>? cookies;
+      if (!recovery.forceOld && _routed!.candidate == null) {
+        cookies = receiveCookies();
+        await cookies;
         if (!current()) return;
-        // Cached LAN candidates can still win when the relay is unreachable.
-        unawaited(_probeCandidates());
-        probe = _routed!.publicFactory();
-        _probes.add(probe);
-        final result = await _readAccessProbe(probe);
-        if (!current()) return;
-        final next = result.access;
-        final previous = _access;
-        if (!{
-          'unpaired',
-          'pending',
-          'approved',
-          'ended',
-        }.contains(next.status)) {
-          throw const ApiException('invalid_response');
-        }
-        if (next.status == 'ended') {
+        // The transport can fail while access or cookie persistence is in
+        // flight. Verify that reuse still satisfies the current recovery.
+        if (!recovery.forceOld) {
           await _applyAccess(next);
-          return;
-        }
-        if (previous?.approved == true &&
-            next.approved &&
-            previous?.device?.id != next.device?.id) {
-          _publishRouteFailure(
-            ConnectionRouteState.public,
-            ConnectionRouteFailureStage.recovery,
-            ConnectionRouteFailureCategory.identityMismatch,
-          );
-          return;
-        }
-        if (!forceOld && _routed!.candidate == null) {
-          // An out-of-band check has verified the existing route again.
-          // Keep its stream and connection pool, refreshing only the grant.
-          await _receiveCookies(
-            result.response,
-            connection.endpoint(_routes['access']!),
-          );
-          if (!current()) return;
-          await _applyAccess(next);
-          if (_foreground &&
-              epoch == _routeEpoch &&
+          if (_ownsRouteWork(work) &&
+              work.recovery?.forceOld != true &&
               _routeState == ConnectionRouteState.recovering) {
             _publishRoute(ConnectionRouteState.public);
           }
-          await _probeCandidates();
+          await _requestCandidates();
           return;
         }
-        final sameGrant =
-            previous?.bootId == next.bootId &&
-            previous?.protocolVersion == next.protocolVersion &&
-            sameJson(previous?.device?.json, next.device?.json);
-        final replacement =
-            next.approved &&
-                sameGrant &&
-                next.protocolVersion == _protocolVersion
-            ? await _prepareHandoverStreams(
-                probe,
-                ConnectionRouteState.public,
-                current,
-              )
-            : <_SessionWatcher, _PreparedSessionStream>{};
-        if (replacement == null) return;
-        if (!current()) {
-          _discardStreams(replacement);
-          return;
-        }
-        _probes.remove(probe);
-        transferred = true;
-        _installRoute(null, probe, replacement);
-        final cookies = _receiveCookies(
-          result.response,
-          connection.endpoint(_routes['access']!),
+      }
+      final sameGrant =
+          previous?.bootId == next.bootId &&
+          previous?.protocolVersion == next.protocolVersion &&
+          sameJson(previous?.device?.json, next.device?.json);
+      final needsStreams =
+          next.approved &&
+          sameGrant &&
+          next.protocolVersion == _protocolVersion;
+      if (needsStreams && _preparingStreams.isNotEmpty) {
+        // The grant was checked, but another route holds the handover slot.
+        // Keep this replacement live until slot release, then recheck budget.
+        recovery.pending = true;
+        recovery.waitForHandoverSlot = true;
+        recovery.waitForStreams = true;
+        if (recovery.forceOld) _publishRoute(ConnectionRouteState.recovering);
+        return;
+      }
+      final replacement = needsStreams
+          ? await _prepareHandoverStreams(
+              probe,
+              ConnectionRouteState.public,
+              current,
+            )
+          : <_SessionWatcher, _PreparedSessionStream>{};
+      if (replacement == null) return;
+      if (!current()) {
+        _discardStreams(replacement);
+        return;
+      }
+      _probes.remove(probe);
+      transferred = true;
+      _installRoute(null, probe, replacement);
+      final savedCookies = cookies ?? receiveCookies();
+      final applied = _applyAccess(next);
+      if (work.epoch + 1 == _routeEpoch && !_closed && _foreground) {
+        _publishRoute(ConnectionRouteState.public);
+        _restartStreams();
+        unawaited(_requestCandidates());
+      }
+      await Future.wait([savedCookies, applied]);
+    } catch (error) {
+      if (current() && !deferredForBudget && !_isBudgetWait(error)) {
+        // Keep the old pool so an extant stream or response can still finish.
+        if (recovery.forceOld) _publishRoute(ConnectionRouteState.recovering);
+        _publishRouteFailure(
+          ConnectionRouteState.public,
+          ConnectionRouteFailureStage.recovery,
+          ConnectionRouteFailureCategory.fromError(error),
         );
-        final applied = _applyAccess(next);
-        if (epoch + 1 == _routeEpoch && !_closed && _foreground) {
-          _publishRoute(ConnectionRouteState.public);
-          _restartStreams();
-          unawaited(_probeCandidates());
-        }
-        await Future.wait([cookies, applied]);
-      } catch (error) {
-        if (current() && !_isBudgetWait(error)) {
-          // Keep the old pool so an extant stream or response can still finish.
-          if (forceOld) _publishRoute(ConnectionRouteState.recovering);
-          _publishRouteFailure(
-            ConnectionRouteState.public,
-            ConnectionRouteFailureStage.recovery,
-            ConnectionRouteFailureCategory.fromError(error),
-          );
-        }
-        // Keep authorization and drafts while offline. Only a validated access
-        // response can revoke them; the foreground timer retries safe reads.
-      } finally {
-        if (probe != null) {
-          _probes.remove(probe);
-          if (!transferred) probe.close();
-        }
-        if (current()) _scheduleDirectRefresh();
       }
-    }();
-    _recoveryFlight = operation;
-    operation.whenComplete(() {
-      if (identical(_recoveryFlight, operation)) _recoveryFlight = null;
-    });
-    return operation;
-  }
-
-  void _scheduleDirectRefresh() {
-    _directTimer?.cancel();
-    _directTimer = null;
-    if (_closed ||
-        !_foreground ||
-        _routed == null ||
-        _access?.approved != true) {
-      return;
-    }
-    _directTimer = Timer(directRefreshInterval, () {
-      unawaited(_refreshDirect());
-    });
-  }
-
-  Future<void> _refreshDirect() async {
-    if (_closed || !_foreground || _routed == null) return;
-    try {
-      if (_routeState == ConnectionRouteState.recovering) {
-        await _recoverRoute();
-      } else {
-        await _checkNetwork();
-      }
-    } catch (_) {
-      // The request failure itself triggers transport recovery when appropriate.
+      // Keep authorization and drafts while offline. Only a validated access
+      // response can revoke them; the foreground timer retries safe reads.
     } finally {
-      _scheduleDirectRefresh();
+      if (probe != null) {
+        _probes.remove(probe);
+        if (!transferred) probe.close();
+      }
     }
   }
+
+  Duration _probeStartWait() {
+    final host = _hostBackoff.remaining;
+    final probes = _hostBackoff._waitForStart(_hostBackoff._probeStarts);
+    return host > probes ? host : probes;
+  }
+
+  bool get _canScanCandidates =>
+      !_closed &&
+      _foreground &&
+      _directInfo != null &&
+      _access?.approved == true &&
+      _routed?.candidate == null;
 
   void _configureDirect(Access access) {
     if (_routed == null || _closed) return;
@@ -824,7 +1047,7 @@ class AgentKibClient {
         (next == null ||
             !next.candidates.any((value) => value.key == current.key))) {
       if (access.approved) {
-        unawaited(_recoverRoute(forceOld: false));
+        _requestRecovery(forceOld: false);
       } else {
         // An explicit loss of access is an identity boundary, not a handoff.
         _routeEpoch++;
@@ -837,23 +1060,15 @@ class AgentKibClient {
       // Also notify the App when grants/boot identity changed on a timer read.
       _publishRoute(_routeState);
     }
-    _scheduleDirectRefresh();
+    _scheduleRouteRefresh();
     if (_foreground &&
         access.approved &&
         _routeState != ConnectionRouteState.recovering) {
-      unawaited(_probeCandidates());
+      unawaited(_requestCandidates());
     }
   }
 
-  Future<void> _probeCandidates() {
-    if (_closed ||
-        !_foreground ||
-        _directInfo == null ||
-        _access?.approved != true ||
-        _routed?.candidate != null) {
-      return Future.value();
-    }
-    if (_directFlight != null) return _directFlight!;
+  Future<void> _probeCandidates(_RouteWork work) async {
     final info = _directInfo!;
     final identity = _access!;
     final version = _accessVersion;
@@ -866,8 +1081,7 @@ class AgentKibClient {
     var index = 0;
     var chosen = false, preparing = false;
     bool current() =>
-        !_closed &&
-        _foreground &&
+        _ownsRouteWork(work) &&
         epoch == _probeEpoch &&
         version == _accessVersion &&
         _access?.approved == true &&
@@ -893,8 +1107,17 @@ class AgentKibClient {
         }
         _probes.add(probe);
         var transferred = false;
+        var deferredForBudget = false;
         try {
-          final result = await _probeAccess(probe);
+          final result = (await _readAccessProbe(
+            probe,
+            onBudgetWait: () {
+              deferredForBudget = true;
+              if (current() && !chosen) {
+                _recordRecoveryBudgetWait(work, candidates: true);
+              }
+            },
+          )).access;
           if (!current() || chosen) continue;
           if (!result.approved ||
               result.bootId != identity.bootId ||
@@ -934,8 +1157,10 @@ class AgentKibClient {
           _installRoute(candidate, probe, replacement);
           _publishRoute(ConnectionRouteState.lan);
           _restartStreams();
-          _scheduleDirectRefresh();
+          _scheduleRouteRefresh();
         } catch (error) {
+          // A refused probe keeps its budget classification through cleanup.
+          if (deferredForBudget || _isBudgetWait(error)) return;
           if (current() && !chosen) {
             _publishRouteFailure(
               ConnectionRouteState.lan,
@@ -951,16 +1176,27 @@ class AgentKibClient {
       }
     }
 
-    final operation = Future.wait([worker(), worker()]).then<void>((_) {});
-    _directFlight = operation;
-    operation.whenComplete(() {
-      if (identical(_directFlight, operation)) _directFlight = null;
-    });
-    return operation;
+    await Future.wait([worker(), worker()]);
   }
 
-  Future<Access> _probeAccess(http.Client probe) async =>
-      (await _readAccessProbe(probe)).access;
+  void _recordRecoveryBudgetWait(
+    _RouteWork work, {
+    bool candidates = false,
+    bool streams = false,
+  }) {
+    if (!_ownsRouteWork(work) || _access?.approved != true) return;
+    if (work.recovery == null &&
+        _routeState == ConnectionRouteState.recovering) {
+      work.recovery = _RouteRecovery()..scanOnStart = false;
+    }
+    if (work.recovery case final recovery?) {
+      recovery.pending = true;
+      recovery.waitForStreams |= streams;
+      work.candidatesPending |= candidates;
+      work.candidatesWaitForStreams |= candidates && streams;
+      _wakeRouteWork();
+    }
+  }
 
   Iterable<_SessionWatcher> _activeRouteWatchers() => _watchers.where(
     (watcher) =>
@@ -995,8 +1231,16 @@ class AgentKibClient {
             } else {
               prepared[watcher] = stream;
             }
-          } catch (_) {
-            if (!watcher.stopped) refused = true;
+          } catch (error) {
+            if (watcher.stopped) return;
+            refused = true;
+            if (current() && _isBudgetWait(error)) {
+              _recordRecoveryBudgetWait(
+                _currentRouteWork(),
+                candidates: route == ConnectionRouteState.lan,
+                streams: true,
+              );
+            }
           }
         }),
       );
@@ -1018,6 +1262,7 @@ class AgentKibClient {
           }
         }
         if (!reservation.isCompleted) reservation.complete();
+        _wakeRouteWork();
       }
 
       // Let the caller install an accepted response before waking a waiter.
@@ -1297,6 +1542,7 @@ class AgentKibClient {
     http.Client probe, {
     bool rateDiagnostics = false,
     bool Function()? startupCurrent,
+    void Function()? onBudgetWait,
   }) async {
     final abort = CancellationToken();
     final uri = connection.endpoint(
@@ -1306,7 +1552,15 @@ class AgentKibClient {
 
     Future<http.StreamedResponse> readProbe() async {
       for (var retries = 0; ; retries++) {
-        _reserveProbeStart();
+        try {
+          _reserveProbeStart();
+        } on ApiException catch (error) {
+          if (_isBudgetWait(error)) {
+            onBudgetWait?.call();
+            _wakeRouteWork();
+          }
+          rethrow;
+        }
         final request =
             http.AbortableRequest('GET', uri, abortTrigger: abort.whenCancelled)
               ..followRedirects = false
@@ -1344,6 +1598,9 @@ class AgentKibClient {
               response.headers['retry-after'],
               streamSlots: false,
             );
+            // Record the wake from the refusal. The deadline can pass while
+            // the response is being cancelled and the probe slot is held.
+            if (!abort.isCancelled) onBudgetWait?.call();
             await response.stream.listen(null).cancel();
             throw ApiException(_errors['rateLimited']!, statusCode: 429);
           }
@@ -1588,6 +1845,7 @@ class AgentKibClient {
             !next.approved);
     if (identityChanged) {
       _identityGeneration++;
+      _cancelRouteWork();
       _discardStreams(_preparedStreams);
       if (old.bootId != next.bootId || old.device?.id != next.device?.id) {
         _acceptedInteractions.clear();
@@ -1604,6 +1862,13 @@ class AgentKibClient {
       }
     }
     _access = next;
+    // A successful read from the current route breaks consecutive misses.
+    if (_routeWork case final work?
+        when next.approved &&
+            _ownsRouteWork(work) &&
+            work.verification?.confirming == true) {
+      work.verification = null;
+    }
     if (old != null &&
         (old.taskSummaryVersion == _featureVersions['taskSummaryVersion'] ||
             next.taskSummaryVersion ==
@@ -1863,9 +2128,7 @@ class AgentKibClient {
     _pendingInteractionRequests.clear();
     _cancelProbes();
     _discardStreams(_preparedStreams);
-    _directTimer?.cancel();
-    _directTimer = null;
-    _cancelNetworkEvent();
+    _cancelRouteWork();
     _directInfo = null;
     _usingSavedDirectHint = false;
     _routed?.previewOrigin = null;
@@ -1902,6 +2165,7 @@ class AgentKibClient {
     _accessVersion++;
     _accessReads++;
     _accessFlight = null;
+    _cancelRouteWork();
     _cancelProbes();
     _discardStreams(_preparedStreams);
     _live.clear();
@@ -2178,6 +2442,7 @@ class AgentKibClient {
                   : responseLimit,
               decodeCatalog: decodeCatalog,
               reportRateLimit: !bestEffort,
+              wakesRouteRecovery: body == null,
               isCancelled: () =>
                   abort.isCancelled || cancellation?.isCancelled == true,
             );
@@ -2334,6 +2599,7 @@ class AgentKibClient {
     int responseLimit = _defaultResponseLimit,
     bool decodeCatalog = false,
     bool reportRateLimit = true,
+    bool wakesRouteRecovery = false,
   }) async {
     if (isCancelled?.call() == true) {
       await response.stream.listen(null).cancel();
@@ -2346,6 +2612,16 @@ class AgentKibClient {
     if (response.statusCode == 429) {
       if (reportRateLimit) {
         _noteHostBackoff(response.headers['retry-after'], streamSlots: false);
+        // An ordinary read already issued on the recovering route can be
+        // refused even after its first replacement probe has failed.
+        if (_routeWork case final work?
+            when wakesRouteRecovery &&
+                generation == _identityGeneration &&
+                routeEpoch == _routeEpoch &&
+                (accessRead == null || accessRead == _accessReads) &&
+                _ownsRouteWork(work)) {
+          _recordRecoveryBudgetWait(work);
+        }
       }
       final code = await _refusalCode(response);
       throw ApiException(
@@ -5288,9 +5564,12 @@ class AgentKibClient {
       error is ApiException &&
       (error.statusCode == 429 || error.code == 'request_budget_paused');
 
-  Duration _streamStartWait() {
+  Duration _streamStartWait({int count = 1}) {
     final host = _hostBackoff.remaining;
-    final stream = _hostBackoff._waitForStart(_hostBackoff._streamStarts);
+    final stream = _hostBackoff._waitForStart(
+      _hostBackoff._streamStarts,
+      count: count,
+    );
     return host > stream ? host : stream;
   }
 
@@ -5321,6 +5600,7 @@ class AgentKibClient {
               ? reconnectDelay
               : requested);
     _hostBackoff._pause(delay);
+    _wakeRouteWork();
     return delay;
   }
 
@@ -5382,8 +5662,7 @@ class AgentKibClient {
   void close() {
     if (_closed) return;
     _closed = true;
-    _directTimer?.cancel();
-    _cancelNetworkEvent();
+    _cancelRouteWork();
     _cancelProbes();
     unawaited(_routeChanges.close());
     unawaited(_routeFailures.close());
@@ -5422,6 +5701,35 @@ class AgentKibClient {
       }
     }
   }
+}
+
+class _RouteWork {
+  _RouteWork(this.epoch, this.generation);
+
+  final int epoch, generation;
+  Duration? refreshAt;
+  _RouteVerification? verification;
+  _RouteRecovery? recovery;
+  bool candidatesPending = false, candidatesWaitForStreams = false;
+  Future<void>? candidates;
+  Completer<void>? candidateWaiter;
+}
+
+class _RouteVerification {
+  _RouteVerification(this.at);
+
+  Duration at;
+  bool confirming = false, pending = true;
+  Future<void>? operation;
+}
+
+class _RouteRecovery {
+  _RouteRecovery({this.forceOld = true});
+
+  bool forceOld;
+  bool pending = true, scanOnStart = true, waitForStreams = false;
+  bool waitForHandoverSlot = false;
+  Future<void>? operation;
 }
 
 class _Resync implements Exception {

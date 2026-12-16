@@ -1110,6 +1110,7 @@ class HostRepository extends ChangeNotifier {
   int get inboxControlChanges => _inboxControlChanges;
   int _inboxControlChanges = 0;
   StreamSubscription<ConversationUpdate>? _catalogSubscription;
+  bool _catalogStreamReady = false;
   int _catalogWatchEpoch = 0;
   bool _watchingActivityPatches = false;
   bool _catalogWatchNeedsBaseline = false;
@@ -1215,6 +1216,7 @@ class HostRepository extends ChangeNotifier {
 
   Future<void>? _refreshFlight;
   int? _refreshGeneration;
+  bool _recheckOnly = false;
   void _changed() {
     if (!_disposed) notifyListeners();
   }
@@ -1358,9 +1360,33 @@ class HostRepository extends ChangeNotifier {
     _catalogReadWake = null;
   }
 
-  Future<void> resume() {
+  bool get _canKeepCatalog =>
+      _foreground &&
+      _catalogSubscription != null &&
+      _catalogStreamReady &&
+      !_catalogDirty &&
+      !catalogIsCached &&
+      !catalogIsStale &&
+      canDisplayConnectedContent;
+
+  Future<void> resume({bool forceRefresh = false}) {
+    // Only losing focus leaves the verified stream subscribed. A real
+    // suspension must always restore the full directory and its watcher.
+    final recheckOnly = !forceRefresh && _canKeepCatalog;
     setForeground(true);
-    return _scheduleRefresh(background: true, traceConnection: true);
+    return _scheduleRefresh(
+      background: true,
+      traceConnection: true,
+      recheckOnly: recheckOnly,
+    );
+  }
+
+  /// Promote an access check already awaited by a visible conversation.
+  /// Never start a new request or bring a background host to the foreground.
+  void requireCatalogOnCurrentRefresh() {
+    if (_refreshGeneration == generation && _refreshFlight != null) {
+      _recheckOnly = false;
+    }
   }
 
   void _watchPairing() {
@@ -1432,12 +1458,14 @@ class HostRepository extends ChangeNotifier {
     final events = activityPatches
         ? connection.watchCatalogPatches()
         : connection.watchSession('');
+    _catalogStreamReady = false;
     _catalogSubscription = events.listen(
       (update) {
         if (!observing()) return;
         final type = update.event.type;
         if (type == 'disconnected') interrupted = true;
         if (type == 'disconnected' || type == 'unavailable') {
+          _catalogStreamReady = false;
           final wasCurrent = taskSummaryCurrent;
           _resetTaskSummary(retain: true);
           if (wasCurrent) _changed();
@@ -1446,6 +1474,7 @@ class HostRepository extends ChangeNotifier {
         final needsBaseline =
             ready && (interrupted || _catalogWatchNeedsBaseline);
         if (ready) {
+          _catalogStreamReady = true;
           interrupted = false;
           _catalogWatchNeedsBaseline = false;
         }
@@ -2080,6 +2109,7 @@ class HostRepository extends ChangeNotifier {
     required bool background,
     bool traceConnection = false,
     bool catalogInvalidation = false,
+    bool recheckOnly = false,
   }) {
     final connection = client;
     if (_disposed || !_foreground || connection == null) {
@@ -2088,6 +2118,8 @@ class HostRepository extends ChangeNotifier {
     if (_connectFlight != null) return _connectFlight!;
     final epoch = generation;
     if (_refreshGeneration == epoch && _refreshFlight != null) {
+      // A full read joining an access check must still get its directory.
+      if (!recheckOnly) _recheckOnly = false;
       // A user refresh joining an automatic read still owns visible feedback.
       if (!background && !_refreshVisible) {
         _refreshVisible = true;
@@ -2096,7 +2128,8 @@ class HostRepository extends ChangeNotifier {
       }
       return _refreshFlight!;
     }
-    _nextCatalogRead = _catalogTime + _catalogReadInterval;
+    _recheckOnly = recheckOnly;
+    if (!recheckOnly) _nextCatalogRead = _catalogTime + _catalogReadInterval;
     final operation = _refresh(
       connection,
       epoch,
@@ -2158,6 +2191,7 @@ class HostRepository extends ChangeNotifier {
       }
       request = DiagnosticRequest.access;
       attempt?.request = request;
+      final previous = access;
       final initial = await connection.accessWhenAvailable();
       if (!current()) return;
       attempt?.phase = StreamDisconnectPhase.validation;
@@ -2174,6 +2208,11 @@ class HostRepository extends ChangeNotifier {
       );
       accessConfirmed = true;
       _connectionFailures = 0;
+      if (_recheckOnly &&
+          _canKeepCatalog &&
+          sameJson(previous?.json, identity.json)) {
+        return;
+      }
       if (!identity.approved) {
         _invalidateSnapshot();
         pending = [];
