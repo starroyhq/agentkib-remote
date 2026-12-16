@@ -310,8 +310,13 @@ class _ComputersScreenState extends ConsumerState<ComputersScreen>
                                               if (!await confirmAction(
                                                     context,
                                                     s.revoke,
-                                                    device.id,
+                                                    s.revokeComputerConfirm(
+                                                      s.accountDeviceName(
+                                                        device,
+                                                      ),
+                                                    ),
                                                     destructive: true,
+                                                    confirmLabel: s.revoke,
                                                   ) ||
                                                   !context.mounted ||
                                                   !identity.valid) {

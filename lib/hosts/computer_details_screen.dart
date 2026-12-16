@@ -302,6 +302,7 @@ class _Details extends StatelessWidget {
                 icon: Icons.logout,
                 label: s.forgetPairing,
                 destructive: true,
+                chevron: false,
                 onTap: host.busy ? null : () => _endAccess(context),
               ),
             ],

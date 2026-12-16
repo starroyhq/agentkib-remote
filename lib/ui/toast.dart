@@ -19,10 +19,16 @@ void showAppToast(
   String message, {
   IconData icon = Icons.check_circle_outline,
   bool success = true,
-  Duration duration = const Duration(milliseconds: 2400),
+  Duration? duration,
+  String? actionLabel,
+  VoidCallback? onAction,
 }) {
   final overlay = Overlay.maybeOf(context, rootOverlay: true);
   if (overlay == null) return;
+  final hasAction = actionLabel != null && onAction != null;
+  final effectiveDuration =
+      duration ??
+      Duration(milliseconds: hasAction ? 4500 : 2400);
   // Share one single-shot dismissal gate between replacement and completion so
   // an entry whose removal is already queued can never be removed twice, while
   // still removing an inserted entry replaced before its first mount frame.
@@ -43,7 +49,9 @@ void showAppToast(
         message: message,
         icon: icon,
         success: success,
-        duration: duration,
+        duration: effectiveDuration,
+        actionLabel: hasAction ? actionLabel : null,
+        onAction: hasAction ? onAction : null,
         onDone: dismiss,
       ),
     ),
@@ -60,11 +68,15 @@ class _Toast extends StatefulWidget {
     required this.success,
     required this.duration,
     required this.onDone,
+    this.actionLabel,
+    this.onAction,
   });
   final String message;
   final IconData icon;
   final bool success;
   final Duration duration;
+  final String? actionLabel;
+  final VoidCallback? onAction;
   final VoidCallback onDone;
 
   @override
@@ -84,6 +96,18 @@ class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
   bool _started = false;
   bool _exiting = false;
   bool _finished = false;
+  bool _actionTriggered = false;
+
+  void _triggerAction() {
+    if (_actionTriggered || _finished) return;
+    final action = widget.onAction;
+    if (action == null) return;
+    _actionTriggered = true;
+    timer?.cancel();
+    timer = null;
+    action();
+    _beginExit();
+  }
 
   void _finish() {
     if (_finished) return;
@@ -143,9 +167,15 @@ class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
   Widget build(BuildContext context) {
     final colors = AppColors.of(context);
     final still = reduceMotionOf(context);
+    final hasAction = widget.actionLabel != null && widget.onAction != null;
     final toast = AppSolidSurface(
       radius: AppRadius.xl,
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+      padding: EdgeInsets.fromLTRB(
+        20,
+        hasAction ? 8 : 14,
+        hasAction ? 10 : 20,
+        hasAction ? 8 : 14,
+      ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -166,6 +196,27 @@ class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
               ),
             ),
           ),
+          if (hasAction) ...[
+            const SizedBox(width: 8),
+            TextButton(
+              key: const ValueKey('app-toast-action'),
+              style: TextButton.styleFrom(
+                foregroundColor: colors.prominent,
+                minimumSize: const Size(44, 44),
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              onPressed: _triggerAction,
+              child: Text(
+                widget.actionLabel!,
+                style: AppText.rowTitle.copyWith(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: colors.prominent,
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -188,6 +239,7 @@ class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
             child: Material(
               type: MaterialType.transparency,
               child: IgnorePointer(
+                ignoring: !hasAction,
                 child: still
                     ? toast
                     : FadeTransition(

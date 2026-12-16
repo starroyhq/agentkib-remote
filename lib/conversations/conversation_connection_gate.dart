@@ -70,15 +70,30 @@ class _ConversationConnectionGateState
   bool _returnScheduled = false, _foreground = true;
   int _attemptSerial = 0;
 
+  bool _matchesConversation(Uri uri) {
+    final path = uri.pathSegments;
+    return path.length == 2 &&
+        path.first == 'conversation' &&
+        path.last == widget.sessionId;
+  }
+
   bool get _routeSelected {
     final config = _router?.routerDelegate.currentConfiguration;
     if (config == null) return false;
     final last = config.matches.isEmpty ? null : config.matches.last;
     final uri = last is ImperativeRouteMatch ? last.matches.uri : config.uri;
-    final path = uri.pathSegments;
-    return path.length == 2 &&
-        path.first == 'conversation' &&
-        path.last == widget.sessionId;
+    return _matchesConversation(uri);
+  }
+
+  bool get _routeInStack {
+    final config = _router?.routerDelegate.currentConfiguration;
+    if (config == null) return false;
+    if (_matchesConversation(config.uri)) return true;
+    return config.matches.any(
+      (match) =>
+          match is ImperativeRouteMatch &&
+          _matchesConversation(match.matches.uri),
+    );
   }
 
   bool get _sameIdentity =>
@@ -160,8 +175,12 @@ class _ConversationConnectionGateState
   }
 
   void _routeChanged() {
-    if (_session == null && !_routeSelected) {
+    if (_session != null) return;
+    if (!_routeInStack) {
       _retire();
+    } else if (!_routeSelected) {
+      ++_attemptSerial;
+      if (mounted && _connecting) setState(() => _connecting = false);
     }
   }
 
@@ -242,8 +261,9 @@ class _ConversationConnectionGateState
   }
 
   void _chooseComputer() {
-    _retire();
-    context.go(ComputersScreen.path);
+    ++_attemptSerial;
+    if (mounted && _connecting) setState(() => _connecting = false);
+    unawaited(context.push(ComputersScreen.path));
   }
 
   @override

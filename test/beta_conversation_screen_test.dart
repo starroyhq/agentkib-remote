@@ -388,10 +388,18 @@ void main() {
       client.running();
       client.publish();
       await tester.pumpAndSettle();
-      // Nothing can be sent while it runs, so the one button stops the run.
+      // With a non-empty unsendable draft while running, send stays disabled
+      // beside stop rather than flipping into stop.
       expect(find.byKey(const ValueKey('conversation-status')), findsOneWidget);
       expect(find.text('Working…'), findsOneWidget);
-      expect(find.byKey(const ValueKey('composer-send')), findsNothing);
+      expect(
+        tester
+            .widget<ComposerCircleButton>(
+              find.byKey(const ValueKey('composer-send')),
+            )
+            .onPressed,
+        isNull,
+      );
       expect(
         tester
             .widget<ComposerCircleButton>(
@@ -764,9 +772,11 @@ void main() {
     await tester.enterText(find.byType(TextField), draft);
     await tester.pumpAndSettle();
     final stop = find.byKey(const ValueKey('composer-stop'));
+    final send = find.byKey(const ValueKey('composer-send'));
     expect(stop, findsOneWidget);
     expect(tester.widget<ComposerCircleButton>(stop).onPressed, isNotNull);
-    expect(find.byKey(const ValueKey('composer-send')), findsNothing);
+    expect(send, findsOneWidget);
+    expect(tester.widget<ComposerCircleButton>(send).onPressed, isNull);
     expect(_composer(tester).controller!.text, draft);
 
     await tester.tap(stop);
@@ -809,13 +819,17 @@ void main() {
           host.synchronizeAccess();
         }
         await tester.pumpAndSettle();
-        if (change == 'turn') {
-          await tester.tap(find.text('Steer'));
-          await tester.pumpAndSettle();
-        } else {
-          // Without the permission the draft cannot go now, so the button
-          // turns to stop and the menu anchored to send closes with it.
-          expect(find.text('Steer'), findsNothing);
+        await tester.tap(find.text('Steer'));
+        await tester.pumpAndSettle();
+        if (change == 'permission') {
+          expect(
+            tester
+                .widget<ComposerCircleButton>(
+                  find.byKey(const ValueKey('composer-send')),
+                )
+                .onPressed,
+            isNull,
+          );
           expect(find.byKey(const ValueKey('composer-stop')), findsOneWidget);
         }
         expect(client.actions, isEmpty);
@@ -848,7 +862,7 @@ void main() {
     expect(client.actions, isEmpty);
     expect(_composer(tester).controller!.text, 'Keep this draft');
     expect(find.byKey(const ValueKey('composer-send')), findsOneWidget);
-    expect(find.byKey(const ValueKey('composer-stop')), findsNothing);
+    expect(find.byKey(const ValueKey('composer-stop')), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

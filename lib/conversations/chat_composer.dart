@@ -99,9 +99,12 @@ class ChatComposer extends StatefulWidget {
     this.onPermissionAnchor,
     this.onStop,
     this.showStop = false,
+    this.showSend,
     this.onSend,
     this.onSendLongPress,
     this.busy = false,
+    this.stopBusy = false,
+    this.sendBusy = false,
     this.alwaysExpanded = false,
     this.onExpandedChanged,
     this.planOn = false,
@@ -137,10 +140,14 @@ class ChatComposer extends StatefulWidget {
   final ValueChanged<BuildContext>? onPermissionAnchor;
   final VoidCallback? onStop;
 
-  /// Shows stop in the place of send: the agent is running and there is
-  /// nothing to send. [onStop] null shows it disabled, for a run this device
-  /// cannot stop.
+  /// Shows the stop button. When [showSend] is null (the default), showing stop
+  /// replaces send; when both are true, stop sits beside send as a secondary
+  /// button so non-empty drafts never flip send into stop.
   final bool showStop;
+
+  /// Explicitly controls whether the send button is shown. Defaults to
+  /// `!showStop` when omitted.
+  final bool? showSend;
 
   /// Sends, or, while the agent is running, sends the way the preferences
   /// choose; null disables the button.
@@ -152,6 +159,8 @@ class ChatComposer extends StatefulWidget {
   /// A send or stop is under way: the button cannot be pressed until it ends,
   /// and shows progress in place after [busyIndicatorDelay].
   final bool busy;
+  final bool stopBusy;
+  final bool sendBusy;
 
   /// Keeps the toolbar row visible even before the field has focus or text
   /// (used by the empty new-session page).
@@ -186,6 +195,13 @@ class _ChatComposerState extends State<ChatComposer> {
   Timer? _busyTimer;
   bool _showBusy = false;
 
+  bool get _showSend => widget.showSend ?? !widget.showStop;
+  bool get _stopBusy =>
+      widget.stopBusy || (widget.busy && widget.showStop && !_showSend);
+  bool get _sendBusy =>
+      widget.sendBusy || (widget.busy && _showSend && !widget.showStop);
+  bool get _anyBusy => widget.busy || widget.stopBusy || widget.sendBusy;
+
   bool get _needsExpansion =>
       widget.alwaysExpanded ||
       _focus.hasFocus ||
@@ -199,7 +215,7 @@ class _ChatComposerState extends State<ChatComposer> {
     _expanded = _needsExpansion;
     _focus.addListener(_updateLayout);
     widget.text.addListener(_updateLayout);
-    if (widget.busy) _scheduleBusyIndicator();
+    if (_anyBusy) _scheduleBusyIndicator();
     _reportExpansion();
   }
 
@@ -210,8 +226,9 @@ class _ChatComposerState extends State<ChatComposer> {
       oldWidget.text.removeListener(_updateLayout);
       widget.text.addListener(_updateLayout);
     }
-    if (oldWidget.busy != widget.busy) {
-      if (widget.busy) {
+    final wasBusy = oldWidget.busy || oldWidget.stopBusy || oldWidget.sendBusy;
+    if (wasBusy != _anyBusy) {
+      if (_anyBusy) {
         _scheduleBusyIndicator();
       } else {
         _clearBusyIndicator();
@@ -227,7 +244,7 @@ class _ChatComposerState extends State<ChatComposer> {
   void _scheduleBusyIndicator() {
     _busyTimer?.cancel();
     _busyTimer = Timer(ChatComposer.busyIndicatorDelay, () {
-      if (mounted && widget.busy && !_showBusy) {
+      if (mounted && _anyBusy && !_showBusy) {
         setState(() => _showBusy = true);
       }
     });
@@ -297,7 +314,7 @@ class _ChatComposerState extends State<ChatComposer> {
                       ? const EdgeInsets.fromLTRB(12, 0, 12, 52)
                       : EdgeInsetsDirectional.only(
                           start: showAdd ? 56 : 12,
-                          end: 56,
+                          end: composer.showStop && _showSend ? 104 : 56,
                         ),
                   child: TextField(
                     key: composer.fieldKey,
@@ -478,12 +495,12 @@ class _ChatComposerState extends State<ChatComposer> {
                           key: const ValueKey('composer-stop'),
                           semanticLabel: s.stop,
                           icon: Icons.stop,
-                          prominent: true,
-                          loading: _showBusy,
-                          onPressed: composer.busy ? null : composer.onStop,
+                          prominent: !_showSend,
+                          loading: _showBusy && _stopBusy,
+                          onPressed: _anyBusy ? null : composer.onStop,
                         ),
-                      )
-                    else
+                      ),
+                    if (_showSend)
                       Builder(
                         builder: (anchor) => Tooltip(
                           message: s.send,
@@ -495,14 +512,13 @@ class _ChatComposerState extends State<ChatComposer> {
                             key: const ValueKey('composer-send'),
                             semanticLabel: s.send,
                             icon: Icons.arrow_upward,
-                            prominent: composer.onSend != null || composer.busy,
-                            loading: _showBusy,
-                            onPressed: composer.busy || composer.onSend == null
+                            prominent: composer.onSend != null || _sendBusy,
+                            loading: _showBusy && _sendBusy,
+                            onPressed: _anyBusy || composer.onSend == null
                                 ? null
                                 : () => composer.onSend!(anchor),
                             onLongPress:
-                                composer.busy ||
-                                    composer.onSendLongPress == null
+                                _anyBusy || composer.onSendLongPress == null
                                 ? null
                                 : () => composer.onSendLongPress!(anchor),
                           ),
