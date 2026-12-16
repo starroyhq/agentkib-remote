@@ -582,9 +582,9 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
     }
 
     return PopScope(
-      canPop: !_busy && !hasSubView,
+      canPop: !hasSubView,
       onPopInvokedWithResult: (didPop, _) {
-        if (didPop || _busy || !hasSubView) return;
+        if (didPop || !hasSubView) return;
         unawaited(leaveSubView(dirty: subViewDirty));
       },
       child: Scaffold(

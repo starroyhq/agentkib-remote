@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:agentkib_client/agentkib_client.dart';
 import 'package:agentkib_remote/account/account_repository.dart';
@@ -7,6 +8,7 @@ import 'package:agentkib_remote/conversations/chat_composer.dart';
 import 'package:agentkib_remote/conversations/conversation_connection_gate.dart';
 import 'package:agentkib_remote/conversations/conversation_controller.dart';
 import 'package:agentkib_remote/conversations/conversation_screen.dart';
+import 'package:agentkib_remote/conversations/conversation_state_store.dart';
 import 'package:agentkib_remote/conversations/project_agent_screen.dart';
 import 'package:agentkib_remote/conversations/session_row_menu.dart';
 import 'package:agentkib_remote/core/config.dart';
@@ -602,6 +604,70 @@ void main() {
         expect(find.text('list'), findsOneWidget);
       },
     );
+
+    testWidgets(
+      'overview allows popping back while an action is busy without swallowing back',
+      (tester) async {
+        final mocks = _projectAgentMocks();
+        final pendingPause = Completer<ProjectAgentStatus>();
+        when(
+          () => mocks.client.manageProjectAgent('lead-s', 'pause'),
+        ).thenAnswer((_) => pendingPause.future);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: TextButton(
+                  onPressed: () => Navigator.of(context).push<void>(
+                    MaterialPageRoute(
+                      builder: (_) =>
+                          ProjectAgentScreen(controller: mocks.controller),
+                    ),
+                  ),
+                  child: const Text('Open Lead'),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('Open Lead'));
+        await tester.pumpAndSettle();
+
+        final pauseToggle = find.byKey(
+          const ValueKey('project-agent-pause-toggle'),
+        );
+        await tester.scrollUntilVisible(
+          pauseToggle,
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.tap(pauseToggle);
+        await tester.pump();
+        verify(
+          () => mocks.client.manageProjectAgent('lead-s', 'pause'),
+        ).called(1);
+
+        // Overview has no unsaved draft: back button/system pop must succeed
+        // immediately even while the host mutation is still pending.
+        final popped = await Navigator.maybePop(
+          tester.element(find.byType(ProjectAgentScreen)),
+        );
+        await tester.pumpAndSettle();
+        expect(popped, isTrue);
+        expect(find.byType(ProjectAgentScreen), findsNothing);
+        expect(find.text('Open Lead'), findsOneWidget);
+
+        // Late resolution after pop must not throw on an unmounted state.
+        pendingPause.complete(
+          ProjectAgentStatus.fromJson({'lead': _paLead, 'capable': true}),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
   });
 
   group('decoupled dual stop + submit buttons while running', () {
@@ -745,6 +811,115 @@ void main() {
         await tester.tap(sendFinder);
         await tester.pumpAndSettle();
         expect(env.client.stops, 0);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'running with empty text and uploading/failed draftUploads, uploaded attachment, or resource keeps stop and dimmed send decoupled',
+      (tester) async {
+        final env = await openRunningConversation(tester, allowQueue: false);
+        final stopFinder = find.byKey(const ValueKey('composer-stop'));
+        final sendFinder = find.byKey(const ValueKey('composer-send'));
+
+        void expectDecoupledDisabledSend() {
+          expect(
+            tester.widget<TextField>(find.byType(TextField)).controller!.text,
+            isEmpty,
+          );
+          expect(stopFinder, findsOneWidget);
+          expect(sendFinder, findsOneWidget);
+          final stopBtn = tester.widget<ComposerCircleButton>(stopFinder);
+          final sendBtn = tester.widget<ComposerCircleButton>(sendFinder);
+          expect(stopBtn.prominent, isFalse);
+          expect(stopBtn.onPressed, isNotNull);
+          expect(sendBtn.prominent, isFalse);
+          expect(sendBtn.onPressed, isNull);
+          expect(
+            tester.getRect(stopFinder).right,
+            lessThanOrEqualTo(tester.getRect(sendFinder).left),
+          );
+        }
+
+        // Empty draft starts as single prominent stop.
+        expect(stopFinder, findsOneWidget);
+        expect(sendFinder, findsNothing);
+
+        final controller = ProviderScope.containerOf(
+          tester.element(find.byType(ConversationScreen)),
+        ).read(conversationStateProvider).acquire(testSession());
+        final payload = Uint8List.fromList(const [1, 2, 3, 4]);
+
+        // 1) In-flight draftUploads (empty text): send stays honestly dimmed
+        // beside stop and never flips back to single stop.
+        final pendingUpload = Completer<UploadedAttachment>();
+        env.client.onUpload = (_, _, _, _) => pendingUpload.future;
+        final uploadFuture = controller.startUpload(
+          'capture.bin',
+          'application/octet-stream',
+          openStream: () => Stream<List<int>>.value(payload),
+          size: payload.length,
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(controller.hasUploadingDrafts, isTrue);
+        expectDecoupledDisabledSend();
+
+        await tester.tap(sendFinder);
+        await tester.pump();
+        expect(env.client.stops, 0);
+
+        // 2) Failed draftUpload (empty text): still keeps dual buttons with
+        // dimmed send.
+        pendingUpload.completeError(const ApiException('upload_failed'));
+        expect(await uploadFuture, isFalse);
+        await tester.pumpAndSettle();
+        expect(controller.hasFailedDraftUploads, isTrue);
+        expectDecoupledDisabledSend();
+
+        // Removing the failed upload returns to single stop.
+        controller.removeDraftUpload(controller.draftUploads.single.id);
+        await tester.pumpAndSettle();
+        expect(stopFinder, findsOneWidget);
+        expect(sendFinder, findsNothing);
+
+        // 3) Uploaded attachment with empty text when queue/steer unavailable:
+        // still keeps dual buttons with dimmed send.
+        env.client.onUpload = null;
+        expect(
+          await controller.startUpload(
+            'report.txt',
+            'text/plain',
+            openStream: () => Stream<List<int>>.value(payload),
+            size: payload.length,
+          ),
+          isTrue,
+        );
+        await tester.pumpAndSettle();
+        expect(controller.attachments, hasLength(1));
+        expectDecoupledDisabledSend();
+
+        // Removing uploaded attachment returns to single stop.
+        await controller.removeAttachment(controller.attachments.single);
+        await tester.pumpAndSettle();
+        expect(stopFinder, findsOneWidget);
+        expect(sendFinder, findsNothing);
+
+        // 4) Resource-only draft (empty text) when queue/steer unavailable:
+        // still keeps dual buttons with dimmed send, and stop works directly.
+        controller.toggleResource('res-1');
+        await tester.pumpAndSettle();
+        expect(controller.resourceIds, ['res-1']);
+        expectDecoupledDisabledSend();
+
+        await tester.tap(sendFinder);
+        await tester.pumpAndSettle();
+        expect(env.client.stops, 0);
+
+        await tester.tap(stopFinder);
+        await tester.pumpAndSettle();
+        expect(env.client.stops, 1);
+        expect(controller.resourceIds, ['res-1']);
         expect(tester.takeException(), isNull);
       },
     );
@@ -1378,6 +1553,13 @@ class _RunningComposerClient extends FakeHostClient {
 
   final bool allowQueue;
   int stops = 0;
+  Future<UploadedAttachment> Function(
+    String name,
+    String mime,
+    CancellationToken? cancellation,
+    void Function(int sent, int total)? onProgress,
+  )?
+  onUpload;
 
   @override
   Future<SessionCapabilities> sessionCapabilities(
@@ -1387,10 +1569,47 @@ class _RunningComposerClient extends FakeHostClient {
     'sessionId': sessionId,
     'features': {
       'settings': {'available': true},
+      'attachments': {
+        'available': true,
+        'allowsImageAttachment': true,
+        'allowsFileAttachment': true,
+      },
+      'resources': {'available': true},
       'queue-add': {'available': allowQueue},
       'steer': {'available': allowQueue},
     },
   });
+
+  @override
+  Future<UploadedAttachment> uploadAttachment(
+    String sessionId, {
+    required String name,
+    required String mime,
+    List<int>? bytes,
+    Stream<List<int>>? stream,
+    int? length,
+    CancellationToken? cancellation,
+    void Function(int sent, int total)? onProgress,
+  }) async {
+    if (stream != null) await stream.drain<void>();
+    if (onUpload != null) {
+      return onUpload!(name, mime, cancellation, onProgress);
+    }
+    return UploadedAttachment.fromJson({
+      'id': 'att-$name',
+      'name': name,
+      'mime': mime,
+      'size': length ?? bytes?.length ?? 0,
+      'version': '1',
+    });
+  }
+
+  @override
+  Future<void> deleteAttachment(
+    String sessionId,
+    String attachmentId, {
+    required String version,
+  }) async {}
 
   @override
   Future<ControlResult> stop(ControlContext context) async {
