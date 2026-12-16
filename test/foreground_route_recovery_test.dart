@@ -40,6 +40,9 @@ class _Network {
   bool lanAccessUnavailable = false;
   Duration? publicHandoverLimitAt;
   bool limitNextPublicStream = false;
+  Duration? lanHandoverLimitAt;
+  bool limitNextLanStream = false;
+  Completer<bool>? lanSessionHandover;
   int candidateCount = 1;
   Completer<void>? secondLan;
   bool lateSecondLanSucceeds = false;
@@ -156,7 +159,7 @@ class _Transport extends http.BaseClient {
   final _Network network;
   final Uri origin;
   final bool lan;
-  bool closed = false;
+  bool closed = false, rejectRequests = false;
   final streams = <(String, StreamController<List<int>>)>[];
 
   void ready(String session, StreamController<List<int>> stream) {
@@ -240,7 +243,9 @@ class _Transport extends http.BaseClient {
         );
       }
     }
-    if (closed || !(lan ? network.lanOnline : network.publicOnline)) {
+    if (closed ||
+        rejectRequests ||
+        !(lan ? network.lanOnline : network.publicOnline)) {
       throw http.ClientException('synthetic offline');
     }
     if (network.failedReads.isNotEmpty && network.failedReads.first == path) {
@@ -258,9 +263,14 @@ class _Transport extends http.BaseClient {
       return network.liveReply!.future;
     }
     if (path == 'stream') {
-      if (!lan && network.limitNextPublicStream) {
-        network.limitNextPublicStream = false;
-        network.publicHandoverLimitAt = network.clock.elapsed;
+      if (lan ? network.limitNextLanStream : network.limitNextPublicStream) {
+        if (lan) {
+          network.limitNextLanStream = false;
+          network.lanHandoverLimitAt = network.clock.elapsed;
+        } else {
+          network.limitNextPublicStream = false;
+          network.publicHandoverLimitAt = network.clock.elapsed;
+        }
         return http.StreamedResponse(
           Stream.value(utf8.encode('{"error":"rate_limited"}')),
           429,
@@ -268,6 +278,17 @@ class _Transport extends http.BaseClient {
         );
       }
       final session = request.url.queryParameters['sessionId'] ?? '';
+      if (network.lanSessionHandover case final handover?
+          when lan && session.isNotEmpty) {
+        network.lanSessionHandover = null;
+        if (!await handover.future) {
+          return http.StreamedResponse(
+            const Stream.empty(),
+            429,
+            headers: {'retry-after': '1'},
+          );
+        }
+      }
       late final StreamController<List<int>> stream;
       stream = StreamController<List<int>>(
         onListen: () => ready(session, stream),
@@ -1543,9 +1564,14 @@ void main() {
     await resume;
   });
 
-  for (final refusal in ['candidate first', 'candidate last', 'finite read']) {
+  for (final refusal in [
+    'candidate first',
+    'candidate last',
+    'finite read',
+    'finite last',
+  ]) {
     test('a refusal during transport recovery: $refusal', () async {
-      final finite = refusal == 'finite read';
+      final finite = refusal.startsWith('finite');
       await startWithDefaultRecovery(candidateCount: finite ? 1 : 0);
       final client = host.client!;
       final oldRoute = host.routeState;
@@ -1599,7 +1625,7 @@ void main() {
       network.candidateCount = 0;
       network.lanAccessReply = null;
       network.lanAccessUnavailable = true;
-      final first = refusal != 'candidate last';
+      final first = !refusal.endsWith('last');
       if (!first) {
         firstRelay.complete(offline());
         await _until('first relay failed', () {
@@ -1637,6 +1663,76 @@ void main() {
       expect(network.activeSessionStreams, 1);
       expect(conversation.draftText, 'synthetic draft');
       expect(network.requests.where((r) => r.$2 == 'POST'), isEmpty);
+    });
+  }
+
+  for (final phase in ['first in flight', 'retry in flight', 'retry failed']) {
+    test('one network notice verifies the current LAN: $phase', () async {
+      await startWithDefaultRecovery(
+        refreshInterval: const Duration(seconds: 1),
+      );
+      final client = host.client!;
+      final streams = network.sessionStreams;
+      final beforeAccess = network.accessStarts.length;
+      int relayReads() => network.accessStarts
+          .skip(beforeAccess)
+          .where((request) => !request.$1)
+          .length;
+      network.lanOnline = false;
+      network.publicOnline = false;
+      final firstRelay = network.publicAccess =
+          Completer<http.StreamedResponse>();
+      await expectLater(
+        client.live('session-test'),
+        throwsA(isA<ApiException>()),
+      );
+      await _until('first relay recovery request', () => relayReads() == 1);
+      var heldRelay = firstRelay;
+      if (phase != 'first in flight') {
+        heldRelay = network.publicAccess = Completer<http.StreamedResponse>();
+        firstRelay.complete(offline());
+        await _until(
+          'recovering on the current LAN',
+          () => host.routeState == ConnectionRouteState.recovering,
+        );
+        await _until('periodic relay retry request', () => relayReads() == 2);
+      }
+
+      network.publicAccess = null;
+      addTearDown(() {
+        if (!heldRelay.isCompleted) heldRelay.complete(offline());
+      });
+      if (phase == 'retry failed') {
+        final failure = client.routeFailures.firstWhere(
+          (event) => event.route == ConnectionRouteState.public,
+        );
+        heldRelay.complete(offline());
+        await failure.timeout(const Duration(seconds: 1));
+      }
+
+      // The one path notice must verify the selected LAN while the public
+      // request is still awaiting a reply, just as when it has already failed.
+      final lanReads = network.lanAccessRequests;
+      network.lanOnline = true;
+      network.changes.add(null);
+      await _until('selected LAN is verified and usable', () {
+        return network.lanAccessRequests > lanReads &&
+            host.routeState == ConnectionRouteState.lan &&
+            conversation.canSend;
+      });
+
+      // The transport returns even if the old request was already cancelled.
+      if (!heldRelay.isCompleted) heldRelay.complete(offline());
+      await Future<void>.delayed(Duration.zero);
+      expect(host.routeState, ConnectionRouteState.lan);
+      expect(conversation.canSend, isTrue);
+      expect(network.sessionStreams, streams);
+      expect(network.activeSessionStreams, 1);
+      expect(conversation.draftText, 'synthetic draft');
+      expect(
+        network.requests.where((request) => request.$2 == 'POST'),
+        isEmpty,
+      );
     });
   }
 
@@ -1980,6 +2076,341 @@ void main() {
       expect(network.requests.where((r) => r.$2 == 'POST'), isEmpty);
     },
   );
+
+  for (final holdRelay in [false, true]) {
+    test(
+      'LAN prewarm refusal retries its own route (relay held: $holdRelay)',
+      () async {
+        await startWithDefaultRecovery(holdInitialLan: true);
+        final client = host.client!;
+        expect(host.routeState, ConnectionRouteState.public);
+        expect(network.activeSessionStreams, 1);
+        // Remain on the initial public route until the network notice below.
+        final initialLanFailure = client.routeFailures.firstWhere(
+          (event) =>
+              event.route == ConnectionRouteState.lan &&
+              event.stage == ConnectionRouteFailureStage.candidateProbe,
+        );
+        network.lanOnline = false;
+        network.lanAccess!.complete();
+        await initialLanFailure.timeout(const Duration(seconds: 1));
+
+        final firstRelay = network.publicAccess =
+            Completer<http.StreamedResponse>();
+        final before = network.accessStarts.length;
+        network.publicOnline = false;
+        await expectLater(client.catalog(), throwsA(isA<ApiException>()));
+        await _until(
+          'first relay recovery request',
+          () => network.accessStarts.length > before,
+        );
+        final relayRetry = network.publicAccess =
+            Completer<http.StreamedResponse>();
+        firstRelay.complete(offline());
+        await _until(
+          'recovering with the previous stream',
+          () => host.routeState == ConnectionRouteState.recovering,
+        );
+        expect(network.activeSessionStreams, 1);
+
+        final beforeNotice = network.accessStarts.length;
+        network.lanOnline = true;
+        network.limitNextLanStream = true;
+        network.changes.add(null);
+        await _until('LAN prewarm and relay retry started', () {
+          return network.lanHandoverLimitAt != null &&
+              network.accessStarts
+                  .skip(beforeNotice)
+                  .any((request) => !request.$1);
+        });
+        final refusedAt = network.lanHandoverLimitAt!;
+        final beforeRetry = network.accessStarts.length;
+        network.publicAccess = null;
+        addTearDown(() {
+          if (!relayRetry.isCompleted) relayRetry.complete(offline());
+        });
+        if (!holdRelay) relayRetry.complete(offline());
+
+        await _until('LAN is usable after its own prewarm wait', () {
+          return host.routeState == ConnectionRouteState.lan &&
+              conversation.canSend;
+        });
+        final nextLan = network.accessStarts
+            .skip(beforeRetry)
+            .firstWhere((request) => request.$1);
+        expect(
+          nextLan.$2 - refusedAt,
+          greaterThanOrEqualTo(const Duration(seconds: 1)),
+        );
+        if (!relayRetry.isCompleted) relayRetry.complete(offline());
+        await Future<void>.delayed(Duration.zero);
+        expect(host.routeState, ConnectionRouteState.lan);
+        expect(conversation.canSend, isTrue);
+        expect(network.activeSessionStreams, 1);
+        expect(conversation.draftText, 'synthetic draft');
+        expect(
+          network.requests.where((request) => request.$2 == 'POST'),
+          isEmpty,
+        );
+      },
+    );
+  }
+
+  for (final confirming in [false, true]) {
+    for (final refreshWhilePaused in [false, true]) {
+      test('a locally blocked refresh preserves LAN verification '
+          '(confirming=$confirming, refresh=$refreshWhilePaused)', () async {
+        await startWithDefaultRecovery();
+        final client = host.client!;
+        final failures = <ConnectionRouteFailure>[];
+        addTearDown(client.routeFailures.listen(failures.add).cancel);
+        final before = network.accessStarts.length;
+        if (confirming) {
+          network.lanAccessUnavailable = true;
+          await client.networkChanged();
+          network.lanAccessUnavailable = false;
+          expect(failures, hasLength(1));
+        }
+
+        final held = network.lanAccessReply =
+            Completer<http.StreamedResponse>();
+        if (!confirming) network.changes.add(null);
+        await _until('LAN verification dispatched', () {
+          return network.accessStarts.length == before + (confirming ? 2 : 1);
+        });
+        expect(network.accessStarts.last.$1, isTrue);
+        network.catalogReply = Completer<http.StreamedResponse>()
+          ..complete(rateLimited());
+        await expectLater(client.catalog(), throwsA(isA<ApiException>()));
+        network.catalogReply = null;
+        final blockedAt = network.requests.length;
+        if (refreshWhilePaused) {
+          await expectLater(
+            host.refresh(),
+            throwsA(
+              isA<ApiException>().having(
+                (error) => error.code,
+                'code',
+                'request_budget_paused',
+              ),
+            ),
+          );
+        }
+        expect(network.requests.length, blockedAt);
+
+        final beforeRetry = network.accessStarts.length;
+        network.lanAccessReply = null;
+        network.lanAccessUnavailable = true;
+        network.candidateCount = 0;
+        final refusedAt = network.clock.elapsed;
+        held.complete(rateLimited());
+        await _until(
+          'relay recovered after the same verification phase',
+          () =>
+              host.routeState == ConnectionRouteState.public &&
+              conversation.canSend,
+          timeout: const Duration(milliseconds: 2500),
+        );
+        final retries = network.accessStarts.skip(beforeRetry).toList();
+        expect(retries.map((start) => start.$1), [
+          if (!confirming) true,
+          true,
+          false,
+        ]);
+        expect(
+          retries.first.$2 - refusedAt,
+          greaterThanOrEqualTo(const Duration(seconds: 1)),
+        );
+        if (!confirming) {
+          expect(
+            retries[1].$2 - retries[0].$2,
+            greaterThanOrEqualTo(const Duration(milliseconds: 500)),
+          );
+        }
+        expect(
+          failures.map((failure) => (failure.route, failure.stage)),
+          List.filled(2, (
+            ConnectionRouteState.lan,
+            ConnectionRouteFailureStage.networkProbe,
+          )),
+        );
+        expect(conversation.draftText, 'synthetic draft');
+        expect(network.activeSessionStreams, 1);
+        expect(network.requests.where((r) => r.$2 == 'POST'), isEmpty);
+      });
+    }
+  }
+
+  for (final transportFails in [false, true]) {
+    test('an in-flight relay verification observes current pool failure '
+        '(fails=$transportFails)', () async {
+      await startWithDefaultRecovery(candidateCount: 0);
+      final client = host.client!;
+      final oldPool = network.clients.first;
+      final before = network.accessStarts.length;
+      final streams = network.sessionStreams;
+      final failures = <ConnectionRouteFailure>[];
+      addTearDown(client.routeFailures.listen(failures.add).cancel);
+      network.publicAccess = Completer<http.StreamedResponse>()
+        ..complete(offline());
+      await client.networkChanged();
+
+      final second = network.publicAccess = Completer<http.StreamedResponse>();
+      await _until('second relay verification dispatched', () {
+        return network.accessStarts.length == before + 2;
+      });
+      final beforeLive = network.reads('live');
+      final live = network.liveReply = Completer<http.StreamedResponse>();
+      final rejected = transportFails
+          ? expectLater(
+              client.live('session-test'),
+              throwsA(isA<ApiException>()),
+            )
+          : null;
+      if (transportFails) {
+        await _until('live request dispatched on original pool', () {
+          return network.reads('live') > beforeLive;
+        });
+      }
+      final checking = network.publicAccess =
+          Completer<http.StreamedResponse>();
+      second.complete(offline());
+      await _until('out-of-band relay request dispatched', () {
+        return network.accessStarts.length == before + 3;
+      });
+      final verifyingPool = network.clients.last;
+      if (transportFails) {
+        oldPool.rejectRequests = true;
+        network.liveReply = null;
+        live.completeError(
+          http.ClientException('synthetic original pool failure'),
+        );
+        await rejected;
+        await _until('original pool reported transport failure', () {
+          return failures.length == 3;
+        });
+      }
+      network.liveReply = null;
+      network.publicAccess = null;
+      checking.complete(
+        network.json(network.access(client.connection.baseUri)),
+      );
+
+      await _until(
+        'verification settled against the actual pool condition',
+        () {
+          return transportFails
+              ? oldPool.closed &&
+                    network.sessionStreams > streams &&
+                    conversation.canSend
+              : verifyingPool.closed;
+        },
+      );
+      expect(oldPool.closed, transportFails);
+      expect(network.sessionStreams > streams, transportFails);
+      expect(network.accessStarts.length, before + 3);
+      expect(failures.map((failure) => failure.stage), [
+        ConnectionRouteFailureStage.networkProbe,
+        ConnectionRouteFailureStage.networkProbe,
+        if (transportFails) ConnectionRouteFailureStage.transport,
+      ]);
+      await client.live('session-test');
+      expect(conversation.draftText, 'synthetic draft');
+      expect(network.activeSessionStreams, 1);
+      expect(network.requests.where((r) => r.$2 == 'POST'), isEmpty);
+    });
+  }
+
+  for (final lanWins in [false, true]) {
+    test('relay replacement remains owed while LAN owns stream preparation '
+        '(LAN wins=$lanWins)', () async {
+      await startWithDefaultRecovery(candidateCount: 0);
+      final client = host.client!;
+      final oldPool = network.clients.first;
+      final before = network.accessStarts.length;
+      List<(bool, Duration)> relayStarts() => network.accessStarts
+          .skip(before)
+          .where((start) => !start.$1)
+          .toList();
+      final beforeCatalog = network.reads('catalog');
+      final catalog = network.catalogReply = Completer<http.StreamedResponse>();
+      final lanPreparation = network.lanSessionHandover = Completer<bool>();
+      addTearDown(() {
+        if (!lanPreparation.isCompleted) lanPreparation.complete(false);
+      });
+      network.candidateCount = 1;
+      final refresh = expectLater(host.refresh(), throwsA(isA<ApiException>()));
+      await _until('LAN session preparation and original catalog request', () {
+        return network.lanSessionHandover == null &&
+            network.reads('catalog') > beforeCatalog;
+      });
+
+      final verified = network.publicAccess =
+          Completer<http.StreamedResponse>();
+      oldPool.rejectRequests = true;
+      network.catalogReply = null;
+      catalog.completeError(
+        http.ClientException('synthetic original catalog failure'),
+      );
+      await refresh;
+      await _until('forced relay authorization dispatched', () {
+        return relayStarts().length == 2;
+      });
+      final declinedPool = network.clients.lastWhere((pool) => !pool.lan);
+      expect(declinedPool.closed, isFalse);
+      network.publicAccess = null;
+      if (!lanWins) {
+        network.candidateCount = 0;
+        network.lanAccessUnavailable = true;
+      }
+      verified.complete(
+        network.json(network.access(client.connection.baseUri)),
+      );
+      await _until('verified relay could not take the occupied slot', () {
+        return declinedPool.closed;
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      expect(relayStarts(), hasLength(2));
+      expect(oldPool.closed, isFalse);
+
+      final publicPoolsBeforeRelease = network.clients
+          .where((pool) => !pool.lan)
+          .length;
+      final releasedAt = network.clock.elapsed;
+      lanPreparation.complete(lanWins);
+      if (lanWins) {
+        await _until('LAN took ownership', () {
+          return host.routeState == ConnectionRouteState.lan &&
+              conversation.canSend;
+        });
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+        expect(relayStarts(), hasLength(2));
+      } else {
+        await _until('LAN stream refusal charged the shared host budget', () {
+          return client.requestBackoffRemaining > Duration.zero;
+        });
+        await _until('relay installation without another trigger', () {
+          return oldPool.closed &&
+              host.routeState == ConnectionRouteState.public &&
+              conversation.canSend;
+        });
+        // Confirm only one replacement pool. The installed pool may also
+        // get the repository's normal authorization refresh.
+        expect(
+          network.clients.where((pool) => !pool.lan),
+          hasLength(publicPoolsBeforeRelease + 1),
+        );
+        expect(
+          relayStarts()[2].$2 - releasedAt,
+          greaterThanOrEqualTo(const Duration(seconds: 1)),
+        );
+      }
+      await client.live('session-test');
+      expect(conversation.draftText, 'synthetic draft');
+      expect(network.activeSessionStreams, 1);
+      expect(network.requests.where((r) => r.$2 == 'POST'), isEmpty);
+    });
+  }
 
   for (final slow in [
     'late relay failure',

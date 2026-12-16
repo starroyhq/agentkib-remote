@@ -393,6 +393,7 @@ class AgentKibClient {
       work.recovery = null;
       work.candidates = null;
       work.candidatesPending = false;
+      work.candidatesWaitForStreams = false;
       work.candidateWaiter?.complete();
       work.candidateWaiter = null;
     }
@@ -525,7 +526,7 @@ class AgentKibClient {
     final recovery = work.recovery ??= _RouteRecovery(forceOld: forceOld);
     // A transport failure must replace the pool even if a verification had
     // already queued a recovery that could otherwise keep it.
-    if (recovery.pending && forceOld) recovery.forceOld = true;
+    if (forceOld) recovery.forceOld = true;
     _wakeRouteWork();
   }
 
@@ -541,7 +542,9 @@ class AgentKibClient {
     if (work.candidates case final operation?) return operation;
     work.candidatesPending = true;
     _wakeRouteWork();
-    if (_probeStartWait() > Duration.zero) return Future.value();
+    if (_handoverWait(work.candidatesWaitForStreams) > Duration.zero) {
+      return Future.value();
+    }
     return (work.candidateWaiter ??= Completer<void>()).future;
   }
 
@@ -576,7 +579,9 @@ class AgentKibClient {
         _cooldowns.clear();
         work.recovery ??= _RouteRecovery();
         if (work.candidates == null) work.candidatesPending = true;
-      } else if (work.recovery == null && _access?.approved == true) {
+      } else if (_access?.approved == true &&
+          (work.recovery == null ||
+              notice.wakeRecovery && _routed!.candidate != null)) {
         work.verification ??= _RouteVerification(now);
       }
     }
@@ -602,17 +607,21 @@ class AgentKibClient {
     // Both lanes can proceed whenever their own slot and shared budget allow.
     final recovery = work.recovery;
     final recoveryPending =
-        recovery != null && recovery.pending && recovery.operation == null;
+        recovery != null &&
+        recovery.pending &&
+        recovery.operation == null &&
+        (!recovery.waitForHandoverSlot || _preparingStreams.isEmpty);
     if (recoveryPending &&
         recovery.scanOnStart &&
-        _recoveryWait(recovery) == Duration.zero) {
+        _handoverWait(recovery.waitForStreams) == Duration.zero) {
       if (work.candidates == null) work.candidatesPending = true;
       recovery.scanOnStart = false;
     }
     if (work.candidatesPending && work.candidates == null) {
-      final wait = _probeStartWait();
+      final wait = _handoverWait(work.candidatesWaitForStreams);
       if (!_canScanCandidates) {
         work.candidatesPending = false;
+        work.candidatesWaitForStreams = false;
         work.candidateWaiter?.complete();
         work.candidateWaiter = null;
       } else if (wait == Duration.zero) {
@@ -627,21 +636,13 @@ class AgentKibClient {
           // On a healthy route this is opportunistic discovery. Keep its
           // existing periodic cadence instead of adding another retry.
           work.candidatesPending = false;
+          work.candidatesWaitForStreams = false;
         }
       }
     }
 
-    if (recoveryPending) {
-      final wait = _recoveryWait(recovery);
-      if (wait == Duration.zero) {
-        _startRecovery(work, recovery);
-      } else {
-        consider(_routeTime + wait);
-      }
-    }
-
     final verification = work.verification;
-    if (recovery == null &&
+    if ((recovery == null || _routed!.candidate != null) &&
         verification != null &&
         verification.pending &&
         verification.operation == null &&
@@ -652,6 +653,15 @@ class AgentKibClient {
         _startVerification(work, verification);
       } else {
         consider(at);
+      }
+    }
+
+    if (recoveryPending) {
+      final wait = _handoverWait(recovery.waitForStreams);
+      if (wait == Duration.zero) {
+        _startRecovery(work, recovery);
+      } else {
+        consider(_routeTime + wait);
       }
     }
 
@@ -696,9 +706,9 @@ class AgentKibClient {
     }
   }
 
-  Duration _recoveryWait(_RouteRecovery recovery) {
+  Duration _handoverWait(bool waitForStreams) {
     final probes = _probeStartWait();
-    if (!recovery.waitForStreams) return probes;
+    if (!waitForStreams) return probes;
     // Handover can prepare a directory and a session stream together.
     final streams = _streamStartWait(
       count: min(2, _activeRouteWatchers().length),
@@ -728,6 +738,7 @@ class AgentKibClient {
   void _startRecovery(_RouteWork work, _RouteRecovery recovery) {
     recovery.pending = false;
     recovery.waitForStreams = false;
+    recovery.waitForHandoverSlot = false;
     work.refreshAt = null;
     final operation = _verifyPublicRecovery(work, recovery);
     recovery.operation = operation;
@@ -746,6 +757,7 @@ class AgentKibClient {
 
   void _startCandidates(_RouteWork work) {
     work.candidatesPending = false;
+    work.candidatesWaitForStreams = false;
     final operation = _probeCandidates(work);
     work.candidates = operation;
     work.candidateWaiter?.complete(operation);
@@ -767,8 +779,13 @@ class AgentKibClient {
   ) async {
     final read = ++_accessReads;
     final candidate = _routed!.candidate;
+    final version = _accessVersion;
     http.Client? probe;
-    bool current() => _ownsRouteWork(work) && read == _accessReads;
+    bool ownsVerification() =>
+        _ownsRouteWork(work) &&
+        identical(work.verification, verification) &&
+        version == _accessVersion;
+    bool current() => ownsVerification() && read == _accessReads;
     var deferredForBudget = false;
     try {
       probe = candidate == null
@@ -779,7 +796,10 @@ class AgentKibClient {
         probe,
         onBudgetWait: () {
           deferredForBudget = true;
-          if (current()) verification.pending = true;
+          // A newer read can supersede a response without settling work.
+          // Only a successful authorization or an actual owner change retires
+          // this verification's budget wait.
+          if (ownsVerification()) verification.pending = true;
         },
       );
       if (!current()) return;
@@ -860,7 +880,6 @@ class AgentKibClient {
     _RouteWork work,
     _RouteRecovery recovery,
   ) async {
-    final forceOld = recovery.forceOld;
     final version = _accessVersion;
     bool current() =>
         _ownsRouteWork(work) &&
@@ -903,29 +922,46 @@ class AgentKibClient {
         );
         return;
       }
-      if (!forceOld && _routed!.candidate == null) {
-        // An out-of-band check has verified the existing route again.
-        // Keep its stream and connection pool, refreshing only the grant.
-        await _receiveCookies(
-          result.response,
-          connection.endpoint(_routes['access']!),
-        );
+      Future<void> receiveCookies() => _receiveCookies(
+        result.response,
+        connection.endpoint(_routes['access']!),
+      );
+      Future<void>? cookies;
+      if (!recovery.forceOld && _routed!.candidate == null) {
+        cookies = receiveCookies();
+        await cookies;
         if (!current()) return;
-        await _applyAccess(next);
-        if (_foreground &&
-            work.epoch == _routeEpoch &&
-            _routeState == ConnectionRouteState.recovering) {
-          _publishRoute(ConnectionRouteState.public);
+        // The transport can fail while access or cookie persistence is in
+        // flight. Verify that reuse still satisfies the current recovery.
+        if (!recovery.forceOld) {
+          await _applyAccess(next);
+          if (_ownsRouteWork(work) &&
+              work.recovery?.forceOld != true &&
+              _routeState == ConnectionRouteState.recovering) {
+            _publishRoute(ConnectionRouteState.public);
+          }
+          await _requestCandidates();
+          return;
         }
-        await _requestCandidates();
-        return;
       }
       final sameGrant =
           previous?.bootId == next.bootId &&
           previous?.protocolVersion == next.protocolVersion &&
           sameJson(previous?.device?.json, next.device?.json);
-      final replacement =
-          next.approved && sameGrant && next.protocolVersion == _protocolVersion
+      final needsStreams =
+          next.approved &&
+          sameGrant &&
+          next.protocolVersion == _protocolVersion;
+      if (needsStreams && _preparingStreams.isNotEmpty) {
+        // The grant was checked, but another route holds the handover slot.
+        // Keep this replacement live until slot release, then recheck budget.
+        recovery.pending = true;
+        recovery.waitForHandoverSlot = true;
+        recovery.waitForStreams = true;
+        if (recovery.forceOld) _publishRoute(ConnectionRouteState.recovering);
+        return;
+      }
+      final replacement = needsStreams
           ? await _prepareHandoverStreams(
               probe,
               ConnectionRouteState.public,
@@ -940,21 +976,18 @@ class AgentKibClient {
       _probes.remove(probe);
       transferred = true;
       _installRoute(null, probe, replacement);
-      final cookies = _receiveCookies(
-        result.response,
-        connection.endpoint(_routes['access']!),
-      );
+      final savedCookies = cookies ?? receiveCookies();
       final applied = _applyAccess(next);
       if (work.epoch + 1 == _routeEpoch && !_closed && _foreground) {
         _publishRoute(ConnectionRouteState.public);
         _restartStreams();
         unawaited(_requestCandidates());
       }
-      await Future.wait([cookies, applied]);
+      await Future.wait([savedCookies, applied]);
     } catch (error) {
       if (current() && !deferredForBudget && !_isBudgetWait(error)) {
         // Keep the old pool so an extant stream or response can still finish.
-        if (forceOld) _publishRoute(ConnectionRouteState.recovering);
+        if (recovery.forceOld) _publishRoute(ConnectionRouteState.recovering);
         _publishRouteFailure(
           ConnectionRouteState.public,
           ConnectionRouteFailureStage.recovery,
@@ -1160,6 +1193,7 @@ class AgentKibClient {
       recovery.pending = true;
       recovery.waitForStreams |= streams;
       work.candidatesPending |= candidates;
+      work.candidatesWaitForStreams |= candidates && streams;
       _wakeRouteWork();
     }
   }
@@ -1201,7 +1235,11 @@ class AgentKibClient {
             if (watcher.stopped) return;
             refused = true;
             if (current() && _isBudgetWait(error)) {
-              _recordRecoveryBudgetWait(_currentRouteWork(), streams: true);
+              _recordRecoveryBudgetWait(
+                _currentRouteWork(),
+                candidates: route == ConnectionRouteState.lan,
+                streams: true,
+              );
             }
           }
         }),
@@ -1224,6 +1262,7 @@ class AgentKibClient {
           }
         }
         if (!reservation.isCompleted) reservation.complete();
+        _wakeRouteWork();
       }
 
       // Let the caller install an accepted response before waking a waiter.
@@ -2573,16 +2612,15 @@ class AgentKibClient {
     if (response.statusCode == 429) {
       if (reportRateLimit) {
         _noteHostBackoff(response.headers['retry-after'], streamSlots: false);
-        // An ordinary read issued on this route can be refused while its
-        // replacement is being verified. Carry only that existing recovery.
+        // An ordinary read already issued on the recovering route can be
+        // refused even after its first replacement probe has failed.
         if (_routeWork case final work?
             when wakesRouteRecovery &&
                 generation == _identityGeneration &&
                 routeEpoch == _routeEpoch &&
                 (accessRead == null || accessRead == _accessReads) &&
-                _ownsRouteWork(work) &&
-                work.recovery != null) {
-          work.recovery!.pending = true;
+                _ownsRouteWork(work)) {
+          _recordRecoveryBudgetWait(work);
         }
       }
       final code = await _refusalCode(response);
@@ -5672,7 +5710,7 @@ class _RouteWork {
   Duration? refreshAt;
   _RouteVerification? verification;
   _RouteRecovery? recovery;
-  bool candidatesPending = false;
+  bool candidatesPending = false, candidatesWaitForStreams = false;
   Future<void>? candidates;
   Completer<void>? candidateWaiter;
 }
@@ -5690,6 +5728,7 @@ class _RouteRecovery {
 
   bool forceOld;
   bool pending = true, scanOnStart = true, waitForStreams = false;
+  bool waitForHandoverSlot = false;
   Future<void>? operation;
 }
 
