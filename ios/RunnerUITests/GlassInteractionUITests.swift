@@ -78,6 +78,7 @@ final class GlassInteractionUITests: XCTestCase {
       expectText("Layer 1 alerts: 1")
       tap("Popover 1")
       tap("Choose popover 1")
+      XCTAssertTrue(button("Choose popover 1").waitForNonExistence(timeout: AppPageWait.transition))
       expectText("Layer 1 popovers: 1")
       tap("Open layer 2")
       expectText("Layer 2")
@@ -86,6 +87,7 @@ final class GlassInteractionUITests: XCTestCase {
       expectText("Layer 2 alerts: 1")
       tap("Popover 2")
       tap("Choose popover 2")
+      XCTAssertTrue(button("Choose popover 2").waitForNonExistence(timeout: AppPageWait.transition))
       expectText("Layer 2 popovers: 1")
       tap("Close layer 2")
       expectText("Draft 1: Layer one draft")
@@ -153,8 +155,21 @@ final class GlassInteractionUITests: XCTestCase {
     let opener = button("Open action sheet")
     reveal(opener)
     pressSheetControl(opener)
-    requireHittable(button("Cancel action"))
-    requireHittable(button("Delete sample"))
+    waitForActionSheetControl("Cancel action")
+    waitForActionSheetControl("Delete sample")
+  }
+
+  private func waitForActionSheetControl(_ label: String) {
+    let item = button(label)
+    let ready = app.waitForPageState(
+      "The action sheet control must become visible and hittable: \(label)",
+      timeout: AppPageWait.transition
+    ) { [self] in
+      item.exists && item.isEnabled && item.isHittable &&
+        visibleAppFrame().contains(item.frame.insetBy(dx: 1, dy: 1))
+    }
+    XCTAssertTrue(ready)
+    waitForStableFrame(item)
   }
 
   private func pressSheetControl(_ item: XCUIElement) {
@@ -166,9 +181,15 @@ final class GlassInteractionUITests: XCTestCase {
   }
 
   private func expectSheetDismissed(_ result: String) {
-    XCTAssertTrue(button("Cancel action").waitForNonExistence(timeout: 10))
-    XCTAssertFalse(button("Delete sample").exists)
-    expectText("Confirmation: \(result)")
+    let page = app.waitForPageSnapshot(
+      "The action sheet must settle with its result and both actions removed",
+      timeout: AppPageWait.transition
+    ) { page in
+      page.textLine("Confirmation: \(result)") != nil &&
+        page.button("Cancel action") == nil &&
+        page.button("Delete sample") == nil
+    }
+    XCTAssertNotNil(page)
   }
 
   func testNativeCompactAndInlineDateRoundTrip() throws {

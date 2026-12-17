@@ -380,7 +380,7 @@ void main() {
         }
         await tester.enterText(find.byType(TextField), '/compact');
         await tester.pump();
-        await tester.longPress(find.byTooltip('Send'));
+        await tester.longPress(find.byKey(const ValueKey('composer-send')));
         for (var i = 0; i < 6; i++) {
           await tester.pump(const Duration(milliseconds: 100));
         }

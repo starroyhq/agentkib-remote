@@ -336,6 +336,17 @@ void main() {
     expect(resolved.action, ReasonActionKind.none);
   });
 
+  test('host-queue-pending requires user action before retry', () {
+    final resolved = resolveReasonCode(
+      const ApiException('host-queue-pending', statusCode: 409),
+      const Locale('zh'),
+    );
+
+    expect(resolved.code, 'host-queue-pending');
+    expect(resolved.retry, ReasonRetryClass.afterUserAction);
+    expect(resolved.action, ReasonActionKind.none);
+  });
+
   test('worker-restart-not-ready requires a refresh before retry', () {
     final resolved = resolveReasonCode(
       const ApiException('worker-restart-not-ready', statusCode: 409),

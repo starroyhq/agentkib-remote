@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:agentkib_client/agentkib_client.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart';
 import 'package:go_router/go_router.dart';
@@ -85,6 +86,7 @@ class ConversationControls extends ChangeNotifier {
   ConversationControls(this.c) {
     _observedQueueReadKey = _queueReadKey;
     _observedLiveRevision = c.live?.revision;
+    _syncQueuePauseGeneration();
     c.addListener(_changed);
   }
 
@@ -97,7 +99,12 @@ class ConversationControls extends ChangeNotifier {
   bool reconcilingManaged = false;
   bool resumingQueue = false;
   bool staleAction = false;
+  String? _resumeScope;
   bool _hadScheduleReconcile = false;
+  int _queuePauseGeneration = 0;
+  SessionQueue? _observedPendingSnapshot;
+  bool _queuePauseObserved = false;
+  int? _observedScheduleRevision;
   int _epoch = 0;
   late (int, int?, String?) _observedQueueReadKey;
   int? _observedLiveRevision;
@@ -192,6 +199,8 @@ class ConversationControls extends ChangeNotifier {
     if (capabilities == null) return false;
     final actions = capabilities.queueActions;
     if (actions != null) return actions.contains(action);
+    // Only legacy hosts may offer resume through the feature flag alone.
+    if (action == 'resume' && capabilities.stopPausesQueue) return false;
     return capabilities.features.containsKey('queue-$action') ||
         c.session.agent == 'codex' && {'list', 'start'}.contains(action);
   }
@@ -321,9 +330,159 @@ class ConversationControls extends ChangeNotifier {
   bool get terminalClaude => isTerminalClaudeSession(c);
   bool get terminalHandoverReady => isTerminalHandoverReady(c);
 
+  /// Whether the host advertises that a person-initiated stop also pauses this
+  /// session's host-managed queue (`features["stop-pauses-queue"]`).
+  /// Compatibility: Older hosts omit the stop-pauses-queue feature.
+  bool get stopPausesQueue => _queueCapabilities?.stopPausesQueue == true;
+
   /// Latest queue schedule projection from live state or capabilities.
   SessionSchedule? get schedule =>
       resolveSessionSchedule(c.live, _queueCapabilities);
+
+  String get _scheduleScope =>
+      '${c.host.access?.bootId ?? ''}|${c.host.access?.device?.id ?? ''}|'
+      '${c.session.id}|${schedule?.revision ?? ''}|${isQueuePaused ? 1 : 0}|'
+      '${pausedQueueReason ?? ''}';
+
+  /// Whether the last explicit `queue-resume` attempt for the current paused
+  /// schedule/queue scope failed with a definite (non-unknown) error.
+  bool get resumeQueueFailed =>
+      !resumingQueue && _resumeScope != null && _resumeScope == _scheduleScope;
+
+  /// Strictly monotonic, never-reused sequence number for the active paused
+  /// queue batch across both scheduled and unscheduled (legacy) projections.
+  ///
+  /// Advances synchronously before any frame repaints whenever a verified
+  /// snapshot confirms the pause ended, a new turn or schedule revision
+  /// supersedes it, or the visible pending queue substantively changes (order,
+  /// identity, text, attachments, completeness, or pagination cursor), while
+  /// remaining stable across equivalent same-batch rereads.
+  int get queuePauseGeneration => _queuePauseGeneration;
+
+  void _syncQueuePauseGeneration() {
+    var advanced = false;
+    void advanceOnce() {
+      if (!advanced) {
+        _queuePauseGeneration++;
+        advanced = true;
+      }
+    }
+
+    final currentQueue = c.valid ? queue : null;
+    final observedQueue = _observedPendingSnapshot;
+    if (currentQueue == null) {
+      if (observedQueue != null) {
+        _observedPendingSnapshot = null;
+        advanceOnce();
+      }
+    } else if (observedQueue == null) {
+      if (_observedScheduleRevision != null && schedule == null) {
+        advanceOnce();
+      }
+      _observedPendingSnapshot = currentQueue;
+    } else if (!identical(observedQueue, currentQueue)) {
+      if (!_sameObservedPendingContent(observedQueue, currentQueue)) {
+        advanceOnce();
+      }
+      _observedPendingSnapshot = currentQueue;
+    }
+
+    if (!c.valid ||
+        queuePauseEnded ||
+        c.live?.status == 'running' ||
+        c.live?.turnId != null) {
+      if (_queuePauseObserved) {
+        _queuePauseObserved = false;
+        _observedScheduleRevision = null;
+        advanceOnce();
+      }
+      return;
+    }
+    if (isQueuePaused) {
+      final rev = schedule?.revision;
+      if (_queuePauseObserved &&
+          _observedScheduleRevision != null &&
+          rev != null &&
+          rev != _observedScheduleRevision) {
+        advanceOnce();
+      }
+      _queuePauseObserved = true;
+      if (rev != null) {
+        _observedScheduleRevision = rev;
+      }
+    }
+  }
+
+  /// Only a verified snapshot can retire a pause. Temporary loss of actions
+  /// (refresh, takeover or reconciliation) does not establish that it ended.
+  bool get queuePauseEnded {
+    if (schedule?.paused == false) return true;
+    final pending = hasPendingQueue;
+    if (pending == null) return false;
+    final paused = schedule?.paused ?? (queue!.paused || queue!.requiresResume);
+    return !paused ||
+        (!pending && pausedQueueReason != 'scheduled-input-unconfirmed');
+  }
+
+  /// Whether the session's queue is currently paused (excluding released,
+  /// reconciliation-blocked, or takeover-unconfirmed states).
+  bool get isQueuePaused {
+    final s = schedule;
+    final live = c.live;
+    final q = queue;
+    final liveClearedSchedule =
+        live != null &&
+        live.json.containsKey('schedule') &&
+        live.json['schedule'] == null;
+    final paused = s != null
+        ? s.paused
+        : (q != null &&
+              (q.paused || q.requiresResume) &&
+              (!liveClearedSchedule || queueFresh));
+    if (!paused) return false;
+    if (s?.requiresReconcile == true) return false;
+    if (s?.reason == 'released' || live?.status == 'released') return false;
+    if (live?.leaseReason == 'takeover-unconfirmed') return false;
+    return true;
+  }
+
+  /// Pause reason from the schedule or latest queue snapshot, if any.
+  String? get pausedQueueReason => schedule?.reason ?? queue?.reason;
+
+  /// Whether the queue is paused waiting on an armed automatic quota
+  /// continuation (`usage-limit` with `continueAt != null`).
+  bool get isScheduledQuotaContinuation =>
+      pausedQueueReason == 'usage-limit' &&
+      c.live?.usageLimit?.continueAt != null;
+
+  /// Visual paused styling for [QueueDock]: active whenever the queue is
+  /// paused (including armed `continueAt` quota wait).
+  bool get isQueuePausedVisual => isQueuePaused;
+
+  /// Whether this device currently holds approved advanced-control access for
+  /// queue resumption (independent of in-flight `resumingQueue`).
+  bool get hasQueueResumeAccess =>
+      c.valid &&
+      c.host.access?.approved == true &&
+      c.host.access?.device?.advancedControl == true &&
+      c.host.access?.experimentalEnabled == true;
+
+  /// Single source of truth shared by [QueueDock], [ChatComposer], and Slot B
+  /// deduplication for whether this session's paused queue is currently
+  /// manually resumable by this device.
+  ///
+  /// Intentionally independent of draft content and active turn state so
+  /// composer recovery ownership never flickers while typing or sending.
+  bool get isQueueResumable {
+    if (!isQueuePaused || isScheduledQuotaContinuation) return false;
+    if (!hasQueueResumeAccess) return false;
+    final reason = pausedQueueReason;
+    final hasPending = hasPendingQueue;
+    if (hasPending != true && reason != 'scheduled-input-unconfirmed') {
+      return false;
+    }
+    return canResumeSchedule;
+  }
 
   /// Whether this device may dispatch `managedAction('reconcile')` now.
   /// Requires a matching session capability snapshot (D6 §2.4): missing,
@@ -354,11 +513,10 @@ class ConversationControls extends ChangeNotifier {
   /// Whether this device may dispatch `queue-resume` against the current
   /// [LiveState.revision] for a paused schedule.
   bool get canResumeSchedule {
-    if (resumingQueue || schedule?.requiresReconcile == true) return false;
-    final capabilities = _queueCapabilities;
-    if (capabilities?.queueActions != null && !queueOffers('resume')) {
+    if (resumingQueue || !isQueuePaused || isScheduledQuotaContinuation) {
       return false;
     }
+    if (!queueOffers('resume')) return false;
     return advancedActionAvailable(
       c,
       'queue-resume',
@@ -375,6 +533,7 @@ class ConversationControls extends ChangeNotifier {
       loading = false;
       reconcilingManaged = false;
       resumingQueue = false;
+      _resumeScope = null;
       inspection = null;
       managedReconciled = null;
       _hadScheduleReconcile = false;
@@ -407,6 +566,7 @@ class ConversationControls extends ChangeNotifier {
     } else if (revisionChanged || !queueHasVisibleItems) {
       _scheduleQuietQueueRead();
     }
+    _syncQueuePauseGeneration();
     notifyListeners();
   }
 
@@ -477,6 +637,10 @@ class ConversationControls extends ChangeNotifier {
     } finally {
       if (!_disposed && current == _epoch) {
         loading = false;
+        // A later pause can reuse the same reason without a schedule revision.
+        // Retire even an in-flight attempt so a late failure cannot revive it.
+        if (_resumeScope != null && queuePauseEnded) _resumeScope = null;
+        _syncQueuePauseGeneration();
         _scheduleQuietQueueRead();
         _notify();
       }
@@ -551,13 +715,94 @@ class ConversationControls extends ChangeNotifier {
     SessionQueue snapshot,
     String action, {
     JsonMap parameters = const {},
+    int? expectedPauseGeneration,
   }) async {
+    if (expectedPauseGeneration != null &&
+        expectedPauseGeneration != _queuePauseGeneration) {
+      return;
+    }
     if (!identical(snapshot, queue) || !queueFresh) {
       _showStaleQueue(context);
       return;
     }
     await run(context, action, parameters: parameters, revision: queueRevision);
   }
+
+  /// Resumes a paused legacy queue (older host without `schedule`) from a
+  /// button built against [snapshot]. Accepts an equivalent same-batch reread
+  /// that completed before repaint, while rejecting batch switches, pending
+  /// item changes, stale reads, or lost eligibility.
+  Future<void> resumeLegacyQueue(
+    BuildContext context,
+    SessionQueue snapshot, {
+    required String expectedSessionId,
+    required int expectedGeneration,
+  }) async {
+    if (_disposed ||
+        !c.valid ||
+        c.session.id != expectedSessionId ||
+        stopPausesQueue ||
+        expectedGeneration != _queuePauseGeneration) {
+      return;
+    }
+    final current = queue;
+    final currentRevision = queueRevision;
+    if (current == null ||
+        !queueFresh ||
+        currentRevision == null ||
+        !(current.paused || current.requiresResume) ||
+        !current.items.any(pendingItem)) {
+      _showStaleQueue(context);
+      return;
+    }
+    if (!identical(snapshot, current) &&
+        !_samePendingQueueSnapshot(snapshot, current)) {
+      _showStaleQueue(context);
+      return;
+    }
+    final activeSchedule = schedule;
+    if (activeSchedule != null) {
+      if (!activeSchedule.paused || !canResumeSchedule) {
+        _showStaleQueue(context);
+        return;
+      }
+      await resumeSchedule(context, expectedPauseGeneration: expectedGeneration);
+      return;
+    }
+    if (!allowed('queue-resume', revision: currentRevision)) {
+      _showStaleQueue(context);
+      return;
+    }
+    await run(context, 'queue-resume', revision: currentRevision);
+  }
+
+  bool _sameObservedPendingContent(SessionQueue a, SessionQueue b) {
+    if (a.sessionId != b.sessionId ||
+        a.paused != b.paused ||
+        a.requiresResume != b.requiresResume ||
+        a.reason != b.reason ||
+        a.json['complete'] != b.json['complete'] ||
+        a.json['nextCursor'] != b.json['nextCursor']) {
+      return false;
+    }
+    final pendingA = a.items.where(pendingItem).toList();
+    final pendingB = b.items.where(pendingItem).toList();
+    if (pendingA.length != pendingB.length) return false;
+    for (var i = 0; i < pendingA.length; i++) {
+      final x = pendingA[i], y = pendingB[i];
+      if (x.id != y.id ||
+          x.status != y.status ||
+          x.text != y.text ||
+          x.hasAttachments != y.hasAttachments ||
+          !listEquals(x.attachmentIds, y.attachmentIds)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  bool _samePendingQueueSnapshot(SessionQueue a, SessionQueue b) =>
+      _sameObservedPendingContent(a, b) && a.items.any(pendingItem);
 
   void clearStaleAction() {
     if (!staleAction) return;
@@ -682,38 +927,76 @@ class ConversationControls extends ChangeNotifier {
 
   /// Resumes a paused queue schedule using [LiveState.revision] (never
   /// [SessionSchedule.revision]). Unknown control outcomes are never replayed.
-  Future<ControlResult?> resumeSchedule(BuildContext context) async {
+  Future<ControlResult?> resumeSchedule(
+    BuildContext context, {
+    int? expectedPauseGeneration,
+  }) async {
     final revision = c.live?.revision;
-    if (!canResumeSchedule || revision == null) return null;
+    final inline = stopPausesQueue;
+    if (revision == null || !(inline ? isQueueResumable : canResumeSchedule)) {
+      return null;
+    }
+    if (expectedPauseGeneration != null &&
+        expectedPauseGeneration != _queuePauseGeneration) {
+      return null;
+    }
+    // If a compatibility host lost its schedule projection before repaint,
+    // require a fresh paused pending queue before dispatching from an older
+    // schedule-backed button closure.
+    if (!inline && schedule == null) {
+      final current = queue;
+      if (current == null ||
+          !queueFresh ||
+          queueRevision != revision ||
+          !(current.paused || current.requiresResume) ||
+          !current.items.any(pendingItem)) {
+        return null;
+      }
+    }
+    _resumeScope = _scheduleScope;
     resumingQueue = true;
     _notify();
+    var definiteFailure = false;
     try {
       final result = await perform(
         context,
-        () => c.run((ctx) {
-          if (ctx.expectedRevision != revision) {
-            throw const ApiException(
-              'stale_revision',
-              controlOutcome: 'not-dispatched',
+        () => c.run(
+          (ctx) {
+            if (ctx.expectedRevision != revision) {
+              throw const ApiException(
+                'stale_revision',
+                controlOutcome: 'not-dispatched',
+              );
+            }
+            return c.client.sessionAction(
+              'queue-resume',
+              ctx,
+              agent: c.session.agent,
             );
-          }
-          return c.client.sessionAction(
-            'queue-resume',
-            ctx,
-            agent: c.session.agent,
-          );
-        }),
-        errorMessage: (e) => e is ApiException && e.outcomeUnknown
-            ? null
-            : context.strings.errorText(e),
+          },
+          recordError: (e) => !inline || e is ApiException && e.outcomeUnknown,
+        ),
+        errorMessage: (e) {
+          if (e is ApiException && e.outcomeUnknown) return null;
+          definiteFailure = true;
+          // Under P31 (stop-pauses-queue), Slot B renders the concise
+          // "Resume failed" status instead of a blocking modal alert.
+          return inline ? null : context.strings.errorText(e);
+        },
       );
-      if (!context.mounted || _disposed || !c.valid || result == null) {
+      if (!context.mounted || _disposed || !c.valid) {
         return null;
+      }
+      if (result == null) return null;
+      if (!result.accepted) {
+        definiteFailure = true;
+        return result;
       }
       await load();
       return result;
     } finally {
       if (!_disposed) {
+        if (!definiteFailure) _resumeScope = null;
         resumingQueue = false;
         _notify();
       }

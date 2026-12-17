@@ -4324,7 +4324,8 @@ class AgentKibClient {
       }
     }
     if (agent == 'codex' &&
-        ({'queue-pause', 'queue-resume'}.contains(action) ||
+        ({'queue-pause', 'queue-resume'}.contains(action) &&
+                _live[context.sessionId]?.executionMode != 'codex-managed' ||
             parameters.containsKey('effort') && parameters['effort'] == null)) {
       throw ApiException(
         _errors['operationUnavailable']!,

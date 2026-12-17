@@ -191,6 +191,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
   /// The person pressed stop, or send, and the request is under way. Other
   /// requests, such as an approval, leave the button without progress.
   bool _stopping = false, _sending = false;
+  bool _awaitingPostStopSettlement = false;
+  int _stopGuardResetCount = 0;
 
   @override
   void initState() {
@@ -877,6 +879,7 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     _itemCount = controller.items.length;
     _stream = controller.visibleStreamText;
     _content = {for (final item in controller.items) item.id: item.content};
+    _checkPostStopSettlement();
     setState(() {});
     if (newContent &&
         _nearBottom &&
@@ -1692,7 +1695,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                 readOnly: readOnly,
                 hasActiveRequests: requests != null,
               );
-        final composerSlot = writerRestart || outcomeSlot != null
+        final composerReplaced = readOnly || writerRestart;
+        final composerSlot = outcomeSlot != null
             ? null
             : resolveComposerStatusSlot(
                 strings: s,
@@ -1700,8 +1704,15 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                 controls: controls,
                 orchestration: orchestration,
                 hasActiveRequestCard: requests != null,
-                onResumeSchedule: () =>
-                    unawaited(controls.resumeSchedule(context)),
+                composerReplaced: composerReplaced,
+                writerRestart: writerRestart,
+                locale: Localizations.localeOf(context),
+                onResumeSchedule: (expectedPauseGeneration) => unawaited(
+                  controls.resumeSchedule(
+                    context,
+                    expectedPauseGeneration: expectedPauseGeneration,
+                  ),
+                ),
                 onTakeOver: () => unawaited(controls.handoverTerminal(context)),
                 onEndProcess: (revision) => unawaited(
                   perform(
@@ -1717,7 +1728,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
                   controls.run(context, 'fork', revision: revision),
                 ),
               );
-        final scheduleResumeInline = controls.queueHasVisibleItems
+        final scheduleResumeInline =
+            !controls.stopPausesQueue && controls.queueHasVisibleItems
             ? composerSlot?.queueResumeAction
             : null;
         final activeSlotB =
@@ -2367,14 +2379,42 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     );
   }
 
+  // An HTTP snapshot can still send during the initial stream grace period.
+  bool get _composerWaitingForConnection =>
+      _connectionStatus != null ||
+      _reconnecting ||
+      controller.client.routeState == ConnectionRouteState.recovering;
+
+  bool? get _turnRunning {
+    final live = controller.live;
+    if (live == null) return null;
+    return live.status != 'idle' ||
+        live.activity == 'compacting' ||
+        live.cancelling ||
+        live.externalTurn?.running == true;
+  }
+
+  bool get _composerAllowsResume =>
+      controls.stopPausesQueue &&
+      !_composerWaitingForConnection &&
+      _turnRunning == false &&
+      !_hasDraftContent &&
+      controller.draftUploads.isEmpty;
+
+  void _resumeFromComposer({int? expectedPauseGeneration}) {
+    // The pointer can be released after a live update but before repaint.
+    if (!_composerAllowsResume || controller.canStop) return;
+    unawaited(
+      controls.resumeSchedule(
+        context,
+        expectedPauseGeneration: expectedPauseGeneration,
+      ),
+    );
+  }
+
   Widget _composer(BuildContext context) {
     final s = context.strings;
-    // An HTTP snapshot can still send during the initial stream grace period.
-    // A recovering route or a visible connection status disables host actions.
-    final waitingForConnection =
-        _connectionStatus != null ||
-        _reconnecting ||
-        controller.client.routeState == ConnectionRouteState.recovering;
+    final waitingForConnection = _composerWaitingForConnection;
     final enabled =
         controller.valid &&
         (waitingForConnection || !controller.acting || controller.sendingDraft);
@@ -2394,21 +2434,28 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     // An unsendable draft still allows the current turn to be stopped.
     // A send or stop under way shows progress on its own button.
     final live = controller.live;
-    final running =
-        live != null &&
-        (live.status != 'idle' ||
-            live.activity == 'compacting' ||
-            live.cancelling ||
-            live.externalTurn?.running == true);
+    final running = _turnRunning == true;
     final stopBusy = controller.acting && _stopping || live?.cancelling == true;
     final sendBusy =
         controller.acting && _sending && !controller.sendingDraft && !stopBusy;
+    final resumeBusy =
+        controls.stopPausesQueue &&
+        controls.resumingQueue &&
+        !stopBusy &&
+        !sendBusy;
     final showStop =
         !sendBusy &&
+        !resumeBusy &&
         (stopBusy ||
             !sendable &&
                 (!waitingForConnection && controller.canStop ||
                     running && !_hasDraftContent));
+    final showResume =
+        _composerAllowsResume &&
+        !showStop &&
+        !sendBusy &&
+        (resumeBusy || controls.isQueueResumable);
+    final pauseGeneration = controls.queuePauseGeneration;
     final plan = _plan;
     final model = composerModelDisplay(
       controller.effectiveSettings,
@@ -2421,6 +2468,8 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         settingsOptions?.permissionModes.isNotEmpty == true;
     final composerWidget = ChatComposer(
       key: const ValueKey('conversation-composer-body'),
+      sessionKey: controller.session.id,
+      stopGuardResetCount: _stopGuardResetCount,
       onExpandedChanged: _composerExpansionChanged,
       planOn: plan.on,
       onPlanOff: !waitingForConnection && plan.available
@@ -2532,11 +2581,28 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
           : null,
       showStop: showStop,
       onStop: !waitingForConnection && controller.canStop ? _stop : null,
+      showResume: showResume,
+      onResume: showResume && controls.isQueueResumable
+          ? () => _resumeFromComposer(expectedPauseGeneration: pauseGeneration)
+          : null,
+      displayedResumeGeneration: showResume ? pauseGeneration : null,
+      resumeGeneration: () => controls.queuePauseGeneration,
+      sendLabel: _composerSendLabel(
+        s,
+        sendable: sendable,
+        sendWhileRunning: ref.watch(
+          preferencesProvider.select((p) => p.sendWhileRunning),
+        ),
+      ),
       onSend: sendable ? (anchor) => _sendingWhile(_sendPressed(anchor)) : null,
       onSendLongPress: sendable
           ? (anchor) => _sendingWhile(_sendLongPressed(anchor))
           : null,
-      busy: showStop ? stopBusy : sendBusy,
+      busy: showStop
+          ? stopBusy
+          : showResume
+          ? resumeBusy
+          : sendBusy,
     );
 
     // `/` 命令菜单浮在输入框正上方，被拒说明留在下方；仅对可输入的托管会话出现。
@@ -2642,6 +2708,27 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     }
   }
 
+  /// The direct alternative action performed when tapping the primary `↑`
+  /// button while direct send is unavailable, or `null` when tapping falls back
+  /// to the draft actions menu ([_sendOptions]).
+  String? _primaryRunningDraftAction(String sendWhileRunning) {
+    final preferred = sendWhileRunning == 'steer' ? 'steer' : 'queue-add';
+    return _draftReady(preferred) ? preferred : null;
+  }
+
+  String? _composerSendLabel(
+    AppLocalizations s, {
+    required bool sendable,
+    required String sendWhileRunning,
+  }) {
+    if (!sendable || controller.canSend) return null;
+    return switch (_primaryRunningDraftAction(sendWhileRunning)) {
+      'steer' => s.composerSteerAction,
+      'queue-add' => s.composerQueueAction,
+      _ => s.draftActions,
+    };
+  }
+
   /// Sends now, or, while the agent is running, does what the person chose
   /// in preferences: queue the message for after the turn, or insert it into
   /// the current turn. When that cannot be done now, offers both.
@@ -2650,16 +2737,16 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     // admission path is only for ordinary messages.
     if (controller.canSend && _dispatchSlashCommand(anchor)) return;
     if (controller.canSend) return _send();
-    final preferred = ref.read(preferencesProvider).sendWhileRunning == 'steer'
-        ? 'steer'
-        : 'queue-add';
-    if (_draftReady(preferred)) {
+    final action = _primaryRunningDraftAction(
+      ref.read(preferencesProvider).sendWhileRunning,
+    );
+    if (action != null) {
       _draftMenuSnapshot = (
         controller.host.generation,
         controller.live?.revision,
         controller.live?.turnId,
       );
-      return _submitAlternative(preferred);
+      return _submitAlternative(action);
     }
     return _sendOptions(anchor);
   }
@@ -2675,16 +2762,50 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     }
   }
 
+  void _checkPostStopSettlement() {
+    if (!_awaitingPostStopSettlement ||
+        _stopping ||
+        controller.acting ||
+        controls.loading) {
+      return;
+    }
+    if (_turnRunning == false && controls.queuePauseEnded) {
+      _awaitingPostStopSettlement = false;
+      _stopGuardResetCount++;
+    }
+  }
+
   /// Stops the run. The button shows progress until the request ends.
   Future<void> _stop() async {
-    setState(() => _stopping = true);
+    setState(() {
+      _stopping = true;
+      _awaitingPostStopSettlement = true;
+    });
+    var resetGuard = false;
     try {
-      await _performControl(
-        context,
-        () => controller.run(controller.client.stop),
-      );
+      final result = await _performControl(context, () async {
+        try {
+          return await controller.run(controller.client.stop);
+        } on ApiException catch (error) {
+          if (!error.outcomeUnknown) resetGuard = true;
+          rethrow;
+        }
+      });
+      if (result != null && !result.accepted) {
+        resetGuard = true;
+      }
     } finally {
-      if (mounted) setState(() => _stopping = false);
+      if (mounted) {
+        setState(() {
+          _stopping = false;
+          if (resetGuard) {
+            _awaitingPostStopSettlement = false;
+            _stopGuardResetCount++;
+          } else {
+            _checkPostStopSettlement();
+          }
+        });
+      }
     }
   }
 

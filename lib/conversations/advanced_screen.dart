@@ -151,6 +151,7 @@ bool advancedActionAvailable(
   }
   if (action == 'steer' && controller.live?.turnId == null) return false;
   if (controller.session.agent == 'codex' &&
+      controller.capabilities?.executionMode != 'codex-managed' &&
       {'queue-pause', 'queue-resume'}.contains(action)) {
     return false;
   }

@@ -475,3 +475,149 @@ ThemeData buildHighContrastAppTheme(Brightness brightness) {
     ],
   );
 }
+
+/// Solid, WCAG-verified amber and neutral palette for the inline queue card
+/// (`QueueDock`) across light, dark, and high-contrast themes.
+@immutable
+class InlineQueuePalette {
+  const InlineQueuePalette({
+    required this.border,
+    required this.borderWidth,
+    required this.pausedBar,
+    required this.pausedBarWidth,
+    required this.divider,
+    required this.indexBg,
+    required this.indexFg,
+    this.indexBorder,
+  });
+
+  final Color border;
+  final double borderWidth;
+  final Color pausedBar;
+  final double pausedBarWidth;
+  final Color divider;
+  final Color indexBg;
+  final Color indexFg;
+  final Border? indexBorder;
+
+  static InlineQueuePalette resolve(
+    BuildContext context, {
+    required bool paused,
+  }) {
+    final colors = AppColors.of(context);
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final highContrast = MediaQuery.highContrastOf(context);
+    if (!paused) {
+      return InlineQueuePalette(
+        border: highContrast ? colors.textPrimary : colors.separator,
+        borderWidth: highContrast ? 1.25 : 1.0,
+        pausedBar: colors.waiting.main,
+        pausedBarWidth: 3.0,
+        divider: colors.separator,
+        indexBg: dark ? const Color(0xFF232834) : const Color(0xFFF1F5F9),
+        indexFg: dark ? const Color(0xFF94A3B8) : const Color(0xFF637189),
+      );
+    }
+    final hcBorder = dark ? const Color(0xFFFBBF24) : const Color(0xFFB45309);
+    final hcText = dark ? const Color(0xFFFDE68A) : const Color(0xFF78350F);
+    return InlineQueuePalette(
+      border: highContrast
+          ? hcBorder
+          : (dark
+                ? const Color(0xFFF59E0B).withValues(alpha: 0.40)
+                : const Color(0xFFD97706).withValues(alpha: 0.45)),
+      borderWidth: highContrast ? 1.5 : 1.0,
+      pausedBar: highContrast
+          ? hcBorder
+          : (dark ? const Color(0xFFF59E0B) : const Color(0xFFD97706)),
+      pausedBarWidth: highContrast ? 4.0 : 3.0,
+      divider: dark ? const Color(0xFF47351C) : const Color(0xFFF0DFC0),
+      indexBg: dark ? const Color(0xFF3D2E16) : const Color(0xFFFEF3C7),
+      indexFg: highContrast
+          ? hcText
+          : (dark ? const Color(0xFFFCD34D) : const Color(0xFF92400E)),
+      indexBorder: highContrast ? Border.all(color: hcText, width: 1) : null,
+    );
+  }
+}
+
+/// Solid, WCAG-verified amber palette for the composer primary resume button
+/// (`▶`) in ready and 800ms cooling-guard states.
+@immutable
+class ComposerResumePalette {
+  const ComposerResumePalette({
+    required this.fill,
+    required this.foreground,
+    required this.borderSide,
+    required this.ring,
+  });
+
+  final Color fill;
+  final Color foreground;
+  final BorderSide borderSide;
+  final Color ring;
+
+  static ComposerResumePalette resolve(
+    BuildContext context, {
+    required bool cooling,
+  }) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final highContrast = MediaQuery.highContrastOf(context);
+    final fill = cooling
+        ? (dark ? const Color(0xFF3D2E16) : const Color(0xFFFEF3C7))
+        : highContrast
+        ? (dark ? const Color(0xFFFCD34D) : const Color(0xFF92400E))
+        : (dark ? const Color(0xFFF59E0B) : const Color(0xFFB45309));
+    final fg = cooling
+        ? (dark ? const Color(0xFFF59E0B) : const Color(0xFFB45309))
+        : highContrast
+        ? (dark ? const Color(0xFF0B0B0C) : const Color(0xFFFFFFFF))
+        : (dark ? const Color(0xFF141008) : const Color(0xFFFFFFFF));
+    final borderSide = highContrast
+        ? BorderSide(
+            color: dark ? const Color(0xFFF59E0B) : const Color(0xFF78350F),
+            width: 1.5,
+          )
+        : BorderSide.none;
+    final ring = dark ? const Color(0xFFF59E0B) : const Color(0xFFD97706);
+    return ComposerResumePalette(
+      fill: fill,
+      foreground: fg,
+      borderSide: borderSide,
+      ring: ring,
+    );
+  }
+}
+
+/// Solid amber palette for Slot B status bars and pause reason hints.
+@immutable
+class AmberStatusSlotPalette {
+  const AmberStatusSlotPalette({
+    required this.bg,
+    required this.border,
+    required this.fg,
+    required this.pillBg,
+  });
+
+  final Color bg;
+  final Color border;
+  final Color fg;
+  final Color pillBg;
+
+  static AmberStatusSlotPalette resolve(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final highContrast = MediaQuery.highContrastOf(context);
+    return AmberStatusSlotPalette(
+      bg: highContrast
+          ? (dark ? const Color(0xFF292013) : const Color(0xFFFEF3C7))
+          : (dark ? const Color(0xFF292013) : const Color(0xFFFFFBEB)),
+      border: highContrast
+          ? (dark ? const Color(0xFFFBBF24) : const Color(0xFFB45309))
+          : (dark ? const Color(0xFF5E431B) : const Color(0xFFF0CF93)),
+      fg: highContrast
+          ? (dark ? const Color(0xFFFDE68A) : const Color(0xFF78350F))
+          : (dark ? const Color(0xFFFCD34D) : const Color(0xFF92400E)),
+      pillBg: dark ? const Color(0xFF3D2E16) : const Color(0xFFFEF3C7),
+    );
+  }
+}
