@@ -164,7 +164,7 @@ final class GlassInteractionUITests: XCTestCase {
     let ready = app.waitForPageState(
       "The action sheet control must become visible and hittable: \(label)",
       timeout: AppPageWait.transition
-    ) {
+    ) { [self] in
       item.exists && item.isEnabled && item.isHittable &&
         visibleAppFrame().contains(item.frame.insetBy(dx: 1, dy: 1))
     }
