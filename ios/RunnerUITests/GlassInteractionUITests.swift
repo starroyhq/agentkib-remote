@@ -155,8 +155,21 @@ final class GlassInteractionUITests: XCTestCase {
     let opener = button("Open action sheet")
     reveal(opener)
     pressSheetControl(opener)
-    requireHittable(button("Cancel action"))
-    requireHittable(button("Delete sample"))
+    waitForActionSheetControl("Cancel action")
+    waitForActionSheetControl("Delete sample")
+  }
+
+  private func waitForActionSheetControl(_ label: String) {
+    let item = button(label)
+    let ready = app.waitForPageState(
+      "The action sheet control must become visible and hittable: \(label)",
+      timeout: AppPageWait.transition
+    ) {
+      item.exists && item.isEnabled && item.isHittable &&
+        visibleAppFrame().contains(item.frame.insetBy(dx: 1, dy: 1))
+    }
+    XCTAssertTrue(ready)
+    waitForStableFrame(item)
   }
 
   private func pressSheetControl(_ item: XCUIElement) {
