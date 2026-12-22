@@ -20,7 +20,6 @@ import 'session_row_menu.dart';
 import 'worker_role_editor.dart';
 
 const _maxCachedLeads = 8;
-const _workerNoticeThreshold = 10;
 
 typedef _CachedAssignment = ({
   ProjectAgentAssignmentOptions options,
@@ -428,26 +427,6 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
     return map;
   }
 
-  int _assignedCount(ProjectAgentAssignmentOptions options) {
-    final assignedInOptions = {
-      for (final candidate in options.candidates)
-        if (candidate.assigned) candidate.sessionId,
-    }.length;
-    final lead = _lead;
-    if (lead != null) {
-      // `lead.workers` from GET /managed/project-agent already lists every
-      // assigned Worker once (same-workspace, cross-workspace, policy-disabled
-      // providers omitted from options, and legacy index-ID lanes). Never add
-      // it to `options.candidates`, where legacy IDs are projected onto
-      // canonical catalog IDs.
-      final leadWorkers = {
-        for (final worker in lead.workers) worker.sessionId,
-      }.length;
-      return math.max<int>(leadWorkers, assignedInOptions);
-    }
-    return assignedInOptions;
-  }
-
   List<String> _validSelected(ProjectAgentAssignmentOptions? options) {
     final limit = options == null ? 0 : _selectionLimit(options);
     if (options == null ||
@@ -504,15 +483,11 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
     );
     final sessionsById = _sessionsById();
     final workersById = _workersById();
-    final canShowBottomNotice =
-        options != null && options.capable && options.reason == null;
-    final limitReached = canShowBottomNotice && options.remaining == 0;
-    final assignedCount = options == null ? 0 : _assignedCount(options);
-    final overTenNotice =
-        canShowBottomNotice &&
-        options.remaining > 0 &&
-        _leadReliable &&
-        assignedCount + validSelected.length > _workerNoticeThreshold;
+    final limitReached =
+        options != null &&
+        options.capable &&
+        options.reason == null &&
+        options.remaining == 0;
 
     final Widget? footerNote;
     if (limitReached) {
@@ -527,39 +502,6 @@ class _WorkerAssignmentSheetState extends State<WorkerAssignmentSheet> {
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: AppText.meta.copyWith(color: colors.textSecondary),
-        ),
-      );
-    } else if (overTenNotice) {
-      footerNote = Semantics(
-        liveRegion: true,
-        child: Padding(
-          key: const ValueKey('assign-workers-over-ten-notice'),
-          padding: const EdgeInsets.symmetric(horizontal: 2),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(top: 1),
-                child: ExcludeSemantics(
-                  child: Icon(
-                    Icons.warning_amber_rounded,
-                    size: 15,
-                    color: colors.waiting.main,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  s.projectAgentAssignOverTenNotice,
-                  style: AppText.meta.copyWith(
-                    color: colors.waiting.text,
-                    height: 1.35,
-                  ),
-                ),
-              ),
-            ],
-          ),
         ),
       );
     } else {
