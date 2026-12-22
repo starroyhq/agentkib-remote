@@ -23,30 +23,31 @@ final class GlassInteractionUITests: XCTestCase {
   func testSequentialMenusAndLongPressHaveIndependentResults() throws {
     try openFirstTab("Popups")
     tap("Menu A")
-    tap("More A")
+    tapPresented("More A")
     // UIKit exposes the expanded submenu's own title as its collapse action.
     let nested = button("Nested A")
-    requireHittable(nested)
-    tap("More A")
-    XCTAssertTrue(nested.waitForNonExistence(timeout: 10))
-    requireHittable(button("Select A"))
-    tap("More A")
-    requireHittable(nested)
-    tap("Nested A")
+    guard app.waitForStablePageTarget(nested, hittable: true) else { return }
+    tapPresented("More A")
+    XCTAssertTrue(nested.waitForNonExistence(timeout: AppPageWait.transition))
+    guard app.waitForStablePageTarget(button("Select A"), hittable: true) else { return }
+    tapPresented("More A")
+    tapPresented("Nested A")
     expectText("Menus: A=1 B=0 C=0; canceled=0")
 
     let second = button("Menu B")
-    requireHittable(second)
+    guard app.waitForStablePageTarget(second, hittable: true) else { return }
     second.press(forDuration: 0.8)
-    tap("Select B")
+    tapPresented("Select B")
     expectText("Menus: A=1 B=1 C=0; canceled=0")
 
     tap("Menu C")
-    XCTAssertFalse(button("Disabled C").isEnabled)
-    tap("Select C")
+    let disabled = button("Disabled C")
+    XCTAssertTrue(disabled.waitForExistence(timeout: AppPageWait.transition), "Menu C must show its disabled action")
+    XCTAssertFalse(disabled.isEnabled)
+    tapPresented("Select C")
     expectText("Menus: A=1 B=1 C=1; canceled=0")
     tap("Menu A")
-    tap("Select A")
+    tapPresented("Select A")
     expectText("Menus: A=2 B=1 C=1; canceled=0")
     selectTab("Controls")
     expectText("Actions: 0 / 0; toolbar: 0 / 0")
@@ -55,42 +56,42 @@ final class GlassInteractionUITests: XCTestCase {
 
   func testNestedPresentationsRetainDraftAndRestoreNativeTabs() throws {
     try openFirstTab("Popups")
+    let draftValue = "Layer one draft"
+    let draftLabel = "Draft 1: \(draftValue)"
     for appearance in ["light", "dark"] {
       if appearance == "dark" { tap("Toggle theme") }
       expectText("Appearance: \(appearance)")
       tap("Open nested sheet")
       expectText("Layer 1")
-      XCTAssertFalse(app.tabBars.firstMatch.isHittable, "Root tabs must not receive touches through a modal")
       let draft = app.textFields["Layer 1 draft"]
-      requireHittable(draft)
+      guard app.waitForStablePageTarget(draft, hittable: true) else { return }
+      XCTAssertFalse(app.tabBars.firstMatch.isHittable, "Root tabs must not receive touches through a modal")
       draft.tap()
-      let keyboard = app.waitForInputKeyboard()
-      waitForStableFrame(keyboard)
+      app.waitForInputKeyboard()
       // System keyboard input is exercised here. This does not establish
       // Chinese IME candidate selection or physical keyboard behavior.
-      draft.typeText("Layer one draft")
-      expectText("Draft 1: Layer one draft")
+      draft.typeText(draftValue)
+      app.waitForValue(draftValue, in: draft)
+      app.dismissKeyboardTutorial()
+      expectText(draftLabel)
       tap("Dismiss keyboard 1")
-      XCTAssertTrue(keyboard.waitForNonExistence(timeout: 10))
-      expectText("Draft 1: Layer one draft")
-      tap("Alert 1")
-      tap("Accept layer")
-      expectText("Layer 1 alerts: 1")
-      tap("Popover 1")
-      tap("Choose popover 1")
-      expectText("Layer 1 popovers: 1")
+      app.waitForPageSnapshot("Layer 1 must retain the draft after the system keyboard closes") { [self] page in
+        !page.hasKeyboard && app.inputKeyboardFrame == nil && page.hasExactLabel(draftLabel)
+      }
+      acceptLayerAlert(1)
+      chooseLayerPopover(1)
       tap("Open layer 2")
       expectText("Layer 2")
-      tap("Alert 2")
-      tap("Accept layer")
-      expectText("Layer 2 alerts: 1")
-      tap("Popover 2")
-      tap("Choose popover 2")
-      expectText("Layer 2 popovers: 1")
+      acceptLayerAlert(2)
+      chooseLayerPopover(2)
       tap("Close layer 2")
-      expectText("Draft 1: Layer one draft")
-      expectText("Layer 1 alerts: 1")
+      app.waitForPageSnapshot("Closing Layer 2 must restore Layer 1 with its draft and alert count") { page in
+        page.textLine("Layer 2") == nil && page.hasExactLabel(draftLabel) && page.hasExactLabel("Layer 1 alerts: 1")
+      }
       tap("Close layer 1")
+      app.waitForPageSnapshot("Closing Layer 1 must restore the Popups page") { page in
+        page.textLine("Layer 1") == nil && page.containsLabel(startingWith: "Menus:")
+      }
       selectTab("Controls")
       expectText("Actions: 0 / 0; toolbar: 0 / 0")
       selectTab("Popups")
@@ -98,40 +99,63 @@ final class GlassInteractionUITests: XCTestCase {
     }
   }
 
+  private func acceptLayerAlert(_ depth: Int) {
+    let title = "Layer \(depth) confirmation"
+    tap("Alert \(depth)")
+    tapPresented("Accept layer", showing: title)
+    app.waitForPageSnapshot("The Layer \(depth) alert must close and record its acceptance") { page in
+      page.textLine(title) == nil && page.hasExactLabel("Layer \(depth) alerts: 1")
+    }
+  }
+
+  private func chooseLayerPopover(_ depth: Int) {
+    let action = "Choose popover \(depth)"
+    tap("Popover \(depth)")
+    // The native child can cover this visible action in the XCTest hit test.
+    tapVisible(button(action), useMeasuredCenter: true)
+    app.waitForPageSnapshot("The Layer \(depth) popover must close and record its choice") { page in
+      page.button(action) == nil && page.hasExactLabel("Layer \(depth) popovers: 1")
+    }
+  }
+
   func testActualAppConfirmationInputAndActionSheet() throws {
     try openFirstTab("Popups")
+    let confirmationTitle = "Confirm sample operation"
     tap("App confirmation")
-    expectText("Confirm sample operation")
-    tap("Cancel")
-    expectText("Confirmation: canceled")
+    tapPresented("Cancel", showing: confirmationTitle)
+    expectConfirmation("canceled", afterClosing: confirmationTitle)
     tap("App confirmation")
-    tap("Confirm")
-    expectText("Confirmation: accepted")
+    tapPresented("Confirm", showing: confirmationTitle)
+    expectConfirmation("accepted", afterClosing: confirmationTitle)
     tap("App input dialog")
     let field = app.textFields["Session name"]
-    requireHittable(field)
+    guard app.waitForStablePageTarget(field, hittable: true, showing: "Name sample session") else { return }
     field.tap()
     app.waitForInputKeyboard()
     let sessionName = "Acceptance session"
     field.typeText(sessionName)
-    // A cold simulator can report that typing finished before Flutter receives the value.
-    app.waitForPageState("The full session name must arrive before submitting", timeout: AppPageWait.coldStart) {
-      field.exists && (field.value as? String) == sessionName
-    }
+    app.waitForValue(sessionName, in: field)
+    app.dismissKeyboardTutorial()
     // The solid sheet gives its action wrapper the identifier and its button the label.
     let action = app.descendants(matching: .any).matching(identifier: "input-confirm").firstMatch
-    XCTAssertTrue(action.waitForExistence(timeout: 10))
     let confirm = app.buttons["Confirm"].firstMatch
-    requireHittable(confirm)
-    waitForStableFrame(confirm)
-    XCTAssertTrue(action.frame.contains(confirm.frame.insetBy(dx: 1, dy: 1)))
-    XCTAssertTrue(app.keyboards.firstMatch.exists, "Submit is exercised with the keyboard open")
-    XCTAssertLessThanOrEqual(confirm.frame.maxY, visibleAppFrame().maxY,
-                             "The pinned submit action must remain above the keyboard")
-    tapVisible(confirm)
-    expectText("Input: \(sessionName)")
-    XCTAssertTrue(action.waitForNonExistence(timeout: 10))
-    XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 10))
+    let confirmFrame = app.waitForStablePageFrame("Confirm must be stable in its action wrapper above the open keyboard",
+                                                  timeout: AppPageWait.touchTarget,
+                                                  whenStable: { confirm.isHittable }) { [self] in
+      guard (try? field.snapshot().value as? String) == sessionName,
+            let target = try? confirm.snapshot(), target.isEnabled, !target.frame.isEmpty,
+            let wrapper = try? action.snapshot().frame, app.inputKeyboardFrame != nil else { return nil }
+      let bounds = target.frame.insetBy(dx: 1, dy: 1)
+      let visible = app.frameAboveKeyboard
+      guard wrapper.contains(bounds), visible.contains(bounds), target.frame.maxY <= visible.maxY else { return nil }
+      return target.frame
+    }
+    guard confirmFrame != nil else { return }
+    confirm.tap()
+    app.waitForPageSnapshot("The submitted value must be echoed and the form and keyboard must close") { [self] page in
+      page.hasExactLabel("Input: \(sessionName)") && page.textLine("Name sample session") == nil
+        && !action.exists && !page.hasKeyboard && app.inputKeyboardFrame == nil
+    }
     for appearance in ["light", "dark"] {
       if appearance == "dark" { tap("Toggle theme") }
       expectText("Appearance: \(appearance)")
@@ -149,45 +173,58 @@ final class GlassInteractionUITests: XCTestCase {
     capture("App helpers and action sheet")
   }
 
+  private func expectConfirmation(_ result: String, afterClosing title: String) {
+    app.waitForPageSnapshot("The confirmation must close and report \(result)") { page in
+      page.textLine(title) == nil && page.hasExactLabel("Confirmation: \(result)")
+    }
+  }
+
+  private func tapPresented(_ title: String, showing presentation: String? = nil) {
+    tapVisible(button(title), hittable: true, showing: presentation)
+  }
+
   private func openActionSheet() {
     let opener = button("Open action sheet")
     reveal(opener)
     pressSheetControl(opener)
-    requireHittable(button("Cancel action"))
-    requireHittable(button("Delete sample"))
+    let sheetTitle = "Sample action sheet"
+    let actions = ["Cancel action", "Delete sample"]
+    app.waitForPageSnapshot("The action sheet must show both available actions") { page in
+      page.hasVisibleText(sheetTitle) && actions.allSatisfy { title in
+        guard let action = page.button(title) else { return false }
+        return action.isEnabled && page.isVisible(action)
+      }
+    }
+    for title in actions {
+      guard app.waitForStablePageTarget(button(title), hittable: true, showing: sheetTitle) else { return }
+    }
   }
 
   private func pressSheetControl(_ item: XCUIElement) {
-    requireHittable(item)
-    waitForStableFrame(item)
-    XCTAssertTrue(item.isEnabled && visibleAppFrame().contains(item.frame.insetBy(dx: 1, dy: 1)))
+    guard app.waitForStablePageTarget(item, hittable: true) else { return }
     // One short system press at the measured center, including for UIKit/Flutter overlap.
     item.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1)
   }
 
   private func expectSheetDismissed(_ result: String) {
-    XCTAssertTrue(button("Cancel action").waitForNonExistence(timeout: 10))
-    XCTAssertFalse(button("Delete sample").exists)
-    expectText("Confirmation: \(result)")
+    app.waitForPageSnapshot("The action sheet must close and report \(result)") { page in
+      page.textLine("Sample action sheet") == nil && page.button("Cancel action") == nil
+        && page.button("Delete sample") == nil && page.hasExactLabel("Confirmation: \(result)")
+    }
   }
 
   func testNativeCompactAndInlineDateRoundTrip() throws {
     try openFirstTab("Pickers")
     tap("Compact")
-    XCTAssertTrue(button("Compact").isSelected)
+    XCTAssertTrue(button("Compact").wait(for: \.isSelected, toEqual: true, timeout: AppPageWait.transition))
     let compact = app.datePickers["Sample date"].firstMatch
-    XCTAssertTrue(compact.waitForExistence(timeout: 15))
-    let dateButton = try XCTUnwrap(compact.buttons.allElementsBoundByIndex.first(where: {
-      $0.isEnabled && !$0.frame.isEmpty && app.frameAboveKeyboard.contains($0.frame)
-    }), "The compact native date picker must expose an actual visible button")
+    let dateButton = compact.buttons["Date Picker"].firstMatch
     // The compact button's AX frame spans the full control, while the observed
     // UIKit date chip is trailing-aligned. A center tap lands in blank space.
-    waitForStableFrame(dateButton)
+    guard app.waitForStablePageTarget(dateButton) else { return }
     dateButton.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)).tap()
     let compactDay = app.buttons["Friday, January 16"].firstMatch
-    XCTAssertTrue(compactDay.waitForExistence(timeout: 15),
-                  "The compact native calendar must actually expand")
-    tapVisible(compactDay)
+    tapVisible(compactDay, hittable: true)
     expectText("Date value: 2026-01-16T10:30:00.000")
     expectText("Date edits: 1")
     // Some UIKit versions keep a date-only calendar open after selection. Tap
@@ -195,15 +232,14 @@ final class GlassInteractionUITests: XCTestCase {
     // the presentation. This is one dismissal touch, never a retry of selection.
     let backdrop = app.buttons["PopoverDismissRegion"].firstMatch
     if backdrop.exists {
-      let calendar = try XCTUnwrap(app.datePickers.allElementsBoundByIndex.first(where: {
-        $0.label != "Sample date" && !$0.frame.isEmpty
-      }), "The expanded native calendar must expose its frame")
+      let calendar = app.datePickers.matching(NSPredicate(format: "label != %@", "Sample date")).firstMatch
+      waitForStableFrame(calendar)
       let frame = calendar.frame
       let screen = visibleAppFrame()
       XCTAssertGreaterThan(frame.minY, screen.minY + 1, "Calendar backdrop must have an exposed touch area")
       coordinate(CGPoint(x: frame.midX, y: (screen.minY + frame.minY) / 2)).tap()
       let dismissed = NSPredicate { _, _ in !backdrop.exists }
-      XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: dismissed, object: nil)], timeout: 15), .completed,
+      XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: dismissed, object: nil)], timeout: AppPageWait.transition), .completed,
                      "The compact calendar must actually dismiss")
     }
     selectTab("Controls")
@@ -212,41 +248,45 @@ final class GlassInteractionUITests: XCTestCase {
     expectText("Appearance: dark")
     expectText("Date value: 2026-01-16T10:30:00.000")
     expectText("Date edits: 1")
-    XCTAssertTrue(button("Compact").isSelected)
-    XCTAssertEqual(app.datePickers["Sample date"].buttons["Date Picker"].firstMatch.value as? String, "Jan 16, 2026")
+    app.waitForPageState("Compact selection and the native date value must survive navigation and theme changes") { [self] in
+      guard let current = try? dateButton.snapshot() else { return false }
+      return (try? button("Compact").snapshot().isSelected) == true && (current.value as? String) == "Jan 16, 2026"
+    }
     capture("Compact date survives navigation and dark theme")
 
     tap("Inline")
-    XCTAssertTrue(button("Inline").isSelected)
+    XCTAssertTrue(button("Inline").wait(for: \.isSelected, toEqual: true, timeout: AppPageWait.transition))
     let inlineDay = app.datePickers["Sample date"].buttons["Saturday, January 17"].firstMatch
-    tapVisible(inlineDay)
+    tapVisible(inlineDay, hittable: true)
     expectText("Date value: 2026-01-17T10:30:00.000")
     expectText("Date edits: 2")
-    XCTAssertTrue(inlineDay.isSelected)
+    XCTAssertTrue(inlineDay.wait(for: \.isSelected, toEqual: true, timeout: AppPageWait.transition))
     selectTab("Controls")
     selectTab("Pickers")
     tap("Toggle theme")
     expectText("Appearance: light")
     expectText("Date value: 2026-01-17T10:30:00.000")
     expectText("Date edits: 2")
-    XCTAssertTrue(button("Inline").isSelected)
-    XCTAssertTrue(app.datePickers["Sample date"].buttons["Saturday, January 17"].firstMatch.isSelected)
+    app.waitForPageState("Inline selection and the selected day must survive navigation and theme changes") { [self] in
+      (try? button("Inline").snapshot().isSelected) == true && (try? inlineDay.snapshot().isSelected) == true
+    }
     capture("Inline date survives navigation and light theme")
   }
 
   func testNativeDateModesAndColorRoundTrip() throws {
     try openFirstTab("Pickers")
-    var previous = textStarting("Date value:").label
+    let dateValue = textStarting("Date value:")
+    XCTAssertTrue(dateValue.waitForExistence(timeout: AppPageWait.transition))
+    var previous = dateValue.label
     for (mode, value) in [("Date only", "date"), ("Time only", "time"), ("Date and time", "dateAndTime")] {
       if mode != "Date only" { tap(mode) }
       // Confirm Dart accepted the selected mode before touching its wheels.
       // Merely observing a date change could exercise the old mode again.
       expectText("Date mode: \(value)")
       let selectedMode = button(mode)
-      let selected = NSPredicate { _, _ in selectedMode.exists && selectedMode.isSelected }
-      XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: selected, object: nil)], timeout: 15), .completed)
+      XCTAssertTrue(selectedMode.wait(for: \.isSelected, toEqual: true, timeout: AppPageWait.transition))
       let wheel = app.pickerWheels.firstMatch
-      requireHittable(wheel)
+      guard app.waitForStablePageTarget(wheel, hittable: true) else { return }
       wheel.swipeUp(velocity: .slow)
       expectChanged(prefix: "Date value:", from: previous)
       previous = textStarting("Date value:").label
@@ -256,16 +296,17 @@ final class GlassInteractionUITests: XCTestCase {
     selectTab("Controls")
     selectTab("Pickers")
     expectText(previous)
-    let oldColor = textStarting("Color value:").label
+    let colorValue = textStarting("Color value:")
+    XCTAssertTrue(colorValue.waitForExistence(timeout: AppPageWait.transition))
+    let oldColor = colorValue.label
     let oldColorDescription = try openNativeColorPicker(firstPresentation: true)
     // System palette localization follows the device, independently of the
     // host's en_US locale. Both labels below were observed in sealed runs.
     let sliders = app.otherElements.matching(identifier: "UIColorPickerView").buttons
       .matching(NSPredicate(format: "label IN %@", ["Sliders", "滑桿"])).firstMatch
-    requireHittable(sliders)
-    sliders.tap()
+    tapVisible(sliders, hittable: true, showing: "Sample color")
     let slider = app.otherElements.matching(identifier: "UIColorPickerView").sliders["sliderRed"].firstMatch
-    requireHittable(slider)
+    guard app.waitForStablePageTarget(slider, hittable: true, showing: "Sample color") else { return }
     let start = slider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
     let finish = slider.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
     start.press(forDuration: 0.2, thenDragTo: finish, withVelocity: .slow, thenHoldForDuration: 0.2)
@@ -276,7 +317,9 @@ final class GlassInteractionUITests: XCTestCase {
     let chosenColorDescription = expectColorBusinessLabel(differentFrom: oldColorDescription)
     // A drag may yield several valid continuous changes. Canceling a reopened
     // palette or rebuilding its owner must not manufacture any more callbacks.
-    let acceptedColorEdits = textStarting("Color edits:").label
+    let colorEdits = textStarting("Color edits:")
+    XCTAssertTrue(colorEdits.waitForExistence(timeout: AppPageWait.transition))
+    let acceptedColorEdits = colorEdits.label
     try openNativeColorPicker()
     try closeNativeColorPicker()
     expectText(chosenColor)
@@ -312,7 +355,9 @@ final class GlassInteractionUITests: XCTestCase {
 
   func testValueControlsToolbarSearchAndThemeRetainState() {
     tap("Tap or hold")
-    button("Tap or hold").press(forDuration: 0.8)
+    let hold = button("Tap or hold")
+    guard app.waitForStablePageTarget(hold, hittable: true) else { return }
+    hold.press(forDuration: 0.8)
     expectText("Actions: 1 / 1; toolbar: 0 / 0")
     tap("Undo sample")
     tap("Redo sample")
@@ -328,11 +373,12 @@ final class GlassInteractionUITests: XCTestCase {
     // The published stepper deliberately exposes one adjustable accessibility
     // element, not separate Increment/Decrement children. Touch its visible
     // right-hand segment and verify the Flutter-controlled result below.
+    guard app.waitForStablePageTarget(stepper) else { return }
     stepper.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5)).tap()
     expectText("Count: 2")
     let level = app.sliders["Sample level"]
     reveal(level)
-    waitForStableFrame(level)
+    guard app.waitForStablePageTarget(level) else { return }
     level.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5))
       .press(forDuration: 0.2,
              thenDragTo: level.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)),
@@ -341,7 +387,7 @@ final class GlassInteractionUITests: XCTestCase {
     expectText("Slider end: 0.8")
     // Reverse direction with one new system drag. A stale or adjacent value
     // must fail, as must a missing or duplicated start/end callback.
-    waitForStableFrame(level)
+    guard app.waitForStablePageTarget(level) else { return }
     level.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
       .press(forDuration: 0.2,
              thenDragTo: level.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.5)),
@@ -365,28 +411,35 @@ final class GlassInteractionUITests: XCTestCase {
     selectTab("Popups")
     selectTab("Controls")
     let search = app.textFields["Search acceptance controls"]
-    requireHittable(search)
+    guard app.waitForStablePageTarget(search, hittable: true) else { return }
     search.tap()
     app.waitForInputKeyboard()
-    search.typeText("draft query\n")
-    expectText("Submitted: draft query")
-    tap("Cancel")
+    let query = "draft query"
+    search.typeText(query)
+    let entered = app.textFields.matching(NSPredicate(format: "value == %@", query)).firstMatch
+    app.waitForValue(query, in: entered)
+    app.dismissKeyboardTutorial()
+    entered.typeText("\n")
+    expectText("Submitted: \(query)")
+    tapPresented("Cancel")
+    app.waitForPageSnapshot("Cancel must dismiss the search keyboard") { [self] in !$0.hasKeyboard && app.inputKeyboardFrame == nil }
     selectTab("Popups")
     selectTab("Controls")
     let retained = app.descendants(matching: .any)
-      .matching(NSPredicate(format: "value == %@", "draft query")).firstMatch
-    XCTAssertTrue(retained.waitForExistence(timeout: 15), "Search value must survive tab navigation")
-    XCTAssertEqual(retained.value as? String, "draft query")
+      .matching(NSPredicate(format: "value == %@", query)).firstMatch
+    app.waitForValue(query, in: retained)
     tapVisible(retained)
-    tap("Delete")
+    tapPresented("Delete")
     // The filled-field locator no longer exists after clearing; resolve the
     // empty field again using the hint observed in the initial AX hierarchy.
     let empty = app.descendants(matching: .any)
       .matching(NSPredicate(format: "label == %@", "Search acceptance controls")).firstMatch
-    XCTAssertTrue(empty.waitForExistence(timeout: 15), "Cleared search must restore its hint")
-    XCTAssertTrue((empty.value as? String ?? "").isEmpty,
-                  "Clearing search must remove the value; the hint remains its accessibility label")
-    tap("Cancel")
+    app.waitForPageState("Clearing search must remove its value and restore the hint") {
+      guard let field = try? empty.snapshot() else { return false }
+      return (field.value as? String ?? "").isEmpty
+    }
+    tapPresented("Cancel")
+    app.waitForPageSnapshot("Cancel must dismiss the cleared search keyboard") { [self] in !$0.hasKeyboard && app.inputKeyboardFrame == nil }
     selectTab("Pickers")
     expectText("Date edits: 0")
     capture("Controls, search and theme state")
@@ -407,8 +460,9 @@ final class GlassInteractionUITests: XCTestCase {
 
   private func expectThemeBusinessLabel() {
     let theme = app.buttons["theme"].firstMatch
-    XCTAssertTrue(theme.waitForExistence(timeout: 10))
-    XCTAssertEqual(theme.label, "Toggle theme", "Native navigation must announce the supplied action label")
+    app.waitForPageState("Native navigation must announce the supplied Toggle theme label") {
+      (try? theme.snapshot().label) == "Toggle theme"
+    }
   }
 
   private func openFirstTab(_ title: String) throws {
@@ -418,12 +472,8 @@ final class GlassInteractionUITests: XCTestCase {
   }
 
   private func selectTab(_ title: String) {
-    let item = app.tabBars.buttons[title].firstMatch
-    let ready = app.waitForPageState("The native \(title) tab must be hittable", timeout: AppPageWait.nativeTabTarget) {
-      item.isHittable
-    }
-    guard ready else { return }
-    item.tap()
+    guard let target = app.waitForNativeTabCoordinate(title, file: #filePath, line: #line) else { return }
+    target.tap()
     expectTab(title)
   }
 
@@ -441,23 +491,18 @@ final class GlassInteractionUITests: XCTestCase {
     }
   }
 
-  private func requireHittable(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
-    let ready = NSPredicate { _, _ in element.exists && element.isHittable }
-    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ready, object: nil)], timeout: 15), .completed,
-                   "Element not hittable: \(element)", file: file, line: line)
-  }
-
   private func reveal(_ element: XCUIElement) {
     for _ in 0..<5 {
       let viewport = scrollViewport()
-      if element.exists && viewport.contains(element.frame.insetBy(dx: 1, dy: 1)) {
+      let target = element.exists ? try? element.snapshot().frame : nil
+      if let target, !target.isEmpty, viewport.contains(target.insetBy(dx: 1, dy: 1)) {
         return
       }
       guard viewport.height > 100 else { break }
       // Flutter's scroll semantics and its platform-view children are siblings
       // in XCTest, so use the actual ScrollView frame. Keep the gesture in its
       // padding rail and above the keyboard, never at fixed screen fractions.
-      let downward = element.exists && element.frame.midY < viewport.minY
+      let downward = target.map { !$0.isEmpty && $0.midY < viewport.minY } ?? false
       let high = viewport.minY + viewport.height * 0.25
       let low = viewport.minY + viewport.height * 0.78
       let x = viewport.maxX - 10
@@ -465,8 +510,10 @@ final class GlassInteractionUITests: XCTestCase {
       let end = coordinate(CGPoint(x: x, y: downward ? low : high))
       start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
     }
-    XCTAssertTrue(element.exists && scrollViewport().contains(element.frame.insetBy(dx: 1, dy: 1)),
-                  "Element is outside the visible scroll/sheet region: \(element)")
+    app.waitForPageState("Element is outside the visible scroll/sheet region: \(element)") { [self] in
+      guard let target = try? element.snapshot(), !target.frame.isEmpty else { return false }
+      return scrollViewport().contains(target.frame.insetBy(dx: 1, dy: 1))
+    }
   }
 
   private func visibleAppFrame() -> CGRect {
@@ -474,13 +521,8 @@ final class GlassInteractionUITests: XCTestCase {
   }
 
   private func scrollViewport() -> CGRect {
-    var frame = visibleAppFrame()
-    if let tabs = app.tabBars.allElementsBoundByIndex.first, !tabs.frame.isEmpty {
-      frame.size.height = max(0, min(frame.maxY, tabs.frame.minY) - frame.minY)
-    }
-    let scrolls = app.scrollViews.allElementsBoundByIndex.map { $0.frame.intersection(frame) }
-      .filter { !$0.isNull && $0.width > frame.width / 2 && $0.height > 100 }
-    return scrolls.max(by: { $0.width * $0.height < $1.width * $1.height }) ?? frame
+    guard let root = try? app.snapshot() else { return .null }
+    return PageAccessibilitySnapshot(root).scrollViewport
   }
 
   private func coordinate(_ point: CGPoint) -> XCUICoordinate {
@@ -488,13 +530,10 @@ final class GlassInteractionUITests: XCTestCase {
       .withOffset(CGVector(dx: point.x - app.frame.minX, dy: point.y - app.frame.minY))
   }
 
-  private func tapVisible(_ element: XCUIElement, useMeasuredCenter: Bool = false) {
-    XCTAssertTrue(element.waitForExistence(timeout: 10), "Missing touch target: \(element)")
-    waitForStableFrame(element)
-    XCTAssertTrue(element.isEnabled, "Disabled touch target: \(element)")
-    XCTAssertTrue(visibleAppFrame().contains(element.frame.insetBy(dx: 1, dy: 1)),
-                  "Touch target is obscured or outside the screen: \(element)")
-    if !useMeasuredCenter && element.isHittable {
+  private func tapVisible(_ element: XCUIElement, useMeasuredCenter: Bool = false, hittable: Bool = false,
+                          showing title: String? = nil) {
+    guard app.waitForStablePageTarget(element, hittable: hittable, showing: title) else { return }
+    if hittable || (!useMeasuredCenter && element.isHittable) {
       element.tap()
     } else {
       // Mixed Flutter/UIKit sheets can report false even for a visible native
@@ -510,7 +549,8 @@ final class GlassInteractionUITests: XCTestCase {
     app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", prefix)).firstMatch
   }
 
-  private func expectText(_ label: String, timeout: TimeInterval = 15, file: StaticString = #filePath, line: UInt = #line) {
+  private func expectText(_ label: String, timeout: TimeInterval = AppPageWait.transition,
+                          file: StaticString = #filePath, line: UInt = #line) {
     // Flutter merges text next to platform views into an Other semantics node.
     // Match its exact observable label rather than assuming StaticText type.
     let text = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
@@ -522,21 +562,15 @@ final class GlassInteractionUITests: XCTestCase {
       let label = textStarting(prefix)
       return label.exists && label.label != previous
     }
-    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: changed, object: nil)], timeout: 20), .completed,
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: changed, object: nil)], timeout: AppPageWait.transition), .completed,
                    "No change to \(prefix), was \(previous)")
   }
 
   private func waitForStableFrame(_ element: XCUIElement) {
-    var previous = CGRect.null
-    var stable = 0
-    let settled = NSPredicate { _, _ in
-      let frame = element.frame
-      let valid = !frame.isNull && !frame.isInfinite && !frame.isEmpty
-      stable = valid && frame == previous ? stable + 1 : 0
-      previous = frame
-      return stable >= 2
+    _ = app.waitForStablePageFrame("The visible frame must settle: \(element)", timeout: AppPageWait.transition) {
+      guard let frame = try? element.snapshot().frame, !frame.isNull, !frame.isInfinite, !frame.isEmpty else { return nil }
+      return frame
     }
-    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: settled, object: nil)], timeout: 45), .completed)
   }
 
   private func closeNativeColorPicker() throws {
@@ -549,7 +583,7 @@ final class GlassInteractionUITests: XCTestCase {
       !palette.exists && !app.navigationBars["Sample color"].firstMatch.exists
         && !app.otherElements.matching(identifier: "UIColorPickerView").firstMatch.exists
     }
-    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: dismissed, object: nil)], timeout: 15), .completed,
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: dismissed, object: nil)], timeout: AppPageWait.transition), .completed,
                    "The system color palette must actually dismiss")
     expectColorBusinessLabel()
   }
@@ -592,7 +626,7 @@ final class GlassInteractionUITests: XCTestCase {
       }
       return hasNavigation || (hasFloating && title.exists)
     }
-    let result = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: presented, object: nil)], timeout: 15)
+    let result = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: presented, object: nil)], timeout: AppPageWait.transition)
     // The glass package also reproduces a missing first presentation in pure UIKit.
     if firstPresentation && result == .timedOut && !sawContainer
         && !navigation.exists && !floating.exists && !picker.exists && app.buttons["Sample color"].isHittable
@@ -608,21 +642,15 @@ final class GlassInteractionUITests: XCTestCase {
   @discardableResult
   private func expectColorBusinessLabel(differentFrom previous: String? = nil) -> String {
     let well = app.buttons["Sample color"].firstMatch
-    XCTAssertTrue(well.waitForExistence(timeout: 10), "Missing color well business label")
-    XCTAssertEqual(well.label, "Sample color")
-    XCTAssertFalse((well.value as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                   "The color well must expose UIKit's localized color value")
-    if let previous {
-      // Compare observable values instead of hard-coding UIKit's localized
-      // color names. A stale but nonempty description must fail this test.
-      let changed = NSPredicate { _, _ in
-        guard let value = well.value as? String else { return false }
-        return !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && value != previous
-      }
-      XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: changed, object: nil)], timeout: 15), .completed,
-                     "The accessible color description must change after selecting a different color")
+    var observed = ""
+    // A stale localized description must fail after a real color change.
+    app.waitForPageState("Sample color must expose its current localized color value") {
+      guard let sample = try? well.snapshot(), sample.label == "Sample color", let value = sample.value as? String,
+            !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, value != previous else { return false }
+      observed = value
+      return true
     }
-    return well.value as? String ?? ""
+    return observed
   }
 
   private func capture(_ name: String) {
@@ -672,41 +700,39 @@ final class RemotePageUITests: XCTestCase {
             let frame = try? codex.snapshot().frame else { return false }
       return !frame.isEmpty && agentFrame.contains(frame.insetBy(dx: 1, dy: 1))
     }
-    tap("返回")
-    XCTAssertTrue(agent.waitForNonExistence(timeout: AppPageWait.transition), "The Agent control must leave with the composer")
-    ready(create)
+    returnToCatalog()
     app.waitForVisibleNativeTab("我的")
     openConversation()
     tap("添加附件")
-    ready(app.buttons["照片"].firstMatch)
     dismissMenu("照片")
     let editor = app.textFields["继续补充要求…"].firstMatch
     touch(editor)
-    app.waitForInputKeyboard(timeout: AppPageWait.transition)
-    editor.typeText("Remote page draft")
+    app.waitForInputKeyboard()
+    let draft = "Remote page draft"
+    editor.typeText(draft)
+    expectDraft(draft, keyboardOpen: true)
+    app.dismissKeyboardTutorial()
     // Open/dismiss the real "+" menu with a draft and keyboard active.
     tap("添加附件")
-    ready(app.buttons["照片"].firstMatch)
     dismissMenu("照片")
-    expectDraft("Remote page draft")
-    tap("返回")
+    expectDraft(draft)
+    returnToCatalog()
     tab("我的", showing: signIn)
     chooseAppearance("浅色")
     record("Actual App light account page")
     tab("会话", showing: catalogCreate)
     openConversation()
-    expectDraft("Remote page draft")
+    expectDraft(draft)
     tap("添加附件")
-    ready(app.buttons["照片"].firstMatch)
     dismissMenu("照片")
-    tap("返回")
+    returnToCatalog()
     tab("我的", showing: signIn)
     chooseAppearance("深色")
     tab("会话", showing: catalogCreate)
     openConversation()
-    expectDraft("Remote page draft")
+    expectDraft(draft)
     record("Actual App dark conversation and retained draft")
-    tap("返回")
+    returnToCatalog()
     tab("首页", showing: homeCreate)
     app.waitForVisibleNativeTab("会话")
     record("Actual App restored native tabs")
@@ -715,12 +741,25 @@ final class RemotePageUITests: XCTestCase {
   private func chooseAppearance(_ label: String) {
     tap("设置")
     let appearance = app.buttons[label].firstMatch
-    touch(appearance)
+    touch(appearance, showing: "外观")
     app.waitForPageState("The requested App appearance must be applied: \(label)") {
       (try? appearance.snapshot().isSelected) == true
     }
     touch(app.buttons.matching(identifier: "back").firstMatch)
-    app.waitForVisibleNativeTab("我的")
+    app.waitForPageSnapshot("Returning from Settings must restore the account page and its available tab") { page in
+      guard let account = page.button("登录 / 注册"), let accountTab = page.nativeTab("我的") else { return false }
+      return accountTab.isSelected && accountTab.isEnabled && page.isVisible(accountTab)
+        && page.isVisible(account) && page.textLine("外观") == nil
+    }
+  }
+
+  private func returnToCatalog() {
+    tap("返回")
+    app.waitForPageSnapshot("The composer or conversation must close before using the catalog") { page in
+      guard let create = page.button("catalog-create") else { return false }
+      return create.isEnabled && page.isVisible(create) && page.button("create-agent") == nil
+        && page.button("添加附件") == nil
+    }
   }
 
   private func openConversation() {
@@ -736,19 +775,22 @@ final class RemotePageUITests: XCTestCase {
   /// Dismisses an open glass menu with a touch outside it, on its barrier,
   /// and waits until [item] has gone with the menu.
   private func dismissMenu(_ item: String) {
+    let selected = app.buttons[item].firstMatch
+    guard app.waitForStablePageTarget(selected) else { return }
     app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
-    XCTAssertTrue(app.buttons[item].firstMatch.waitForNonExistence(timeout: AppPageWait.transition),
+    XCTAssertTrue(selected.waitForNonExistence(timeout: AppPageWait.transition),
                   "The menu must close: \(item)")
   }
 
-  private func expectDraft(_ value: String) {
+  private func expectDraft(_ value: String, keyboardOpen: Bool = false) {
     // Flutter removes the hint label after text is entered, and iOS 26 may
     // classify the same editable node as Other in its modern AX attributes.
     // Its actual value is stable through chooser dismissal and route restores.
     let draft = app.descendants(matching: .any).matching(NSPredicate(format: "value == %@", value)).firstMatch
-    app.waitForPageState("The retained editor value must be visible: \(value)") {
-      guard let editor = try? draft.snapshot() else { return false }
-      return (editor.value as? String) == value && !editor.frame.isEmpty
+    app.waitForPageState("The full editor value must be visible\(keyboardOpen ? " with the keyboard open" : ""): \(value)",
+                         timeout: keyboardOpen ? AppPageWait.coldStart : AppPageWait.transition) { [self] in
+      guard let editor = try? draft.snapshot(), (editor.value as? String) == value, !editor.frame.isEmpty else { return false }
+      return !keyboardOpen || app.inputKeyboardFrame != nil
     }
   }
 
@@ -756,8 +798,14 @@ final class RemotePageUITests: XCTestCase {
     // Use the App's public action identifier; SF Symbols only name the icon.
     let item = label == "返回" ? app.buttons.matching(identifier: "page-back").firstMatch
       : app.buttons[label].firstMatch
-    if label == "设置" && !item.isHittable {
-      app.swipeUp(velocity: .slow)
+    if label == "设置" {
+      var settings: XCUIElementSnapshot?
+      app.waitForPageState("Settings must exist before scrolling to it") {
+        guard let target = try? item.snapshot(), !target.frame.isEmpty else { return false }
+        settings = target
+        return true
+      }
+      if let settings, app.visiblePageFrame(of: settings) == nil { app.swipeUp(velocity: .slow) }
     }
     touch(item)
   }
@@ -779,8 +827,8 @@ final class RemotePageUITests: XCTestCase {
     }
   }
 
-  private func touch(_ item: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
-    guard app.waitForStablePageTarget(item, file: file, line: line) else { return }
+  private func touch(_ item: XCUIElement, showing title: String? = nil, file: StaticString = #filePath, line: UInt = #line) {
+    guard app.waitForStablePageTarget(item, showing: title, file: file, line: line) else { return }
     if item.isHittable {
       item.tap()
     } else {
@@ -838,8 +886,8 @@ final class RemoteEmptyTabUITests: XCTestCase {
         selectTab("我的")
       }
       touch(app.buttons["设置"].firstMatch)
-      touch(app.buttons[appearance].firstMatch)
       let theme = app.buttons[appearance].firstMatch
+      touch(theme, showing: "外观")
       app.waitForPageState("The requested App appearance must be applied: \(appearance)") {
         (try? theme.snapshot().isSelected) == true
       }
@@ -868,27 +916,29 @@ final class RemoteEmptyTabUITests: XCTestCase {
   private func expectPage(_ label: String, timeout: TimeInterval = AppPageWait.transition,
                           file: StaticString = #filePath, line: UInt = #line) {
     let expected = ["首页": inboxPrompt, "会话": sessionPrompt, "我的": accountPrompt][label]!
-    let page = app.waitForPageSnapshot("Native tab selection and actual page content must both be \(label)", timeout: timeout,
-                                       file: file, line: line) { page in
-      guard let current = page.textLine(expected) else { return false }
-      return page.nativeTab(label)?.isSelected == true && page.isVisible(current)
-    }
-    guard let page else { return }
-    for oldPrompt in [inboxPrompt, sessionPrompt, accountPrompt] where oldPrompt != expected {
-      XCTAssertNil(page.textLine(oldPrompt), "A previous page's Flutter text remains after selecting \(label): \(oldPrompt)")
-    }
-    for title in inboxActions {
-      let action = page.button(title)
-      if label == "首页" {
-        XCTAssertTrue(action?.isEnabled == true && action?.frame.isEmpty == false,
-                      "The empty inbox must offer its connection action: \(title)")
-      } else {
-        XCTAssertNil(action, "A previous inbox page's action remains on \(label): \(title)")
+    var pending: [String] = []
+    app.waitForPageSnapshot("The selected \(label) page must settle. \(pending.joined(separator: ", "))", timeout: timeout,
+                            file: file, line: line) { [self] page in
+      pending = []
+      if page.nativeTab(label)?.isSelected != true { pending.append("native tab unselected") }
+      if !page.hasVisibleText(expected) { pending.append("missing prompt \(expected)") }
+      for oldPrompt in [inboxPrompt, sessionPrompt, accountPrompt] where oldPrompt != expected && page.textLine(oldPrompt) != nil {
+        pending.append("stale prompt \(oldPrompt)")
       }
+      for title in inboxActions {
+        let action = page.button(title)
+        if label == "首页" && (action?.isEnabled != true || action?.frame.isEmpty != false) {
+          pending.append("connection action unavailable \(title)")
+        } else if label != "首页" && action != nil {
+          pending.append("stale connection action \(title)")
+        }
+      }
+      if page.textLine("外观") != nil { pending.append("settings still open") }
+      for title in ["设置", "登录 / 注册"] where (page.button(title) != nil) != (label == "我的") {
+        pending.append("unexpected presence or absence of \(title)")
+      }
+      return pending.isEmpty
     }
-    XCTAssertNil(page.textLine("外观"), "Appearance belongs to the dedicated settings page")
-    XCTAssertEqual(page.button("设置") != nil, label == "我的", "Settings opens only from the current account tab")
-    XCTAssertEqual(page.button("登录 / 注册") != nil, label == "我的", "Only the current unpaired account page has its native sign-in button")
     // The EmptyState icon is decorative and has no accessibility element. Its
     // disappearance is reviewed in these actual screenshots; the Widget test
     // separately asserts removal of the icon subtree on the first frame.
@@ -900,8 +950,8 @@ final class RemoteEmptyTabUITests: XCTestCase {
     expectPage(label, file: file, line: line)
   }
 
-  private func touch(_ item: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
-    guard app.waitForStablePageTarget(item, file: file, line: line) else { return }
+  private func touch(_ item: XCUIElement, showing title: String? = nil, file: StaticString = #filePath, line: UInt = #line) {
+    guard app.waitForStablePageTarget(item, showing: title, file: file, line: line) else { return }
     if item.isHittable {
       item.tap()
     } else {
@@ -928,7 +978,7 @@ private enum AppPageWait {
   static let coldStart: TimeInterval = 90
   // A hosted XCTest query and its retries can consume over 43s on their own.
   // Keep enough time for fresh stable samples after one slow AX response.
-  static let nativeTabTarget: TimeInterval = 75
+  static let touchTarget: TimeInterval = 75
   static let transition: TimeInterval = 45
 }
 
@@ -961,12 +1011,33 @@ private struct PageAccessibilitySnapshot {
     elements.first { $0.label.split(separator: "\n").contains { $0 == label } }
   }
 
+  func hasExactLabel(_ label: String) -> Bool {
+    elements.contains { $0.label == label }
+  }
+
   func containsLabel(startingWith prefix: String) -> Bool {
     elements.contains { $0.label.hasPrefix(prefix) }
   }
 
-  func isVisible(_ element: XCUIElementSnapshot) -> Bool {
-    !element.frame.isEmpty && visibleFrame.contains(element.frame.insetBy(dx: 1, dy: 1))
+  func isVisible(_ element: XCUIElementSnapshot, above keyboard: CGRect? = nil) -> Bool {
+    let viewport = keyboard.map { visibleFrame.aboveKeyboardFrames([$0]) } ?? visibleFrame
+    return !element.frame.isEmpty && viewport.contains(element.frame.insetBy(dx: 1, dy: 1))
+  }
+
+  func hasVisibleText(_ label: String) -> Bool {
+    elements.contains { isVisible($0) && $0.label.split(separator: "\n").contains { $0 == label } }
+  }
+
+  var hasKeyboard: Bool { visibleFrame.maxY < frame.maxY }
+
+  var scrollViewport: CGRect {
+    var viewport = visibleFrame
+    if let tabs = elements.first(where: { $0.elementType == .tabBar }), !tabs.frame.isEmpty {
+      viewport.size.height = max(0, min(viewport.maxY, tabs.frame.minY) - viewport.minY)
+    }
+    let scrolls = elements.filter { $0.elementType == .scrollView }.map { $0.frame.intersection(viewport) }
+      .filter { !$0.isNull && $0.width > viewport.width / 2 && $0.height > 100 }
+    return scrolls.max(by: { $0.width * $0.height < $1.width * $1.height }) ?? viewport
   }
 }
 
@@ -1019,7 +1090,7 @@ private extension XCUIApplication {
   func waitForNativeTabCoordinate(_ name: String, file: StaticString, line: UInt) -> XCUICoordinate? {
     // Read the tab, viewport and keyboard from the same AX snapshot per poll.
     let frame = waitForStablePageFrame("A stable, enabled native tab above the keyboard is required: \(name)",
-                                       timeout: AppPageWait.nativeTabTarget, file: file, line: line) { [self] in
+                                       timeout: AppPageWait.touchTarget, file: file, line: line) { [self] in
       guard let root = try? snapshot() else { return nil }
       let page = PageAccessibilitySnapshot(root)
       guard let tab = page.nativeTab(name), tab.isEnabled, page.isVisible(tab) else { return nil }
@@ -1030,22 +1101,37 @@ private extension XCUIApplication {
   }
 
   func visiblePageFrame(of item: XCUIElementSnapshot) -> CGRect? {
-    let frame = item.frame
-    guard !frame.isEmpty && frameAboveKeyboard.contains(frame.insetBy(dx: 1, dy: 1)) else { return nil }
-    return frame
+    guard let root = try? snapshot(), PageAccessibilitySnapshot(root).isVisible(item, above: inputKeyboardFrame) else { return nil }
+    return item.frame
   }
 
-  func waitForStablePageTarget(_ item: XCUIElement, file: StaticString, line: UInt) -> Bool {
-    let frame = waitForStablePageFrame("A stable, enabled touch target above the keyboard is required: \(item)",
-                                       timeout: AppPageWait.transition, file: file, line: line) { [self] in
-      guard let target = try? item.snapshot(), target.isEnabled else { return nil }
-      return visiblePageFrame(of: target)
+  func waitForStablePageTarget(_ item: XCUIElement, hittable: Bool = false, showing title: String? = nil,
+                               file: StaticString = #filePath, line: UInt = #line) -> Bool {
+    let frame = waitForStablePageFrame("Stable, enabled touch target required\(title.map { " on \($0)" } ?? ""): \(item)",
+                                       timeout: AppPageWait.touchTarget, file: file, line: line,
+                                       whenStable: { !hittable || item.isHittable }) { [self] in
+      guard let target = try? item.snapshot(), target.isEnabled,
+            let root = try? snapshot() else { return nil }
+      let page = PageAccessibilitySnapshot(root)
+      guard page.isVisible(target, above: inputKeyboardFrame), title.map(page.hasVisibleText) ?? true else { return nil }
+      return target.frame
     }
     return frame != nil
   }
 
-  private func waitForStablePageFrame(_ message: @autoclosure () -> String, timeout: TimeInterval,
-                                      file: StaticString, line: UInt, reading frame: @escaping () -> CGRect?) -> CGRect? {
+  func waitForValue(_ expected: String, in field: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+    // typeText can return before a cold simulator has sent the final edit to the app.
+    waitForPageState("The field must contain the full typed value: \(expected)", timeout: AppPageWait.coldStart,
+                     file: file, line: line) {
+      guard let target = try? field.snapshot() else { return false }
+      return (target.value as? String) == expected
+    }
+  }
+
+  func waitForStablePageFrame(_ message: @autoclosure () -> String, timeout: TimeInterval,
+                              file: StaticString = #filePath, line: UInt = #line,
+                              whenStable isReady: @escaping () -> Bool = { true },
+                              reading frame: @escaping () -> CGRect?) -> CGRect? {
     var previous: CGRect?
     var unchangedSamples = 0
     let ready = waitForPageState(message(), timeout: timeout, file: file, line: line) {
@@ -1056,28 +1142,49 @@ private extension XCUIApplication {
       }
       unchangedSamples = current == previous ? unchangedSamples + 1 : 0
       previous = current
-      return unchangedSamples >= 2
+      return unchangedSamples >= 2 && isReady()
     }
     return ready ? previous : nil
   }
 
-  @discardableResult
-  func waitForInputKeyboard(timeout: TimeInterval = 10) -> XCUIElement {
-    let keyboard = keyboards.firstMatch
-    XCTAssertTrue(keyboard.waitForExistence(timeout: timeout), "The system input keyboard must appear")
+  func waitForInputKeyboard() {
+    waitForPageState("The system input keyboard must be visible") { [self] in inputKeyboardFrame != nil }
+    dismissKeyboardTutorial(appearanceTimeout: 3)
+  }
+
+  func dismissKeyboardTutorial(appearanceTimeout: TimeInterval = 0) {
     #if targetEnvironment(simulator)
     // A fresh simulator can expose the keyboard and accept typeText while
     // the system QuickPath tutorial still intercepts the next interaction.
     let tutorial = otherElements.matching(identifier: "UIContinuousPathIntroductionView").firstMatch
-    if tutorial.waitForExistence(timeout: 3) {
+    if appearanceTimeout > 0 ? tutorial.waitForExistence(timeout: appearanceTimeout) : tutorial.exists {
       let proceed = tutorial.buttons["Continue"].firstMatch
-      XCTAssertTrue(proceed.wait(for: \.isHittable, toEqual: true, timeout: timeout), "The keyboard tutorial must offer Continue")
-      proceed.tap()
-      XCTAssertTrue(tutorial.waitForNonExistence(timeout: timeout), "The keyboard tutorial must dismiss after Continue")
-      XCTAssertTrue(keyboard.waitForExistence(timeout: timeout), "The system input keyboard must remain after the tutorial")
+      // The tutorial's activation point can be invalid as its keyboard window
+      // mounts. Its own stable button frame provides the system touch location.
+      let proceedFrame = waitForStablePageFrame("The keyboard tutorial must offer a stable Continue action",
+                                                timeout: AppPageWait.touchTarget) { [self] in
+        guard let intro = try? tutorial.snapshot(), !intro.frame.isEmpty,
+              let target = try? proceed.snapshot(),
+              target.isEnabled, !target.frame.isEmpty, intro.frame.contains(target.frame) else { return nil }
+        let window = frame
+        guard window.contains(target.frame) else { return nil }
+        return target.frame.offsetBy(dx: -window.minX, dy: -window.minY)
+      }
+      guard let proceedFrame else { return }
+      coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: proceedFrame.midX, dy: proceedFrame.midY)).tap()
+      XCTAssertTrue(tutorial.waitForNonExistence(timeout: AppPageWait.transition), "The keyboard tutorial must dismiss after Continue")
+      waitForPageState("The system input keyboard must remain after the tutorial") { [self] in inputKeyboardFrame != nil }
     }
     #endif
-    return keyboard
+  }
+
+  var inputKeyboardFrame: CGRect? {
+    // XCTest exposes the system keyboard as a separate window. Some app
+    // snapshots omit it even when the dedicated keyboard query can see it.
+    let keyboard = keyboards.firstMatch
+    guard keyboard.exists, let frame = try? keyboard.snapshot().frame,
+          !frame.isEmpty, !frame.isInfinite, !frame.isNull else { return nil }
+    return frame
   }
 
   // Only the very first gesture after launch is eligible. A changed tab with
@@ -1087,19 +1194,24 @@ private extension XCUIApplication {
     let target = tabBars.buttons[title].firstMatch
     var lastFrame: CGRect?
     let ready = waitForPageSnapshot("The initial \(source) page and a stable, hittable \(title) tab must be ready",
-                                    timeout: AppPageWait.nativeTabTarget) { page in
+                                    timeout: AppPageWait.touchTarget) { page in
       guard page.nativeTab(source)?.isSelected == true,
             let tab = page.nativeTab(title), tab.isEnabled, !tab.isSelected, page.isVisible(tab),
-            marker.exists, target.isHittable else {
+            marker.exists else {
         lastFrame = nil
         return false
       }
       defer { lastFrame = tab.frame }
-      return tab.frame == lastFrame
+      return tab.frame == lastFrame && target.isHittable
     }
     guard ready != nil else { return }
     target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1)
-    if target.wait(for: \.isSelected, toEqual: true, timeout: 15) { return }
+    let selected = NSPredicate { [self] _, _ in
+      guard let root = try? snapshot() else { return false }
+      return PageAccessibilitySnapshot(root).nativeTab(title)?.isSelected == true
+    }
+    if XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: selected, object: nil)],
+                      timeout: AppPageWait.transition) == .completed { return }
     if previous.exists && previous.isSelected && target.exists && !target.isSelected
         && target.isEnabled && target.isHittable && marker.exists && !marker.frame.isEmpty
         && !destination.exists && !alerts.firstMatch.exists {
