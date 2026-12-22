@@ -1,6 +1,12 @@
 part of 'diagnostics.dart';
 
-typedef _DiagnosticSendFailure = ({DateTime at, String json, int bytes});
+typedef _DiagnosticSendFailure = ({
+  DateTime at,
+  String json,
+  int bytes,
+  String? computer,
+  int position,
+});
 
 class _DiagnosticSendFailures {
   static const maxBytes = 128 * 1024;
@@ -10,6 +16,9 @@ class _DiagnosticSendFailures {
   int _bytes = 1;
 
   bool get isEmpty => _entries.isEmpty;
+
+  Iterable<String> get computers =>
+      _entries.map((entry) => entry.computer).nonNulls;
 
   static bool includes(Map<String, Object> event) => switch (event) {
     {'kind': 'error', 'request': 'send'} => true,
@@ -22,20 +31,39 @@ class _DiagnosticSendFailures {
     _ => false,
   };
 
-  String? get encoded =>
-      isEmpty ? null : '[${_entries.map((entry) => entry.json).join(',')}]';
+  String? get encoded => encodedAfter(null);
 
-  DateTime? get nextExpiry {
+  Iterable<_DiagnosticSendFailure> _entriesAfter(int? position) =>
+      position == null
+      ? _entries
+      : _entries.where((entry) => entry.position > position);
+
+  String? encodedAfter(int? position) {
+    final entries = _entriesAfter(position);
+    return entries.isEmpty
+        ? null
+        : '[${entries.map((entry) => entry.json).join(',')}]';
+  }
+
+  DateTime? get nextExpiry => expiryAfter(null);
+
+  DateTime? expiryAfter(int? position) {
     DateTime? oldest;
-    for (final entry in _entries) {
+    for (final entry in _entriesAfter(position)) {
       if (oldest == null || entry.at.isBefore(oldest)) oldest = entry.at;
     }
     return oldest?.add(_retention);
   }
 
-  void add(Map<String, Object> event, DateTime at) {
+  void add(Map<String, Object> event, DateTime at, {required int position}) {
     final json = jsonEncode(event);
-    _append((at: at, json: json, bytes: utf8.encode(json).length + 1));
+    _append((
+      at: at,
+      json: json,
+      bytes: utf8.encode(json).length + 1,
+      computer: event['computer'] as String?,
+      position: position,
+    ));
   }
 
   void _append(_DiagnosticSendFailure entry) {
@@ -52,7 +80,7 @@ class _DiagnosticSendFailures {
     clear();
     for (final event in stored.where(includes)) {
       final at = DateTime.parse(event['at'] as String);
-      if (_withinRetention(at, now)) add(event, at);
+      if (_withinRetention(at, now)) add(event, at, position: 0);
     }
     for (final entry in early) {
       if (_withinRetention(entry.at, now)) _append(entry);
@@ -63,6 +91,24 @@ class _DiagnosticSendFailures {
     final count = _entries.length;
     _entries.removeWhere((entry) {
       if (_withinRetention(entry.at, now)) return false;
+      _bytes -= entry.bytes;
+      return true;
+    });
+    return count != _entries.length;
+  }
+
+  int? oldestPositionAfter(int? position) {
+    int? oldest;
+    for (final entry in _entriesAfter(position)) {
+      oldest = min(oldest ?? entry.position, entry.position);
+    }
+    return oldest;
+  }
+
+  bool discardThrough(int position) {
+    final count = _entries.length;
+    _entries.removeWhere((entry) {
+      if (entry.position > position) return false;
       _bytes -= entry.bytes;
       return true;
     });

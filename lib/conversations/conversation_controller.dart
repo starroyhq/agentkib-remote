@@ -149,6 +149,8 @@ class ConversationController extends ChangeNotifier {
           .firstOrNull
           ?.title;
   final AgentKibClient client;
+  DiagnosticComputerScope get _diagnosticComputer =>
+      host.diagnostics.captureComputer(client);
   final int hostGeneration;
   final String? _bootId, _deviceId;
   String? _historyScope;
@@ -465,13 +467,14 @@ class ConversationController extends ChangeNotifier {
     // control-state read. The settings form read does not update live state.
     const stale = ApiException('stale_state', controlOutcome: 'not-dispatched');
     final delivery = _liveDelivery;
+    final computer = _diagnosticComputer;
     final LiveState next;
     try {
       final read = await client.live(session.id);
       next = delivery == _liveDelivery ? read : live ?? read;
     } catch (error) {
       if (_current(epoch)) {
-        _recordConnectionFailure(error, DiagnosticRequest.live);
+        _recordConnectionFailure(error, DiagnosticRequest.live, computer);
       }
       // This read happens before any attempt to dispatch the composer action.
       throw stale;
@@ -2091,11 +2094,12 @@ class ConversationController extends ChangeNotifier {
     try {
       if (!_current(epoch)) return;
       if (watch && client.supportsControl) {
+        final computer = _diagnosticComputer;
         _subscription = client
             .watchSession(session.id)
             .listen(
               (update) {
-                if (_current(epoch)) _onUpdate(update);
+                if (_current(epoch)) _onUpdate(update, computer);
               },
               onError: (Object e) {
                 if (_current(epoch)) {
@@ -2105,6 +2109,7 @@ class ConversationController extends ChangeNotifier {
                     _recordConnectionFailure(
                       e,
                       DiagnosticRequest.conversationStream,
+                      computer,
                     );
                   }
                   error = e;
@@ -2166,6 +2171,7 @@ class ConversationController extends ChangeNotifier {
         if (client.supportsControl)
           () async {
             if (AgentKibClient.controlledAgents.contains(session.agent)) {
+              final computer = _diagnosticComputer;
               try {
                 final next = await client.sessionCapabilities(
                   session.id,
@@ -2179,7 +2185,11 @@ class ConversationController extends ChangeNotifier {
               } on ApiException catch (e) {
                 if (e.statusCode != 404) {
                   if (_current(epoch)) {
-                    _recordConnectionFailure(e, DiagnosticRequest.capabilities);
+                    _recordConnectionFailure(
+                      e,
+                      DiagnosticRequest.capabilities,
+                      computer,
+                    );
                   }
                   rethrow;
                 }
@@ -2321,7 +2331,7 @@ class ConversationController extends ChangeNotifier {
     }
   }
 
-  void _onUpdate(ConversationUpdate update) {
+  void _onUpdate(ConversationUpdate update, DiagnosticComputerScope? computer) {
     if (!valid || _suspended || update.state.sessionId != session.id) return;
     final diagnosticState = switch (update.event.type) {
       'connected' => DiagnosticConnectionState.connected,
@@ -2335,12 +2345,14 @@ class ConversationController extends ChangeNotifier {
         hostKey: client.connection.baseUri.origin,
         sessionKey: session.id,
         event: update.event,
+        computer: computer,
       );
     } else if (diagnosticState != null) {
       host.diagnostics.recordConnection(
         hostKey: client.connection.baseUri.origin,
         sessionKey: session.id,
         state: diagnosticState,
+        computer: computer,
       );
     }
     if (update.event.type == 'access-changed' ||
@@ -2572,6 +2584,7 @@ class ConversationController extends ChangeNotifier {
           request = _historyReloadEpoch,
           pageEpoch = history.generation,
           latestRead = history.beginLatestPageRead();
+      final computer = _diagnosticComputer;
       try {
         final page = await client.events(session.id);
         if (!_current(epoch)) return;
@@ -2584,7 +2597,7 @@ class ConversationController extends ChangeNotifier {
         _changed();
       } catch (e) {
         if (_current(epoch) && request == _historyReloadEpoch) {
-          _recordConnectionFailure(e, DiagnosticRequest.history);
+          _recordConnectionFailure(e, DiagnosticRequest.history, computer);
           error = e;
           _changed();
         }
@@ -2609,6 +2622,7 @@ class ConversationController extends ChangeNotifier {
       hostKey: client.connection.baseUri.origin,
       sessionKey: session.id,
       state: DiagnosticConnectionState.suspended,
+      computer: _diagnosticComputer,
     );
     ++_loadEpoch;
     ++_referenceEpoch;
@@ -2634,6 +2648,7 @@ class ConversationController extends ChangeNotifier {
       return;
     }
     final epoch = _loadEpoch, request = ++_capabilityEpoch;
+    final computer = _diagnosticComputer;
     try {
       final next = await client.sessionCapabilities(
         session.id,
@@ -2647,7 +2662,7 @@ class ConversationController extends ChangeNotifier {
       }
     } catch (e) {
       if (_current(epoch) && request == _capabilityEpoch) {
-        _recordConnectionFailure(e, DiagnosticRequest.capabilities);
+        _recordConnectionFailure(e, DiagnosticRequest.capabilities, computer);
         error = e;
         _changed();
       }
@@ -2729,6 +2744,7 @@ class ConversationController extends ChangeNotifier {
     final epoch = _loadEpoch,
         revision = live?.revision,
         request = ++_settingsEpoch;
+    final computer = _diagnosticComputer;
     try {
       final value = await client.sessionSettings(
         session.id,
@@ -2751,7 +2767,7 @@ class ConversationController extends ChangeNotifier {
     } catch (e) {
       // Settings are optional; reading the conversation must still work.
       if (_current(epoch) && request == _settingsEpoch) {
-        _recordConnectionFailure(e, DiagnosticRequest.settings);
+        _recordConnectionFailure(e, DiagnosticRequest.settings, computer);
       }
     }
   }
@@ -3226,6 +3242,7 @@ class ConversationController extends ChangeNotifier {
       viaRelay: viaRelay,
       resolved: [...resolvedReferences],
       waitsForSettings: preparation != null,
+      computer: _diagnosticComputer,
     )..requestId = const Uuid().v4();
     if (bindsNativeMessage) draft.nativeMessageId = draft.requestId;
     draft.previewId = draft.nativeMessageId ?? 'submitted:${draft.requestId}';
@@ -3423,7 +3440,11 @@ class ConversationController extends ChangeNotifier {
       return result;
     } catch (e) {
       if (_current(epoch) && dispatched) {
-        _recordConnectionFailure(e, DiagnosticRequest.forSubmission(operation));
+        _recordConnectionFailure(
+          e,
+          DiagnosticRequest.forSubmission(operation),
+          draft.computer,
+        );
       }
       if (viaRelay && valid && e is ApiException && !e.outcomeUnknown) {
         relaySendFailure = e;
@@ -3496,10 +3517,11 @@ class ConversationController extends ChangeNotifier {
     int epoch,
     Future<T> Function() run,
   ) async {
+    final computer = _diagnosticComputer;
     try {
       return await run();
     } catch (error) {
-      if (_current(epoch)) _recordConnectionFailure(error, request);
+      if (_current(epoch)) _recordConnectionFailure(error, request, computer);
       rethrow;
     }
   }
@@ -3511,14 +3533,18 @@ class ConversationController extends ChangeNotifier {
         () => client.receipt(requestId),
       );
 
-  void _recordConnectionFailure(Object error, DiagnosticRequest request) =>
-      host.diagnostics.recordError(
-        error,
-        source: DiagnosticErrorSource.conversation,
-        request: request,
-        hostKey: client.connection.baseUri.origin,
-        sessionKey: session.id,
-      );
+  void _recordConnectionFailure(
+    Object error,
+    DiagnosticRequest request,
+    DiagnosticComputerScope? computer,
+  ) => host.diagnostics.recordError(
+    error,
+    source: DiagnosticErrorSource.conversation,
+    request: request,
+    hostKey: client.connection.baseUri.origin,
+    sessionKey: session.id,
+    computer: computer,
+  );
 
   Future<void> _checkRelayReceipt() async {
     if (_uncertainSend?.viaRelay != true ||
@@ -3781,6 +3807,7 @@ class ConversationController extends ChangeNotifier {
       sessionKey: session.id,
       operation: DiagnosticOperation.fromWire(draft.operation),
       outcome: outcome,
+      computer: draft.computer,
     );
   }
 
@@ -4886,6 +4913,7 @@ class _SubmittedDraft {
     required this.viaRelay,
     this.resolved = const [],
     this.waitsForSettings = false,
+    this.computer,
   });
   final String operation, text;
   final List<ResolvedHistoryReference> resolved;
@@ -4907,6 +4935,7 @@ class _SubmittedDraft {
   ];
   final bool viaRelay;
   final bool waitsForSettings;
+  final DiagnosticComputerScope? computer;
   String? requestId;
   _AdmissionTurn? admissionAttempt;
   String? nativeMessageId;

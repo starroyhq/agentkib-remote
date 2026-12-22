@@ -507,7 +507,6 @@ class _AgentKibAppState extends ConsumerState<AgentKibApp>
           return;
         }
         ref.read(hostProvider).disconnect(clearCatalogSnapshots: true);
-        ref.read(diagnosticsProvider).clear();
         // Initial sign-in owns its route: registration must keep recovery
         // codes visible, and sign-in returns to the page that opened it.
         // Only invalidate navigation when an existing identity has ended.

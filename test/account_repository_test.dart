@@ -88,6 +88,77 @@ AccountRepository repository(
 
 void main() {
   test(
+    'diagnostic login retires before logout is sent and only once',
+    () async {
+      const session = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+      final requestStarted = Completer<void>(),
+          reply = Completer<http.Response>();
+      final paths = <String>[];
+      final repo = repository(MemorySecretStore(), (request) {
+        paths.add(request.url.path);
+        if (isLogin(request)) return response(tokens());
+        if (request.url.path == '/v1/account/sessions') {
+          return response({
+            'sessions': [
+              {'id': session, 'current': true},
+            ],
+          });
+        }
+        expect(request.url.path, '/v1/auth/logout');
+        expect(request.method, 'POST');
+        requestStarted.complete();
+        return reply.future;
+      });
+      final boundaries = <int>[];
+      final subscription = repo.diagnosticLoginBoundaries.listen((_) {
+        boundaries.add(repo.diagnosticLogin.generation);
+      });
+      addTearDown(subscription.cancel);
+
+      await repo.login(username: 'account_a', password: 'example-password');
+      expect(repo.diagnosticLogin.sessionId, isNull);
+      expect(paths, ['/v1/auth/native/login']);
+      await repo.currentSessionId();
+      expect(repo.diagnosticLogin.sessionId, session);
+
+      final logout = repo.logout();
+      await requestStarted.future;
+      expect(repo.profile?.id, 'account_a');
+      expect(boundaries, [1, 2]);
+      expect(repo.diagnosticLogin.accountId, isNull);
+      expect(repo.diagnosticLogin.signedOut, isFalse);
+
+      reply.complete(response({'ok': true}));
+      await logout;
+      expect(repo.diagnosticLogin.signedOut, isTrue);
+      expect(boundaries, [1, 2]);
+    },
+  );
+
+  test(
+    'a failed initial login leaves confirmed sign-out in the same diagnostic generation',
+    () async {
+      final store = MemorySecretStore();
+      final repo = repository(store, (request) {
+        expect(isLogin(request), isTrue);
+        return response(tokens());
+      });
+      expect(repo.diagnosticLogin.signedOut, isFalse);
+      await repo.initialize();
+      expect(repo.diagnosticLogin.signedOut, isTrue);
+      final before = repo.diagnosticLogin;
+
+      store.onWrite = (_, _) async =>
+          throw StateError('synthetic store write failure');
+      await expectLater(
+        repo.login(username: 'account_a', password: 'example-password'),
+        throwsA(failure('secure_storage_unavailable')),
+      );
+      expect(repo.diagnosticLogin, before);
+    },
+  );
+
+  test(
     'push status reads only this login and requires a boolean relay fact',
     () async {
       Json status = {

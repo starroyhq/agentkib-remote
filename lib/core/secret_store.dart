@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
@@ -16,6 +17,9 @@ class PlatformSecretStore implements SecretStore {
     iOptions: IOSOptions(
       accessibility: KeychainAccessibility.first_unlock_this_device,
     ),
+  );
+  static const _androidPersistence = MethodChannel(
+    'ai.agentkib.remote/diagnostics_secure_storage',
   );
 
   /// Names this installation, in the secure store and in a file of the app.
@@ -42,6 +46,25 @@ class PlatformSecretStore implements SecretStore {
   Future<void> delete(String key) async {
     await _installed();
     await _storage.delete(key: key);
+  }
+
+  /// Wait for the encrypted write to survive Android process termination.
+  Future<void> writeDurably(String key, String value) async {
+    await write(key, value);
+    await _confirmAndroidPersistence();
+  }
+
+  /// Wait for the encrypted delete to survive Android process termination.
+  Future<void> deleteDurably(String key) async {
+    await delete(key);
+    await _confirmAndroidPersistence();
+  }
+
+  static Future<void> _confirmAndroidPersistence() async {
+    if (!Platform.isAndroid) return;
+    if (await _androidPersistence.invokeMethod<bool>('commit') != true) {
+      throw PlatformException(code: 'secure_storage_commit_failed');
+    }
   }
 
   /// Runs [_claimInstallation] once per process, before the first read or
