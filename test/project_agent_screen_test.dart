@@ -387,57 +387,63 @@ void main() {
     },
   );
 
-  testWidgets("opens a Worker in place of the Project Agent's conversation", (
-    tester,
-  ) async {
-    when(() => client.projectAgent('s')).thenAnswer(
-      (_) async =>
-          ProjectAgentStatus.fromJson({'lead': _lead, 'capable': true}),
-    );
-    final router = GoRouter(
-      initialLocation: '/list',
-      routes: [
-        GoRoute(path: '/list', builder: (_, _) => const Text('list')),
-        GoRoute(
-          path: '/conversation/:id',
-          builder: (_, state) => Builder(
-            builder: (context) => TextButton(
-              onPressed: () => Navigator.push<void>(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => ProjectAgentScreen(controller: controller),
+  testWidgets(
+    "opens a Worker on top of ProjectAgentScreen so back returns to the Project Agent",
+    (tester) async {
+      when(() => client.projectAgent('s')).thenAnswer(
+        (_) async =>
+            ProjectAgentStatus.fromJson({'lead': _lead, 'capable': true}),
+      );
+      final router = GoRouter(
+        initialLocation: '/list',
+        routes: [
+          GoRoute(path: '/list', builder: (_, _) => const Text('list')),
+          GoRoute(
+            path: '/conversation/:id',
+            builder: (_, state) => Builder(
+              builder: (context) => TextButton(
+                onPressed: () => Navigator.push<void>(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => ProjectAgentScreen(controller: controller),
+                  ),
                 ),
+                child: Text('conversation ${state.pathParameters['id']}'),
               ),
-              child: Text('conversation ${state.pathParameters['id']}'),
             ),
           ),
+        ],
+      );
+      addTearDown(router.dispose);
+      await tester.pumpWidget(
+        MaterialApp.router(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          routerConfig: router,
         ),
-      ],
-    );
-    addTearDown(router.dispose);
-    await tester.pumpWidget(
-      MaterialApp.router(
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        routerConfig: router,
-      ),
-    );
-    unawaited(router.push('/conversation/s'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('conversation s'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('api'));
-    await tester.pumpAndSettle();
-    // One conversation is on screen at a time: the Worker's took the place of
-    // the Project Agent's, and of this page over it.
-    expect(find.text('conversation codex-1'), findsOneWidget);
-    expect(find.byType(ProjectAgentScreen), findsNothing);
-    expect(find.text('conversation s', skipOffstage: false), findsNothing);
-    // Back leads to where the Project Agent's conversation was opened from.
-    router.pop();
-    await tester.pumpAndSettle();
-    expect(find.text('list'), findsOneWidget);
-    expect(find.text('conversation codex-1'), findsNothing);
-  });
+      );
+      unawaited(router.push('/conversation/s'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('conversation s'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('api'));
+      await tester.pumpAndSettle();
+      // Worker opens on top of ProjectAgentScreen so back preserves the path to
+      // the Project Agent and its lead conversation.
+      expect(find.text('conversation codex-1'), findsOneWidget);
+      router.pop();
+      await tester.pumpAndSettle();
+      expect(find.byType(ProjectAgentScreen), findsOneWidget);
+      await Navigator.maybePop(
+        tester.element(find.byType(ProjectAgentScreen)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('conversation s'), findsOneWidget);
+      router.pop();
+      await tester.pumpAndSettle();
+      expect(find.text('list'), findsOneWidget);
+      expect(find.text('conversation codex-1'), findsNothing);
+    },
+  );
 
   for (final reason in ['usage-limit', 'report-undelivered']) {
     testWidgets(
@@ -1102,6 +1108,9 @@ void main() {
         scrollable: find.byType(Scrollable).first,
       );
       await tester.tap(find.byKey(const ValueKey('worker-role-clear')));
+      await tester.pumpAndSettle();
+      expect(find.text('清除 api 的职责？'), findsOneWidget);
+      await tester.tap(find.text('清除职责').last);
       await tester.pumpAndSettle();
       verify(
         () => client.manageProjectAgent(

@@ -167,7 +167,6 @@ Future<void> showConversationMenu(
                 session.archived ? s.unarchive : s.archive,
                 Icons.archive_outlined,
                 enabled: controls.allowed(archive),
-                destructive: !session.archived,
               ),
             if (offered('delete'))
               item(

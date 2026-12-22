@@ -6,8 +6,10 @@ import 'package:flutter_adaptive_liquid_glass/flutter_adaptive_liquid_glass.dart
 import 'package:go_router/go_router.dart';
 
 import '../core/strings.dart';
+import '../hosts/host_repository.dart';
 import '../ui/common.dart';
 import '../ui/duo_layout.dart';
+import '../ui/toast.dart';
 import 'advanced_screen.dart';
 import 'conversation_controller.dart';
 import 'new_conversation_screen.dart';
@@ -525,6 +527,18 @@ class ConversationControls extends ChangeNotifier {
       await perform(context, c.host.refresh);
       if (!context.mounted || !c.valid) return result;
       if (action == 'archive') {
+        final host = c.host;
+        final hostGeneration = host.generation;
+        final sessionId = c.session.id;
+        final agent = c.session.agent;
+        showAppToast(
+          context,
+          context.strings.sessionArchived,
+          actionLabel: context.strings.undo,
+          onAction: () => unawaited(
+            _undoArchiveSession(host, hostGeneration, sessionId, agent),
+          ),
+        );
         context.go('/sessions');
         return result;
       }
@@ -534,9 +548,11 @@ class ConversationControls extends ChangeNotifier {
         final session = c.host.catalog?.sessions
             .where((item) => item.id == result.sessionId)
             .firstOrNull;
-        context.go(
-          '/conversation/${Uri.encodeComponent(result.sessionId!)}',
-          extra: session,
+        unawaited(
+          context.push(
+            '/conversation/${Uri.encodeComponent(result.sessionId!)}',
+            extra: session,
+          ),
         );
         return result;
       }
@@ -546,7 +562,7 @@ class ConversationControls extends ChangeNotifier {
   }
 
   /// Dispatches a queue action only against the snapshot the person saw.
-  Future<void> runQueue(
+  Future<ControlResult?> runQueue(
     BuildContext context,
     SessionQueue snapshot,
     String action, {
@@ -554,9 +570,9 @@ class ConversationControls extends ChangeNotifier {
   }) async {
     if (!identical(snapshot, queue) || !queueFresh) {
       _showStaleQueue(context);
-      return;
+      return null;
     }
-    await run(context, action, parameters: parameters, revision: queueRevision);
+    return run(context, action, parameters: parameters, revision: queueRevision);
   }
 
   void clearStaleAction() {
@@ -645,15 +661,33 @@ class ConversationControls extends ChangeNotifier {
     initial: session.title,
   );
 
-  /// Archives after confirmation, or restores an archived conversation.
+  /// Archives or restores a conversation directly; archiving is reversible and
+  /// offers an immediate undo toast.
   Future<void> toggleArchive(BuildContext context) async {
-    final s = context.strings;
     final action = session.archived ? 'unarchive' : 'archive';
-    if (action == 'archive' &&
-        !await confirmAction(context, s.archive, s.archiveHint)) {
-      return;
-    }
     if (context.mounted) await run(context, action);
+  }
+
+  static Future<void> _undoArchiveSession(
+    HostRepository host,
+    int hostGeneration,
+    String sessionId,
+    String agent,
+  ) async {
+    final client = host.client;
+    if (host.generation != hostGeneration || client == null) return;
+    try {
+      await client.runSessionManagement(
+        sessionId,
+        agent: agent,
+        action: 'unarchive',
+      );
+    } catch (_) {
+      // Never automatically replay; refresh reflects actual host state.
+    }
+    if (host.generation == hostGeneration) {
+      await host.refresh().catchError((Object _) {});
+    }
   }
 
   Future<void> openSettings(

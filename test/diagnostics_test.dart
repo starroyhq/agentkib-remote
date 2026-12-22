@@ -166,6 +166,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('diagnostics-clear')));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Clear events').last);
+    await tester.pumpAndSettle();
     expect(store.containsKey(_persistedSendFailures), isFalse);
     expect(log.hasEvents, isFalse);
   });
@@ -1392,6 +1394,8 @@ void main() {
       ).pop();
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('diagnostics-clear')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Clear events').last);
       await tester.pumpAndSettle();
       expect(log.length, 0);
       expect(

@@ -170,11 +170,17 @@ Future<void> _openRevocation(
   await tester.pumpAndSettle();
   await tester.tap(find.text('Revoke').last);
   await tester.pumpAndSettle();
-  expect(find.text('Confirm'), findsOneWidget);
+  expect(
+    find.text(
+      'Revoke access for Computer ${device.id.substring(0, 8)}? Pair it again to reconnect',
+    ),
+    findsOneWidget,
+  );
+  expect(find.textContaining(device.id), findsNothing);
 }
 
 Future<void> _verifyAndConfirm(WidgetTester tester) async {
-  await tester.tap(find.text('Confirm'));
+  await tester.tap(find.text('Revoke').last);
   await tester.pumpAndSettle();
   final password = find.byKey(const ValueKey('reauth-password'));
   await tester.enterText(password, _password);

@@ -2390,9 +2390,10 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
         _hasDraftContent &&
         (controller.canSubmitDraft('send') ||
             alternatives.any(controller.canSubmitDraft));
-    // With a sendable draft the button sends, also while the agent runs.
-    // An unsendable draft still allows the current turn to be stopped.
-    // A send or stop under way shows progress on its own button.
+    // While running with an empty draft, only stop is shown. As soon as a
+    // draft exists (text, attachment, upload, reference or resource), stop
+    // stays independently visible beside send so unsendable drafts dim send
+    // instead of flipping it into stop.
     final live = controller.live;
     final running =
         live != null &&
@@ -2403,12 +2404,11 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
     final stopBusy = controller.acting && _stopping || live?.cancelling == true;
     final sendBusy =
         controller.acting && _sending && !controller.sendingDraft && !stopBusy;
-    final showStop =
-        !sendBusy &&
-        (stopBusy ||
-            !sendable &&
-                (!waitingForConnection && controller.canStop ||
-                    running && !_hasDraftContent));
+    final hasDraft = _hasDraftContent || controller.draftUploads.isNotEmpty;
+    final stopVisible =
+        stopBusy || running || (!waitingForConnection && controller.canStop);
+    final showStop = stopVisible;
+    final showSend = !stopVisible || hasDraft || sendBusy;
     final plan = _plan;
     final model = composerModelDisplay(
       controller.effectiveSettings,
@@ -2531,12 +2531,19 @@ class _ConversationScreenState extends ConsumerState<ConversationScreen>
             )
           : null,
       showStop: showStop,
-      onStop: !waitingForConnection && controller.canStop ? _stop : null,
-      onSend: sendable ? (anchor) => _sendingWhile(_sendPressed(anchor)) : null,
-      onSendLongPress: sendable
+      showSend: showSend,
+      stopBusy: stopBusy,
+      sendBusy: sendBusy,
+      onStop: !waitingForConnection && controller.canStop && !stopBusy && !sendBusy
+          ? _stop
+          : null,
+      onSend: sendable && !stopBusy && !sendBusy
+          ? (anchor) => _sendingWhile(_sendPressed(anchor))
+          : null,
+      onSendLongPress: sendable && !stopBusy && !sendBusy
           ? (anchor) => _sendingWhile(_sendLongPressed(anchor))
           : null,
-      busy: showStop ? stopBusy : sendBusy,
+      busy: stopBusy || sendBusy,
     );
 
     // `/` 命令菜单浮在输入框正上方，被拒说明留在下方；仅对可输入的托管会话出现。

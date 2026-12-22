@@ -2375,6 +2375,38 @@
   "@requestBusy": {
     "description": "Short message when the computer refuses a request with operation_busy."
   },
+  "undo": "Undo",
+  "discardChangesTitle": "Discard changes?",
+  "discardChangesHint": "Unsaved edits will be lost",
+  "discardChanges": "Discard",
+  "clearDiagnosticsConfirm": "Clear all recorded diagnostic events on this device?",
+  "diagnosticsCleared": "Diagnostic events cleared",
+  "projectAgentRoleClearConfirm": "Clear {name}'s role?",
+  "@projectAgentRoleClearConfirm": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "projectAgentRoleClearedToast": "Cleared {name}'s role",
+  "@projectAgentRoleClearedToast": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "queueItemRemoved": "Removed from queue",
+  "sessionArchived": "Conversation archived",
+  "revokeComputerConfirm": "Revoke access for {name}? Pair it again to reconnect",
+  "@revokeComputerConfirm": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "@capsuleSubagentsCount": {
     "placeholders": {
       "count": {

@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 
 import '../core/strings.dart';
 import '../ui/app_theme.dart';
+import '../ui/common.dart';
 import '../ui/form_fields.dart';
 import '../ui/tokens.dart';
 import 'project_agent_reasons.dart';
@@ -22,6 +23,7 @@ class WorkerRoleEditor extends StatefulWidget {
     required this.onSave,
     required this.onClear,
     required this.onCancel,
+    this.onDirtyChanged,
     this.failure,
     this.recoveryAction,
   });
@@ -34,6 +36,7 @@ class WorkerRoleEditor extends StatefulWidget {
   final Future<void> Function(WorkerRoleInput role) onSave;
   final Future<void> Function() onClear;
   final VoidCallback onCancel;
+  final ValueChanged<bool>? onDirtyChanged;
   final ProjectAgentFailure? failure;
   final Widget? recoveryAction;
 
@@ -44,6 +47,18 @@ class WorkerRoleEditor extends StatefulWidget {
 class _WorkerRoleEditorState extends State<WorkerRoleEditor> {
   late final TextEditingController _labelController;
   late final TextEditingController _descriptionController;
+  bool _dirty = false;
+
+  bool get _hasUnsavedChanges =>
+      _labelController.text != (widget.initialRole?.label ?? '') ||
+      _descriptionController.text != (widget.initialRole?.description ?? '');
+
+  void _reportDirty() {
+    final next = _hasUnsavedChanges;
+    if (next == _dirty) return;
+    _dirty = next;
+    widget.onDirtyChanged?.call(next);
+  }
 
   @override
   void initState() {
@@ -63,6 +78,7 @@ class _WorkerRoleEditorState extends State<WorkerRoleEditor> {
       _labelController.text = widget.initialRole?.label ?? '';
       _descriptionController.text = widget.initialRole?.description ?? '';
     }
+    _reportDirty();
   }
 
   @override
@@ -77,6 +93,7 @@ class _WorkerRoleEditorState extends State<WorkerRoleEditor> {
       _labelController.text = sanitizeSingleLineRoleLabel(preset.label);
       _descriptionController.text = preset.description;
     });
+    _reportDirty();
   }
 
   @override
@@ -158,7 +175,10 @@ class _WorkerRoleEditorState extends State<WorkerRoleEditor> {
               );
             }),
           ],
-          onChanged: (_) => setState(() {}),
+          onChanged: (_) {
+            setState(() {});
+            _reportDirty();
+          },
           style: TextStyle(fontSize: 16, color: colors.textPrimary),
           decoration: InputDecoration(
             hintText: s.projectAgentRoleLabelPlaceholder,
@@ -202,7 +222,10 @@ class _WorkerRoleEditorState extends State<WorkerRoleEditor> {
           maxLines: 8,
           keyboardType: TextInputType.multiline,
           textInputAction: TextInputAction.newline,
-          onChanged: (_) => setState(() {}),
+          onChanged: (_) {
+            setState(() {});
+            _reportDirty();
+          },
           style: TextStyle(fontSize: 15, height: 1.45, color: colors.textPrimary),
           decoration: InputDecoration(
             hintText: s.projectAgentRoleDescriptionPlaceholder,
@@ -242,7 +265,26 @@ class _WorkerRoleEditorState extends State<WorkerRoleEditor> {
           const SizedBox(height: 10),
           OutlinedButton(
             key: const ValueKey('worker-role-clear'),
-            onPressed: disabled ? null : widget.onClear,
+            style: OutlinedButton.styleFrom(
+              foregroundColor: disabled ? null : colors.failed.text,
+              side: disabled
+                  ? null
+                  : BorderSide(color: colors.failed.main.withValues(alpha: .45)),
+            ),
+            onPressed: disabled
+                ? null
+                : () async {
+                    if (await confirmAction(
+                          context,
+                          s.projectAgentRoleClear,
+                          s.projectAgentRoleClearConfirm(widget.workerName),
+                          destructive: true,
+                          confirmLabel: s.projectAgentRoleClear,
+                        ) &&
+                        mounted) {
+                      await widget.onClear();
+                    }
+                  },
             child: Text(s.projectAgentRoleClear),
           ),
         ],

@@ -423,10 +423,8 @@ void main() {
       _expectNoConversationReads(client);
       await tester.tap(find.byKey(const ValueKey('conversation-reauthorize')));
       await _pump(tester);
-      expect(
-        router.routeInformationProvider.value.uri.path,
-        ComputersScreen.path,
-      );
+      expect(find.byType(ComputersScreen), findsOneWidget);
+      expect(router.canPop(), isTrue);
       expect(tester.takeException(), isNull);
     },
   );

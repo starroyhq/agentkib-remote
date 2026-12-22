@@ -959,6 +959,51 @@ class AppDiagnostics extends ChangeNotifier {
     _scheduleSave(_storageKey);
   }
 
+  /// Clears recorded events and returns an in-memory snapshot for immediate
+  /// user-initiated undo within the same scope.
+  DiagnosticUndoSnapshot? clearWithUndo() {
+    if (_disposed || !hasEvents) return null;
+    final savedEvents = [
+      for (final event in _events) Map<String, Object>.of(event),
+    ];
+    final encodedFailures = _sendFailures.encoded;
+    final savedFailures = encodedFailures == null
+        ? const <Map<String, Object>>[]
+        : (jsonDecode(encodedFailures) as List)
+              .whereType<Map>()
+              .map((entry) => entry.cast<String, Object>())
+              .toList(growable: false);
+    final savedSalt = List<int>.of(_salt, growable: false);
+    clear();
+    return DiagnosticUndoSnapshot._(
+      events: savedEvents,
+      sendFailures: savedFailures,
+      salt: savedSalt,
+      clearGeneration: _generation,
+    );
+  }
+
+  /// Restores a snapshot captured by [clearWithUndo] if no subsequent clear or
+  /// account scope reset has superseded it.
+  void restoreUndo(DiagnosticUndoSnapshot snapshot) {
+    if (_disposed || _generation != snapshot.clearGeneration) return;
+    final addedSinceClear = _events.toList(growable: false);
+    _events.clear();
+    final combined = [...snapshot.events, ...addedSinceClear];
+    final start = combined.length > capacity ? combined.length - capacity : 0;
+    for (var i = start; i < combined.length; i++) {
+      _events.add(combined[i]);
+    }
+    final now = _now().toUtc();
+    _sendFailures.restore(snapshot.sendFailures, now);
+    _scheduleSendFailureExpiry(now);
+    _salt = List<int>.of(snapshot.salt, growable: false);
+    _generation++;
+    _notifyAfterBuild();
+    _scheduleSave(_sendFailureStorageKey);
+    _scheduleSave(_storageKey);
+  }
+
   @override
   void dispose() {
     _disposed = true;
@@ -1005,6 +1050,22 @@ class AppDiagnostics extends ChangeNotifier {
         ],
     });
   }
+}
+
+/// Detached diagnostic event snapshot used for immediate user-initiated undo
+/// after clearing events within the same account scope.
+final class DiagnosticUndoSnapshot {
+  const DiagnosticUndoSnapshot._({
+    required this.events,
+    required this.sendFailures,
+    required this.salt,
+    required this.clearGeneration,
+  });
+
+  final List<Map<String, Object>> events;
+  final List<Map<String, Object>> sendFailures;
+  final List<int> salt;
+  final int clearGeneration;
 }
 
 final appDiagnostics = AppDiagnostics(loadStore: SharedPreferences.getInstance);
