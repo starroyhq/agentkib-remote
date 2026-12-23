@@ -138,7 +138,11 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         localizationsDelegates: AppLocalizations.localizationsDelegates,
-        home: ProjectAgentScreen(controller: controller),
+        home: ProjectAgentScreen(
+          controller: controller,
+          monotonicMilliseconds: () =>
+              tester.binding.clock.now().millisecondsSinceEpoch,
+        ),
       ),
     );
     await tester.pump();
@@ -148,7 +152,7 @@ void main() {
   testWidgets('shows only a future Worker recheck from the host overview', (
     tester,
   ) async {
-    const hostNow = 1796370000000;
+    var hostNow = 1796370000000;
     Map<String, Object?> worker(String sessionId, [int? retryAt]) => {
       'name': sessionId,
       'sessionId': sessionId,
@@ -175,8 +179,62 @@ void main() {
     await tester.pump();
     expect(find.text('pending-worker'), findsOneWidget);
     expect(find.textContaining('Check again in'), findsNothing);
+
+    hostNow += 10000;
+    workers = [worker('pending-worker', hostNow + 2000)];
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump();
+    expect(find.text('Check again in 2 s'), findsOneWidget);
+    verify(() => client.projectAgent('s')).called(3);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  for (final editSettings in [false, true]) {
+    testWidgets(
+      'expires a Worker recheck on the same overview (edit settings: $editSettings)',
+      (tester) async {
+        const hostNow = 1796370000000;
+        final overview = ProjectAgentStatus.fromJson({
+          'hostNow': hostNow,
+          'lead': {
+            ..._lead,
+            'workers': [
+              {
+                'name': 'pending-worker',
+                'sessionId': 'pending-worker',
+                'status': 'unavailable',
+                'admissionRetryAt': hostNow + 2000,
+              },
+            ],
+          },
+        });
+        when(() => client.projectAgent('s')).thenAnswer((_) async => overview);
+        await pump(tester);
+        expect(find.text('Check again in 2 s'), findsOneWidget);
+
+        for (final expected in ['Check again in 1 s', null]) {
+          if (editSettings) {
+            await tester.tap(find.byKey(const ValueKey('project-agent-edit')));
+            await tester.pump();
+            expect(find.text('pending-worker'), findsNothing);
+          }
+          await tester.pump(const Duration(seconds: 1));
+          if (editSettings) {
+            await tester.tap(find.text('Cancel'));
+            await tester.pump();
+          }
+          expect(find.text('pending-worker'), findsOneWidget);
+          if (expected == null) {
+            expect(find.textContaining('Check again in'), findsNothing);
+          } else {
+            expect(find.text(expected), findsOneWidget);
+          }
+        }
+        verify(() => client.projectAgent('s')).called(1);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
 
   testWidgets(
     'sets a conversation up as a Project Agent from a device with full access',

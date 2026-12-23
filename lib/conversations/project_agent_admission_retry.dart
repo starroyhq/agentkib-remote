@@ -10,10 +10,13 @@ import '../ui/tokens.dart';
 class ProjectAgentAdmissionRetry extends StatefulWidget {
   const ProjectAgentAdmissionRetry({
     super.key,
-    required this.initialMilliseconds,
+    required this.deadlineMilliseconds,
+    required this.monotonicMilliseconds,
   });
 
-  final int initialMilliseconds;
+  /// Deadline on the screen's monotonic clock, anchored to the accepted reply.
+  final int deadlineMilliseconds;
+  final int Function() monotonicMilliseconds;
 
   @override
   State<ProjectAgentAdmissionRetry> createState() =>
@@ -22,16 +25,24 @@ class ProjectAgentAdmissionRetry extends StatefulWidget {
 
 class _ProjectAgentAdmissionRetryState
     extends State<ProjectAgentAdmissionRetry> {
-  final _elapsed = Stopwatch();
   Timer? _timer;
 
-  int get _left => widget.initialMilliseconds - _elapsed.elapsedMilliseconds;
+  int get _left => widget.deadlineMilliseconds - widget.monotonicMilliseconds();
 
   @override
   void initState() {
     super.initState();
-    _elapsed.start();
     _schedule();
+  }
+
+  @override
+  void didUpdateWidget(ProjectAgentAdmissionRetry oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.deadlineMilliseconds != widget.deadlineMilliseconds ||
+        oldWidget.monotonicMilliseconds != widget.monotonicMilliseconds) {
+      _timer?.cancel();
+      _schedule();
+    }
   }
 
   void _schedule() {
