@@ -2258,7 +2258,6 @@
   },
   "projectAgentAssignWorkers": "Assign Workers",
   "projectAgentAssignConfirm": "Assign",
-  "projectAgentAssignOverTenNotice": "More than 10 Workers may affect computer performance",
   "projectAgentAssignEmpty": "No other sessions in this project",
   "projectAgentWorkerAssigned": "Assigned",
   "projectAgentAssignOutcomeUnknown": "Outcome unconfirmed",
