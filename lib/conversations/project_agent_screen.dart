@@ -16,6 +16,7 @@ import '../ui/settings_row.dart';
 import '../ui/status_tag.dart';
 import '../ui/tokens.dart';
 import 'conversation_controller.dart';
+import 'project_agent_admission_retry.dart';
 import 'project_agent_reasons.dart';
 import 'project_agent_review_panel.dart';
 import 'worker_assignment_sheet.dart';
@@ -917,6 +918,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
                 supportsRoleEditing: supportsRoleEditing,
                 mayEditRole: mayResume,
                 reviewBadge: reviews.workerBadges[worker.sessionId],
+                overview: status,
               ),
           ],
         ),
@@ -1025,6 +1027,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
     required bool mayRemove,
     required bool supportsRoleEditing,
     required bool mayEditRole,
+    required ProjectAgentStatus overview,
     ReviewBadge? reviewBadge,
   }) {
     final colors = AppColors.of(context);
@@ -1179,6 +1182,12 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
                             ),
                           ),
                         ],
+                        if (worker.admissionRetryAt case final retryAt?)
+                          if (overview.hostNow case final hostNow?)
+                            ProjectAgentAdmissionRetry(
+                              key: ObjectKey(overview),
+                              initialMilliseconds: retryAt - hostNow,
+                            ),
                         if (metaLine != null) ...[
                           const SizedBox(height: 4),
                           Padding(

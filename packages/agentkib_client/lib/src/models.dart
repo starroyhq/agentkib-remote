@@ -670,6 +670,9 @@ class ProjectAgentWorker extends WireModel {
   String get sessionId => string('sessionId');
   String get status => string('status', 'unavailable');
 
+  /// Earliest passive host verification, in Unix epoch milliseconds.
+  int? get admissionRetryAt => _projectAgentEpoch(json['admissionRetryAt']);
+
   /// Whether a turn runs that this phone can stop from the Project Agent
   /// page. Computers before it do not say: it is then not offered.
   bool get stopEnabled {
@@ -806,6 +809,9 @@ class ProjectAgentStatus extends WireModel {
   ProjectAgent? get lead => object('lead', ProjectAgent.fromJson);
   bool get capable => json['capable'] != false;
 
+  /// The host clock sampled for this overview, in Unix epoch milliseconds.
+  int? get hostNow => _projectAgentEpoch(json['hostNow']);
+
   /// Structured lead eligibility (`executionSide`, `availability`, `toolsReady`).
   ProjectAgentLeadEligibility? get eligibility =>
       object('eligibility', ProjectAgentLeadEligibility.fromJson);
@@ -814,6 +820,9 @@ class ProjectAgentStatus extends WireModel {
   /// older hosts.
   bool get leadAvailable => eligibility?.availability.available ?? capable;
 }
+
+int? _projectAgentEpoch(Object? value) =>
+    value is int && value >= 0 && value <= 9007199254740991 ? value : null;
 
 /// One visible session in the lead's execution project returned by
 /// `GET /managed/project-agent?operation=lead-assignment-options`.

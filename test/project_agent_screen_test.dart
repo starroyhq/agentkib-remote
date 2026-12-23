@@ -145,6 +145,39 @@ void main() {
     await tester.pump();
   }
 
+  testWidgets('shows only a future Worker recheck from the host overview', (
+    tester,
+  ) async {
+    const hostNow = 1796370000000;
+    Map<String, Object?> worker(String sessionId, [int? retryAt]) => {
+      'name': sessionId,
+      'sessionId': sessionId,
+      'status': 'unavailable',
+      'admissionRetryAt': ?retryAt,
+    };
+    var workers = [
+      worker('pending-worker', hostNow + 2000),
+      worker('expired-worker', hostNow),
+      worker('older-host-worker'),
+    ];
+    when(() => client.projectAgent('s')).thenAnswer(
+      (_) async => ProjectAgentStatus.fromJson({
+        'hostNow': hostNow,
+        'lead': {..._lead, 'workers': workers},
+      }),
+    );
+    await pump(tester);
+    expect(find.text('Check again in 2 s'), findsOneWidget);
+    expect(find.textContaining('Check again in'), findsOneWidget);
+
+    workers = [worker('pending-worker'), ...workers.skip(1)];
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump();
+    expect(find.text('pending-worker'), findsOneWidget);
+    expect(find.textContaining('Check again in'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets(
     'sets a conversation up as a Project Agent from a device with full access',
     (tester) async {

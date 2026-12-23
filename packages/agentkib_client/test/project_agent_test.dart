@@ -18,6 +18,29 @@ JsonMap _session(Object? orchestration) => {
 };
 
 void main() {
+  test('reads optional Unix millisecond deadlines in the project overview', () {
+    const hostNow = 1796370000000;
+    final status = ProjectAgentStatus.fromJson({
+      'hostNow': hostNow,
+      'lead': {
+        'workers': [
+          {'admissionRetryAt': hostNow + 1000},
+          <String, Object?>{},
+          {'admissionRetryAt': '1796370001000'},
+          {'admissionRetryAt': -1},
+        ],
+      },
+    });
+    expect(status.hostNow, hostNow);
+    expect(status.lead!.workers.map((worker) => worker.admissionRetryAt), [
+      hostNow + 1000,
+      null,
+      null,
+      null,
+    ]);
+    expect(ProjectAgentStatus.fromJson({}).hostNow, isNull);
+  });
+
   test('reads a Project Agent and its Workers from the catalog', () {
     expect(SessionSummary.fromJson(_session(null)).orchestration, isNull);
     final lead = SessionSummary.fromJson(
