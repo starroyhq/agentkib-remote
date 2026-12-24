@@ -963,6 +963,7 @@
   "projectAgentWorkerAwaitingApproval": "等你审批",
   "projectAgentWorkerWaitingInput": "等你回答",
   "projectAgentWorkerUnavailable": "状态未知",
+  "projectAgentWorkerRecheck": "{duration}后重新核验",
   "usageLimitWaiting": "等待额度 · {time}",
   "usageLimitExhausted": "额度已用完",
   "sessionRetrying": "重试中",

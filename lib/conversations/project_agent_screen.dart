@@ -16,6 +16,7 @@ import '../ui/settings_row.dart';
 import '../ui/status_tag.dart';
 import '../ui/tokens.dart';
 import 'conversation_controller.dart';
+import 'project_agent_admission_retry.dart';
 import 'project_agent_reasons.dart';
 import 'project_agent_review_panel.dart';
 import 'worker_assignment_sheet.dart';
@@ -27,8 +28,13 @@ import 'worker_role_editor.dart';
 /// it; or setting it up. The computer decides what this device may do; the page
 /// offers only that (AgentKib's docs/agents/project-agent.md).
 class ProjectAgentScreen extends StatefulWidget {
-  const ProjectAgentScreen({super.key, required this.controller});
+  const ProjectAgentScreen({
+    super.key,
+    required this.controller,
+    this.monotonicMilliseconds,
+  });
   final ConversationController controller;
+  final int Function()? monotonicMilliseconds;
 
   @override
   State<ProjectAgentScreen> createState() => _ProjectAgentScreenState();
@@ -41,6 +47,8 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
   ];
 
   ProjectAgentStatus? _status;
+  final _clock = Stopwatch()..start();
+  int _statusReceivedAt = 0;
   Object? _error;
   ProjectAgentFailure? _failure;
   bool _busy = false;
@@ -59,6 +67,9 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
       ValueNotifier<ProjectAgentStatus?>(null);
 
   ConversationController get c => widget.controller;
+
+  int _monotonicMilliseconds() =>
+      widget.monotonicMilliseconds?.call() ?? _clock.elapsedMilliseconds;
 
   @override
   void initState() {
@@ -189,6 +200,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
     try {
       final status = await c.client.projectAgent(c.session.id);
       if (!mounted) return null;
+      final receivedAt = _monotonicMilliseconds();
       if (token != _readToken) {
         if (_latestAcceptedReadToken > token &&
             _acceptedStatusStillCurrent(_status)) {
@@ -260,6 +272,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
       _statusNotifier.value = status;
       setState(() {
         _status = status;
+        _statusReceivedAt = receivedAt;
         _error = null;
         _showLoading = false;
         if (_editingRoleWorkerId != null &&
@@ -324,6 +337,9 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
   }
 
   void _applyAuthoritativeStatus(ProjectAgentStatus next) {
+    final receivedAt = identical(_status, next)
+        ? _statusReceivedAt
+        : _monotonicMilliseconds();
     final token = ++_readToken;
     _latestAcceptedReadToken = token;
     _latestAcceptedIdentity = c.host.verifiedHostIdentity;
@@ -335,6 +351,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
     setState(() {
       _busy = false;
       _status = next;
+      _statusReceivedAt = receivedAt;
       _error = null;
       _failure = null;
       _showLoading = false;
@@ -917,6 +934,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
                 supportsRoleEditing: supportsRoleEditing,
                 mayEditRole: mayResume,
                 reviewBadge: reviews.workerBadges[worker.sessionId],
+                overview: status,
               ),
           ],
         ),
@@ -1025,6 +1043,7 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
     required bool mayRemove,
     required bool supportsRoleEditing,
     required bool mayEditRole,
+    required ProjectAgentStatus overview,
     ReviewBadge? reviewBadge,
   }) {
     final colors = AppColors.of(context);
@@ -1179,6 +1198,13 @@ class _ProjectAgentScreenState extends State<ProjectAgentScreen> {
                             ),
                           ),
                         ],
+                        if (worker.admissionRetryAt case final retryAt?)
+                          if (overview.hostNow case final hostNow?)
+                            ProjectAgentAdmissionRetry(
+                              deadlineMilliseconds:
+                                  _statusReceivedAt + (retryAt - hostNow),
+                              monotonicMilliseconds: _monotonicMilliseconds,
+                            ),
                         if (metaLine != null) ...[
                           const SizedBox(height: 4),
                           Padding(

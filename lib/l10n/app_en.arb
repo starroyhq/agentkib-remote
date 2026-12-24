@@ -1962,6 +1962,15 @@
   "@projectAgentWorkerUnavailable": {
     "description": "Status label for a worker whose current state is unknown on the Project Agent page."
   },
+  "projectAgentWorkerRecheck": "Check again in {duration}",
+  "@projectAgentWorkerRecheck": {
+    "description": "When the host can next check an unavailable Worker. A display-only hint.",
+    "placeholders": {
+      "duration": {
+        "type": "String"
+      }
+    }
+  },
   "usageLimitWaiting": "Waiting for quota · {time}",
   "@usageLimitWaiting": {
     "description": "Beside the session title: AgentKib continues the session by itself at this time.",
